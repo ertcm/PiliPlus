@@ -80,7 +80,62 @@ Future<void> tvProject(BuildContext ctx) => tvGuard(() async {
 });
 
 bool _checking = false;
-Future<void> tvUpdate(BuildContext ctx) async {
+Future<TvRelease> _fetchRelease(
+  HttpClient client,
+  Uri uri,
+  String package,
+) async {
+  final body = <int>[];
+  await for (final bytes in (await _get(
+    client,
+    uri,
+  )).timeout(const Duration(seconds: 15))) {
+    if (body.length + bytes.length > 65536) {
+      throw const FormatException('更新清单过大');
+    }
+    body.addAll(bytes);
+  }
+  return TvRelease.from(
+    jsonDecode(utf8.decode(body)),
+    uri,
+    package,
+  );
+}
+
+Future<void> tvAutoUpdate(BuildContext ctx) async {
+  const key = 'tv.autoChecked';
+  final now = DateTime.now();
+  final source = tvUpdateSource(tvPref('tv.updateFeed', ''));
+  bool ready() =>
+      ctx.mounted &&
+      !_checking &&
+      WidgetsBinding.instance.lifecycleState == AppLifecycleState.resumed &&
+      ModalRoute.of(ctx)?.isCurrent == true &&
+      tvPref('tv.autoUpdate', true) &&
+      source == tvUpdateSource(tvPref('tv.updateFeed', ''));
+  if (!ready() || !tvCheckDue(now, tvPref(key, 0))) return;
+  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  try {
+    final app = await PackageInfo.fromPlatform();
+    final release = await _fetchRelease(
+      client,
+      Uri.parse(source),
+      app.packageName,
+    ).timeout(const Duration(seconds: 15));
+    if (!ready()) return;
+    if (release.code > int.parse(app.buildNumber)) {
+      if (!ctx.mounted) return;
+      await tvUpdate(ctx, pending: release);
+    }
+    await GStorage.setting.put(key, now.millisecondsSinceEpoch);
+  } catch (_) {
+    // Background checks stay silent and retry on the next launch.
+  } finally {
+    client.close(force: true);
+  }
+}
+
+Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
   if (_checking) return;
   _checking = true;
   HttpClient? client;
@@ -102,7 +157,9 @@ Future<void> tvUpdate(BuildContext ctx) async {
       if (hasFile) '检查已下载的安装包',
       if (hasFile) '删除已下载的安装包',
     ];
-    final i = await chooseTv(ctx, '检查更新    ${app.version}+$current', options);
+    final i = pending != null
+        ? 0
+        : await chooseTv(ctx, '检查更新    ${app.version}+$current', options);
     if (!ctx.mounted || i == null) return;
     if (i == 4) {
       if (await tvConfirm(
@@ -153,22 +210,9 @@ Future<void> tvUpdate(BuildContext ctx) async {
       client = HttpClient()
         ..badCertificateCallback = null
         ..connectionTimeout = const Duration(seconds: 12);
-      SmartDialog.showToast('正在检查更新');
-      final body = <int>[];
-      await for (final bytes in (await _get(
-        client,
-        uri,
-      )).timeout(const Duration(seconds: 15))) {
-        if (body.length + bytes.length > 65536) {
-          throw const FormatException('更新清单过大');
-        }
-        body.addAll(bytes);
-      }
-      final release = info = TvRelease.from(
-        jsonDecode(utf8.decode(body)),
-        uri,
-        app.packageName,
-      );
+      if (pending == null) SmartDialog.showToast('正在检查更新');
+      final release = info =
+          pending ?? await _fetchRelease(client, uri, app.packageName);
       if (!ctx.mounted) return;
       if (release.code <= current) {
         SmartDialog.showToast('当前已是最新版本    ${app.version}+$current');

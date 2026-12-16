@@ -2,6 +2,15 @@ const tvProjectUrl = 'https://github.com/ertcm/PiliPlus/tree/android-tv';
 const tvGithubFeed =
     'https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json';
 
+bool tvCheckDue(DateTime now, int timestamp) {
+  final last = DateTime.fromMillisecondsSinceEpoch(timestamp);
+  return timestamp <= 0 ||
+      last.isAfter(now) ||
+      now.year != last.year ||
+      now.month != last.month ||
+      now.day != last.day;
+}
+
 String tvUpdateSource(
   String? saved, {
   String builtIn = const String.fromEnvironment('pili.tvFeed'),

@@ -248,6 +248,9 @@ class _TvHomeState extends State<TvHome> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) unawaited(tvAutoUpdate(context));
+    });
     _readAppearance();
     TvCover.cached = (src, fallback) => CachedNetworkImage(
       imageUrl: src,

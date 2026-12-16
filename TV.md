@@ -2,7 +2,7 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
-本版为 `2.2.1+10`。按原版的 [设置分类](lib/models/common/setting_type.dart) 和播放器菜单命名。参见[上游功能逐项对照](PILIPLUS_PARITY.md)和 [blbl-up 设置与功能对照](BLBL_UP_AUDIT.md)，含电视入口、使用限制及待适配清单。
+本版为 `2.2.1+11`。默认每天首次启动时检查更新，发现新版后可选择下载。可在「其它设置 → 自动检查更新」关闭，手动检查不受影响。项目二维码与说明并排显示。按原版的 [设置分类](lib/models/common/setting_type.dart) 和播放器菜单命名。参见[上游功能逐项对照](PILIPLUS_PARITY.md)和 [blbl-up 设置与功能对照](BLBL_UP_AUDIT.md)，含电视入口、使用限制及待适配清单。
 
 ## 安装
 

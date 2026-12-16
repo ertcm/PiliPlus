@@ -5,6 +5,25 @@ import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test(
+    'TV auto update checks once per local day and tolerates clock rollback',
+    () {
+      final now = DateTime(2026, 12, 16, 1);
+      expect(tvCheckDue(now, 0), isTrue);
+      expect(
+        tvCheckDue(now, DateTime(2026, 12, 16).millisecondsSinceEpoch),
+        isFalse,
+      );
+      expect(
+        tvCheckDue(now, DateTime(2026, 12, 15, 23).millisecondsSinceEpoch),
+        isTrue,
+      );
+      expect(
+        tvCheckDue(now, DateTime(2026, 12, 17).millisecondsSinceEpoch),
+        isTrue,
+      );
+    },
+  );
   test('电视版默认更新源与项目地址保持在同一个 Fork 分支', () {
     expect(tvProjectUrl, 'https://github.com/ertcm/PiliPlus/tree/android-tv');
     expect(

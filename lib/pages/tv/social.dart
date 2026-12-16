@@ -345,38 +345,71 @@ Future<void> tvQrDialog(
   String caption,
 ) => showDialog<void>(
   context: context,
-  builder: (ctx) => AlertDialog(
-    title: Text(title),
-    content: SingleChildScrollView(
-      child: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          SizedBox.square(
-            dimension: 174,
-            child: ColoredBox(
-              color: Colors.white,
-              child: Padding(
-                padding: const EdgeInsets.all(10),
-                child: PrettyQrView.data(
-                  data: url,
-                  decoration: const PrettyQrDecoration(
-                    shape: PrettyQrSquaresSymbol(color: Colors.black),
+  builder: (ctx) => Dialog(
+    insetPadding: const EdgeInsets.symmetric(horizontal: 24, vertical: 12),
+    child: SizedBox(
+      width: 510,
+      height: 264,
+      child: Padding(
+        padding: const EdgeInsets.all(18),
+        child: Row(
+          children: [
+            Expanded(
+              child: Center(
+                child: AspectRatio(
+                  aspectRatio: 1,
+                  child: ColoredBox(
+                    color: Colors.white,
+                    child: FractionallySizedBox(
+                      widthFactor: .78,
+                      heightFactor: .78,
+                      child: PrettyQrView.data(
+                        data: url,
+                        decoration: const PrettyQrDecoration(
+                          shape: PrettyQrSquaresSymbol(color: Colors.black),
+                        ),
+                      ),
+                    ),
                   ),
                 ),
               ),
             ),
-          ),
-          const SizedBox(height: 12),
-          Text(caption),
-        ],
+            const SizedBox(width: 20),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Expanded(
+                    child: Center(
+                      child: SingleChildScrollView(
+                        child: Column(
+                          crossAxisAlignment: CrossAxisAlignment.start,
+                          children: [
+                            Text(
+                              title,
+                              style: Theme.of(ctx).textTheme.titleLarge,
+                            ),
+                            const SizedBox(height: 10),
+                            Text(caption),
+                          ],
+                        ),
+                      ),
+                    ),
+                  ),
+                  Align(
+                    alignment: Alignment.centerRight,
+                    child: TextButton(
+                      autofocus: true,
+                      onPressed: () => Navigator.pop(ctx),
+                      child: const Text('返回'),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
+        ),
       ),
     ),
-    actions: [
-      TextButton(
-        autofocus: true,
-        onPressed: () => Navigator.pop(ctx),
-        child: const Text('返回'),
-      ),
-    ],
   ),
 );
