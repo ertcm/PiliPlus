@@ -1,8 +1,8 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 10,
+  "versionCode": 11,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/60d14ddfaea85d456be41108ce4a5949caabf5b9/PiliPlus-TV-2.2.1-10.apk",
-  "sha256": "2ae8eda4c5994bac5cc3d71d5f0cc01bb7b7136f534db2c89594d79d4411cc9b",
-  "notes": "新增项目地址扫码、打开和复制，检查更新默认连接电视版 GitHub 分支。支持恢复默认更新地址。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/6343b840830e20d93727930b6b5e2dd0a580790a/PiliPlus-TV-2.2.1-11.apk",
+  "sha256": "9a46bb1d7bc711d6a6b9820f2f3f45e9c28157460cf45164c3ca40a9c48efc9c",
+  "notes": "新增每天首次启动时自动检查更新，可在其它设置关闭。修复项目地址等二维码底部被裁切的问题。"
 }
