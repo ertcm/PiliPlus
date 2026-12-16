@@ -20,14 +20,15 @@ jobs:
         with:
           fetch-depth: 0
 
-      - name: Install unzip
-        run: choco install unzip -y
-
       - name: Setup flutter
         uses: subosito/flutter-action@v2
         with:
           channel: stable
           flutter-version-file: pubspec.yaml
+
+      - name: Apply Patch
+        shell: pwsh
+        run: lib/scripts/patch.ps1 windows
 
       - name: Add fastforge and Inno Setup
         run: |
@@ -43,13 +44,9 @@ jobs:
         shell: pwsh
         run: lib/scripts/build.ps1
 
-      - name: Apply Patch
-        shell: pwsh
-        run: lib/scripts/patch.ps1 windows
-
       - name: Build Windows
         run: |
-          fastforge package --platform windows --targets exe --flutter-build-args="dart-define-from-file=pili_release.json,no-pub" --skip-clean
+          fastforge package --platform windows --targets exe --flutter-build-args="dart-define-from-file=pili_release.json"
 
       - name: Prepare Upload
         run: |
