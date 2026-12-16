@@ -1,0 +1,8 @@
+{
+  "package": "com.example.piliplus.tv",
+  "versionCode": 10,
+  "versionName": "2.2.1",
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/60d14ddfaea85d456be41108ce4a5949caabf5b9/PiliPlus-TV-2.2.1-10.apk",
+  "sha256": "2ae8eda4c5994bac5cc3d71d5f0cc01bb7b7136f534db2c89594d79d4411cc9b",
+  "notes": "新增项目地址扫码、打开和复制，检查更新默认连接电视版 GitHub 分支。支持恢复默认更新地址。"
+}
