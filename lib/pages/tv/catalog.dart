@@ -17,6 +17,7 @@ import 'package:PiliPlus/http/pgc.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/video.dart';
+import 'package:PiliPlus/models/model_rec_video_item.dart';
 import 'package:PiliPlus/models/home/rcmd/result.dart'
     show RcmdVideoItemAppModel;
 import 'package:PiliPlus/models/common/dynamic/dynamics_type.dart';
@@ -253,7 +254,11 @@ class TvItem {
       duration: v.duration,
       redirect: horizontal?.redirectUrl,
       room: horizontal?.roomId,
-      badge: label ?? horizontal?.badge,
+      badge:
+          label ??
+          (v is BaseRcmdVideoItemModel && v.isChargingExclusive
+              ? '充电专属'
+              : horizontal?.badge),
       views: v.stat.view == null ? null : NumUtils.numFormat(v.stat.view),
     );
   }

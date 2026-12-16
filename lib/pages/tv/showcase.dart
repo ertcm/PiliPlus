@@ -106,6 +106,17 @@ class _Showcase extends StatelessWidget {
                               letterSpacing: 1.5,
                             ),
                           ),
+                          if (item.badge == '充电专属') ...[
+                            const SizedBox(width: 10),
+                            Text(
+                              '充电专属',
+                              style: TextStyle(
+                                color: accent,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w700,
+                              ),
+                            ),
+                          ],
                           const SizedBox(width: 14),
                           Text(
                             '${(slide + 1).toString().padLeft(2, '0')}  /  ${count.toString().padLeft(2, '0')}',

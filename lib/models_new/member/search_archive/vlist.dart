@@ -18,7 +18,8 @@ class VListItemModel extends HorizontalVideoModel {
     if (json['is_lesson_video'] == 1) {
       isPugv = true;
       badge = '课堂';
-    } else if (json['is_charging_arc'] == true) {
+    } else if (json['is_charging_arc'] == true ||
+        json['is_charging_arc'] == 1) {
       badge = '充电专属';
     } else if (json['is_union_video'] == 1) {
       badge = '合作';

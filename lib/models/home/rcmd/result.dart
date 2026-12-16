@@ -24,6 +24,7 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
     goto = json['card_goto'];
     owner = RcmdOwner.fromJson(json, goto);
     rcmdReason = json['rcmd_reason'];
+    readChargingStatus(json);
     if (rcmdReason == '竖屏') rcmdReason = null;
     //     json['bottom_rcmd_reason'] ??
     //     json['top_rcmd_reason'];

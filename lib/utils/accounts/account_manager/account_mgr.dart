@@ -1,6 +1,7 @@
 // edit from package:dio_cookie_manager
 import 'dart:io';
 
+import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
@@ -227,16 +228,24 @@ class AccountManager extends Interceptor {
     Api.searchArchive, Api.dynSearch, Api.liveSearch,
   };
 
-  static Account _findAccount(String path) =>
-      ApiType.loginApi.contains(path) ||
-          (TvPrivacy.current.anonymousSearch && _searchPaths.contains(path))
-      ? AnonymousAccount()
-      : Accounts.get(
-          AccountType.values.firstWhere(
-            (i) => ApiType.apiTypeSet[i]?.contains(path) == true,
-            orElse: () => AccountType.main,
-          ),
-        );
+  static Account _findAccount(String path) {
+    final accountPath =
+        PlatformUtils.isTV &&
+            (path == HttpString.appBaseUrl + GrpcUrl.searchArchive ||
+                path == Api.spaceChargingArchive)
+        ? Api.searchArchive
+        : path;
+    return ApiType.loginApi.contains(accountPath) ||
+            (TvPrivacy.current.anonymousSearch &&
+                _searchPaths.contains(accountPath))
+        ? AnonymousAccount()
+        : Accounts.get(
+            AccountType.values.firstWhere(
+              (i) => ApiType.apiTypeSet[i]?.contains(accountPath) == true,
+              orElse: () => AccountType.main,
+            ),
+          );
+  }
 
   static Account _bindRequestAccount(RequestOptions options) {
     assert(options.extra['account'] is Account?);

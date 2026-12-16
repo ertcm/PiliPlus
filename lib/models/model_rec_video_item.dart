@@ -5,6 +5,17 @@ abstract class BaseRcmdVideoItemModel extends BaseVideoItemModel {
   String? goto;
   String? uri;
   String? rcmdReason;
+  bool isChargingExclusive = false;
+
+  void readChargingStatus(Map<String, dynamic> json) {
+    final charging = json['charging_pay'];
+    final exclusive = json['is_upower_exclusive'];
+    isChargingExclusive =
+        exclusive == true ||
+        exclusive == 1 ||
+        (charging is Map && charging['level'] != null) ||
+        rcmdReason == '充电专属';
+  }
 
   // app推荐专属
   int? param;
@@ -29,6 +40,7 @@ class RcmdVideoItemModel extends BaseRcmdVideoItemModel {
     //     ? RcmdReason.fromJson(json["rcmd_reason"])
     //     : RcmdReason(content: '');
     rcmdReason = json["rcmd_reason"]?['content'];
+    readChargingStatus(json);
   }
 
   // @override

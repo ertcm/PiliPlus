@@ -3,6 +3,7 @@ import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/catalog.dart' show tvRecommendationSource;
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/http/search.dart';
+import 'package:PiliPlus/pages/tv/member_search.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart';
 import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
@@ -44,13 +45,19 @@ Future<void> tvPlayUploads(
   bool hot,
   String? word,
 ) => tvGuard(() async {
-  var useApp =
-      word == null &&
-      tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app);
+  final search = word == null ? null : TvMemberSearch(mid, word);
+  var useApp = tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app);
   String? anchor;
   int? next;
   Future<TvQueuePage> load(int? cursor, bool reverse) async {
     final page = cursor ?? 1;
+    if (search != null) {
+      final data = await search.load(page, includeBadges: false);
+      return (
+        entries: [for (final hit in data.entries) hit.video],
+        next: data.more ? page + 1 : null,
+      );
+    }
     if (useApp) {
       final result = await MemberHttp.spaceArchive(
         type: .video,
@@ -86,7 +93,6 @@ Future<void> tvPlayUploads(
     final data = (await MemberHttp.searchArchive(
       mid: mid,
       pn: page,
-      keyword: word,
       order: hot ? .click : .pubdate,
     )).data;
     return (

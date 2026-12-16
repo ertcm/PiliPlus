@@ -5,6 +5,7 @@ import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/http/black.dart';
 import 'package:PiliPlus/http/follow.dart';
 import 'package:PiliPlus/pages/tv/live_photo.dart';
+import 'package:PiliPlus/pages/tv/member_search.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/pages/tv/saved_queue.dart';
 import 'package:PiliPlus/pages/tv/article.dart';
@@ -65,11 +66,13 @@ ShelfEntry _video(
   String? cover, {
   int? cid,
   String? summary,
+  String? badge,
   int? duration,
   String? desc,
 }) => ShelfEntry(
   title,
   info: [
+    ?badge,
     if ((duration ?? 0) > 0) DurationUtils.formatDuration(duration!),
     ?summary,
   ].join('    ·    '),
@@ -118,6 +121,7 @@ Future<void> openTvMember(
   int? next;
   String? name, subtitle;
   bool web = false;
+  final search = word == null ? null : TvMemberSearch(mid, word);
   final sort = word != null
       ? '搜索 · $word'
       : hot
@@ -150,9 +154,7 @@ Future<void> openTvMember(
         if (page == 1) {
           anchor = null;
           next = null;
-          web =
-              word != null ||
-              !tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app);
+          web = !tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app);
           try {
             final info = (await MemberHttp.memberCardInfo(mid: mid)).data;
             name = info.card?.name;
@@ -165,6 +167,27 @@ Future<void> openTvMember(
           } catch (_) {}
         }
         final heading = '${name ?? 'UID $mid'}   /   $sort';
+        if (search != null) {
+          final data = await search.load(page);
+          return ShelfBatch(
+            [
+              for (final hit in data.entries)
+                _video(
+                  hit.video.title,
+                  hit.video.bvid,
+                  hit.video.cover,
+                  cid: hit.video.cid,
+                  duration: hit.duration,
+                  desc: hit.description,
+                  summary: hit.author,
+                  badge: hit.badge,
+                ),
+            ],
+            more: data.more,
+            heading: heading,
+            summary: subtitle,
+          );
+        }
         if (!web) {
           final result = await MemberHttp.spaceArchive(
             type: .video,
@@ -191,6 +214,9 @@ Future<void> openTvMember(
                       cid: v.cid,
                       duration: v.duration,
                       summary: v.publishTimeText,
+                      badge: v.badges?.any((b) => b.text == '充电专属') == true
+                          ? '充电专属'
+                          : null,
                     ),
               ],
               more: more,
@@ -204,7 +230,6 @@ Future<void> openTvMember(
         final data = (await MemberHttp.searchArchive(
           mid: mid,
           pn: page,
-          keyword: word,
           order: hot ? .click : .pubdate,
         )).data;
         return ShelfBatch(
@@ -219,6 +244,7 @@ Future<void> openTvMember(
                   duration: v.duration,
                   desc: v.desc,
                   summary: v.owner.name,
+                  badge: v.badge,
                 ),
           ],
           more: page * 30 < (data.page?.count ?? 0),

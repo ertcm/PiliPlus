@@ -28,6 +28,7 @@ import 'package:PiliPlus/models_new/video/video_play_info/data.dart';
 import 'package:PiliPlus/models_new/video/video_relation/data.dart';
 import 'package:PiliPlus/models_new/video/video_shot/data.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
@@ -379,10 +380,12 @@ abstract final class VideoHttp {
   // 视频信息 标题、简介
   static Future<LoadingState<VideoDetailData>> videoIntro({
     required String bvid,
+    Account? account,
   }) async {
     final res = await Request().get(
       Api.videoIntro,
       queryParameters: await WbiSign.makSign({'bvid': bvid}),
+      options: account == null ? null : Options(extra: {'account': account}),
     );
     if (res.data['code'] == 0) {
       return Success(VideoDetailData.fromJson(res.data['data']));
