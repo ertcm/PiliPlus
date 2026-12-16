@@ -4,7 +4,11 @@
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
 
-**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** 当前提供源码和构建说明。原项目发布的手机版 APK 不包含本分支的电视界面。
+**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 2.2.1+10](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-10) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+
+首次安装请选择电视版 Release 中的 APK。已安装的用户可在「设置 → 其它设置 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
+
+此测试版沿用本机调试签名。自行构建的 APK 若签名不同，Android 将拒绝覆盖安装。
 
 [安装与遥控器指南](TV.md) · [PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [上游原始说明](README.upstream.md)
 

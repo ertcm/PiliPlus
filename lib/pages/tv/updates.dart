@@ -1,4 +1,8 @@
 import 'dart:async';
+
+import 'package:PiliPlus/pages/tv/social.dart' show tvQrDialog;
+import 'package:url_launcher/url_launcher.dart';
+
 import 'dart:convert';
 import 'dart:io';
 
@@ -49,6 +53,32 @@ Future<HttpClientResponse> _get(HttpClient client, Uri uri) async {
   throw const FormatException('重定向过多');
 }
 
+Future<void> tvProject(BuildContext ctx) => tvGuard(() async {
+  final choice = await chooseTv(ctx, '项目地址', [
+    '扫码查看项目',
+    '浏览器打开',
+    '复制链接',
+  ]);
+  if (!ctx.mounted || choice == null) return;
+  if (choice == 2) {
+    await Clipboard.setData(const ClipboardData(text: tvProjectUrl));
+    SmartDialog.showToast('项目地址已复制');
+    return;
+  }
+  if (choice == 1) {
+    try {
+      if (await launchUrl(
+        Uri.parse(tvProjectUrl),
+        mode: LaunchMode.externalApplication,
+      ))
+        return;
+    } catch (_) {}
+    if (!ctx.mounted) return;
+    SmartDialog.showToast('无法打开浏览器，请扫码查看');
+  }
+  await tvQrDialog(ctx, 'PiliPlus TV', tvProjectUrl, tvProjectUrl);
+});
+
 bool _checking = false;
 Future<void> tvUpdate(BuildContext ctx) async {
   if (_checking) return;
@@ -63,13 +93,10 @@ Future<void> tvUpdate(BuildContext ctx) async {
     final finalFile = File('${dir.path}/next.apk');
     if (!ctx.mounted) return;
     const key = 'tv.updateFeed';
-    final location = GStorage.setting.get(
-      key,
-      defaultValue: const String.fromEnvironment('pili.tvFeed'),
-    ) as String;
+    final location = tvUpdateSource(tvPref(key, ''));
     final hasFile = finalFile.existsSync();
     final options = [
-      '在线检查',
+      location == tvGithubFeed ? '在线检查    GitHub · android-tv' : '在线检查    自定义源',
       '选择本地 APK',
       '更新地址',
       if (hasFile) '检查已下载的安装包',
@@ -88,8 +115,18 @@ Future<void> tvUpdate(BuildContext ctx) async {
       }
       return;
     }
-    var url = location;
-    if (i == 2 || i == 0 && location.isEmpty) {
+    if (i == 2) {
+      final action = await chooseTv(ctx, '更新地址', ['查看当前地址', '自定义地址', '恢复默认地址']);
+      if (action == null || !ctx.mounted) return;
+      if (action == 0) {
+        await readOnTv(ctx, '更新地址', location);
+        return;
+      }
+      if (action == 2) {
+        await GStorage.setting.delete(key);
+        SmartDialog.showToast('已恢复默认更新地址');
+        return;
+      }
       final value = await tvInput(
         ctx,
         '电视版更新地址',
@@ -100,18 +137,19 @@ Future<void> tvUpdate(BuildContext ctx) async {
             : '请填写 HTTPS 更新清单地址',
       );
       if (value == null || !ctx.mounted) return;
-      url = value.trim();
-      await GStorage.setting.put(key, url);
-      if (url.isEmpty || i == 2) {
-        SmartDialog.showToast('已保存');
-        return;
+      if (value.trim().isEmpty) {
+        await GStorage.setting.delete(key);
+      } else {
+        await GStorage.setting.put(key, value.trim());
       }
+      SmartDialog.showToast('已保存');
+      return;
     }
     if (!ctx.mounted) return;
     Stream<List<int>>? source;
     TvRelease? info;
     if (i == 0) {
-      final uri = Uri.parse(url);
+      final uri = Uri.parse(location);
       client = HttpClient()
         ..badCertificateCallback = null
         ..connectionTimeout = const Duration(seconds: 12);
@@ -133,7 +171,7 @@ Future<void> tvUpdate(BuildContext ctx) async {
       );
       if (!ctx.mounted) return;
       if (release.code <= current) {
-        SmartDialog.showToast('当前已是最新版本');
+        SmartDialog.showToast('当前已是最新版本    ${app.version}+$current');
         return;
       }
       if (!await tvConfirm(

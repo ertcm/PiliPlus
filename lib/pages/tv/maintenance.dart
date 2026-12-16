@@ -1,4 +1,7 @@
 import 'dart:convert';
+
+import 'package:PiliPlus/pages/tv/update_manifest.dart';
+
 import 'dart:typed_data' show BytesBuilder, Uint8List;
 
 import 'package:PiliPlus/utils/storage_utils.dart';
@@ -353,6 +356,6 @@ Future<void> tvDevice(BuildContext ctx) => tvGuard(() async {
   await readOnTv(
     ctx,
     '设备信息',
-    'PiliPlus TV    ${app.version}+${app.buildNumber}\n${info.manufacturer}  ${info.model}\nAndroid ${info.version.release}    API ${info.version.sdkInt}\n处理器    ${info.supportedAbis.join(" / ")}\n内存    ${info.physicalRamSize} MB\n屏幕    ${size.width.round()} × ${size.height.round()}\n默认内核    ${tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false) ? 'ExoPlayer' : 'media_kit / mpv'}\n\n项目来源    github.com/bggRGjQaUbCoE/PiliPlus',
+    'PiliPlus TV    ${app.version}+${app.buildNumber}\n${info.manufacturer}  ${info.model}\nAndroid ${info.version.release}    API ${info.version.sdkInt}\n处理器    ${info.supportedAbis.join(" / ")}\n内存    ${info.physicalRamSize} MB\n屏幕    ${size.width.round()} × ${size.height.round()}\n默认内核    ${tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false) ? 'ExoPlayer' : 'media_kit / mpv'}\n\n电视版项目    $tvProjectUrl\n上游    github.com/bggRGjQaUbCoE/PiliPlus',
   );
 });

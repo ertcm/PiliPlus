@@ -1,8 +1,8 @@
 # blbl-up 功能与设置对照
 
-PiliPlus TV 2.2.1+9　·　2026 年 12 月 16 日　·　[操作指南](TV.md)　·　[PiliPlus 对照](PILIPLUS_PARITY.md)
+PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)　·　[PiliPlus 对照](PILIPLUS_PARITY.md)
 
-以 blbl-up 7bb39bd 的 100 个 SettingId 为单位，已支持 93 项，部分支持 1 项，未接入 2 项，不沿用 4 项。统计含操作、设备信息和 1 个未在参考版设置页显示的字段（#48）。本次纳入 16 项完善、5 项新增和 1 项设备能力检测。项目地址仍按部分支持计。状态按电视端可执行的操作统计，未逐项验证登录后的线上操作。
+以 blbl-up 7bb39bd 的 100 个 SettingId 为单位，已支持 94 项，部分支持 0 项，未接入 2 项，不沿用 4 项。统计含操作、设备信息和 1 个未在参考版设置页显示的字段（#48）。本次纳入 16 项完善、5 项新增和 1 项设备能力检测。构建 10 新增项目地址和默认更新源。状态按电视端可执行的操作统计，未逐项验证登录后的线上操作。
 
 [设置定义](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/app/src/main/java/blbl/cat3399/feature/settings/SettingEntry.kt)　[搜索布局](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/app/src/main/java/blbl/cat3399/feature/search/SearchRenderer.kt)　[变更记录](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/CHANGELOG.md)　[项目说明](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/%E9%A1%B9%E7%9B%AE%E6%96%87%E6%A1%A3.md)
 
@@ -153,13 +153,13 @@ PiliPlus TV 2.2.1+9　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 |---:|---|---|---|---|
 | 86 | 播放内核检查 | 已支持 | 其它设置 → 设备解码能力。查询系统解码器、硬解、分辨率、帧率范围、屏幕及 HDR 能力。实际内核、渲染和解码器在播放信息中确认。未安装外部插件。 | `PlayerKernelCheck` |
 | 87 | 应用版本 | 已支持 | 其它设置 → 设备信息，显示版本和构建号。 | `AppVersion` |
-| 88 | 项目地址 | 部分支持 | 设备信息显示 PiliPlus 上游源码地址。未提供复制、打开地址的按钮，也没有独立的电视版项目主页入口。 | `ProjectUrl` |
+| 88 | 项目地址 | 已支持 | 其它设置 → 项目地址，可扫码、复制链接或在浏览器打开 ertcm/PiliPlus 的 android-tv 分支。 | `ProjectUrl` |
 | 89 | 交流群 | 不沿用 | 不将其他项目的讨论群作为本应用支持渠道。 | `QqGroup` |
 | 90 | 日志标签 | 不沿用 | 沿用 PiliPlus 错误记录格式，不复用另一应用的 Logcat 标签。 | `LogTag` |
 | 91 | 导出日志 | 已支持 | 其它设置 → 日志管理。可选择最近 40 条错误摘要或全部可解析的诊断记录，后者包含设备与内核信息、异常时间、类型和堆栈代码位置。脱敏后保存到用户指定位置或应用目录。 | `ExportLogs` |
 | 92 | 上传日志 | 不沿用 | 没有接入第三方收集服务，用户可自行检查本地导出的摘要。 | `UploadLogs` |
 | 93 | 自动检查更新 | 不沿用 | 未连接其他项目的自动更新渠道。若后续建立本版发布源，自动检查和手动检查可以共用同一来源。 | `AutoUpdateCheckEnabled` |
-| 94 | 手动检查更新 | 已支持 | 其它设置 → 检查更新。支持本地 APK 或自定义 HTTPS 清单。校验包名、签名和版本，在线更新另核对 SHA-256。需手动确认。未预设公开电视版发布地址。 | `CheckUpdate` |
+| 94 | 手动检查更新 | 已支持 | 其它设置 → 检查更新。支持本地 APK 或自定义 HTTPS 清单。校验包名、签名和版本，在线更新另核对 SHA-256。需手动确认。默认读取 android-tv 分支的 tv.json，支持恢复默认地址。 | `CheckUpdate` |
 | 95 | 处理器 | 已支持 | 已支持。blbl-up 取 Android 报告的第一种 CPU 架构，电视版「其它设置 → 设备信息」列出全部支持的架构。两边都未提供具体芯片型号。 | `DeviceCpu` |
 | 96 | 型号 | 已支持 | 设备信息显示制造商和型号。 | `DeviceModel` |
 | 97 | 操作系统 | 已支持 | 设备信息显示 Android 版本和 API 等级。 | `DeviceSystem` |

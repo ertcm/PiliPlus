@@ -5,6 +5,24 @@ import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('电视版默认更新源与项目地址保持在同一个 Fork 分支', () {
+    expect(tvProjectUrl, 'https://github.com/ertcm/PiliPlus/tree/android-tv');
+    expect(
+      tvGithubFeed,
+      'https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json',
+    );
+    for (final v in [null, '', '  ', 'http://example.org/feed']) {
+      expect(tvUpdateSource(v, builtIn: ''), tvGithubFeed);
+    }
+    expect(
+      tvUpdateSource('  https://example.org/tv.json ', builtIn: tvGithubFeed),
+      'https://example.org/tv.json',
+    );
+    expect(
+      tvUpdateSource('', builtIn: 'https://example.org/feed'),
+      'https://example.org/feed',
+    );
+  });
   group('遥控器长按', () {
     test('倍率随时间升档，每次新按键从首档开始', () {
       const duration = 4 * 3600;

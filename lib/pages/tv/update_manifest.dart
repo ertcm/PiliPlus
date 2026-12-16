@@ -1,3 +1,18 @@
+const tvProjectUrl = 'https://github.com/ertcm/PiliPlus/tree/android-tv';
+const tvGithubFeed =
+    'https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json';
+
+String tvUpdateSource(
+  String? saved, {
+  String builtIn = const String.fromEnvironment('pili.tvFeed'),
+}) {
+  for (final candidate in [saved, builtIn]) {
+    final value = candidate?.trim();
+    if (value != null && tvSecureUpdate(Uri.tryParse(value))) return value;
+  }
+  return tvGithubFeed;
+}
+
 bool tvSecureUpdate(Uri? uri) =>
     uri != null &&
     uri.scheme == 'https' &&

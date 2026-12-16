@@ -331,41 +331,52 @@ Future<void> tvReport(
   );
 }
 
-Future<void> tvReportVideo(BuildContext context, Object aid) =>
-    showDialog<void>(
-      context: context,
-      builder: (ctx) => AlertDialog(
-        title: const Text('举报视频'),
-        content: SingleChildScrollView(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              SizedBox.square(
-                dimension: 174,
-                child: ColoredBox(
-                  color: Colors.white,
-                  child: Padding(
-                    padding: const EdgeInsets.all(10),
-                    child: PrettyQrView.data(
-                      data: 'https://www.bilibili.com/appeal/?avid=$aid',
-                      decoration: const PrettyQrDecoration(
-                        shape: PrettyQrSquaresSymbol(color: Colors.black),
-                      ),
-                    ),
+Future<void> tvReportVideo(BuildContext context, Object aid) => tvQrDialog(
+  context,
+  '举报视频',
+  'https://www.bilibili.com/appeal/?avid=$aid',
+  '扫码进入哔哩哔哩官方举报页 · av$aid',
+);
+
+Future<void> tvQrDialog(
+  BuildContext context,
+  String title,
+  String url,
+  String caption,
+) => showDialog<void>(
+  context: context,
+  builder: (ctx) => AlertDialog(
+    title: Text(title),
+    content: SingleChildScrollView(
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          SizedBox.square(
+            dimension: 174,
+            child: ColoredBox(
+              color: Colors.white,
+              child: Padding(
+                padding: const EdgeInsets.all(10),
+                child: PrettyQrView.data(
+                  data: url,
+                  decoration: const PrettyQrDecoration(
+                    shape: PrettyQrSquaresSymbol(color: Colors.black),
                   ),
                 ),
               ),
-              const SizedBox(height: 12),
-              Text('扫码进入哔哩哔哩官方举报页 · av$aid'),
-            ],
+            ),
           ),
-        ),
-        actions: [
-          TextButton(
-            autofocus: true,
-            onPressed: () => Navigator.pop(ctx),
-            child: const Text('返回'),
-          ),
+          const SizedBox(height: 12),
+          Text(caption),
         ],
       ),
-    );
+    ),
+    actions: [
+      TextButton(
+        autofocus: true,
+        onPressed: () => Navigator.pop(ctx),
+        child: const Text('返回'),
+      ),
+    ],
+  ),
+);

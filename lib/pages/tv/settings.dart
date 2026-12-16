@@ -512,6 +512,11 @@ extension _Settings on _TvHomeState {
     ),
     (label: '设备解码能力', value: '硬解与 HDR', action: () => tvCapabilities(context)),
     (label: '检查更新', value: '在线 / 本地 APK', action: () => tvUpdate(context)),
+    (
+      label: '项目地址',
+      value: 'ertcm/PiliPlus · android-tv',
+      action: () => tvProject(context),
+    ),
     _choice(
       '关注列表排序',
       Pref.followOrderType,
@@ -867,7 +872,8 @@ extension _Settings on _TvHomeState {
     '自定义页内容' => '把不同频道的栏目放到同一页浏览，或固定一个关键词和指定类型的搜索结果。',
     '风控验证' => 'B 站要求人机验证后可在此手动完成。图形操作可能需要鼠标。请求有效期为五分钟。',
     '导入 / 导出配置' => '可迁移主题、布局、按键、画质、播放、弹幕和网络偏好。文件内包含手动固定的搜索词，不含登录凭据。',
-    '检查更新' => '选择本地电视版 APK，或配置电视版 HTTPS 更新清单。安装前检查版本、包名和签名。',
+    '项目地址' => '打开电视版 GitHub 分支，可用手机扫码、浏览器打开或复制链接。',
+    '检查更新' => '默认检查 GitHub 上的电视版更新。也可选择本地 APK 或更改更新地址。安装前检查版本、包名和签名。',
     '设备解码能力' => '查看当前播放器设置、系统报告的硬解、分辨率和 HDR 能力。实际解码器见播放信息。',
     '播放器内核' => '下次打开播放器时生效。mpv 支持滤镜及超分辨率。ExoPlayer 使用 Android Media3，支持选择渲染视图。',
     '渲染视图' => 'ExoPlayer 下次播放时生效。优先使用 SurfaceView，画面出现遮挡时可尝试 TextureView。',
