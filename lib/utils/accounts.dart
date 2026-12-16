@@ -4,6 +4,7 @@ import 'package:PiliPlus/pages/mine/controller.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:hive_ce/hive.dart';
 
 abstract final class Accounts {
@@ -16,9 +17,11 @@ abstract final class Accounts {
   static bool get isVideoVip => main == video ? isMainVip : true;
   static Account get main => accountMode[AccountType.main.index];
   static Account get video => accountMode[AccountType.video.index];
-  static Account get heartbeat => accountMode[AccountType.heartbeat.index];
+  static Account get heartbeat => get(AccountType.heartbeat);
   static Account get history {
-    final heartbeat = Accounts.heartbeat;
+    // The private-viewing override suppresses new reports. Reading an
+    // existing history must keep the same account as its management actions.
+    final heartbeat = accountMode[AccountType.heartbeat.index];
     if (heartbeat is AnonymousAccount) {
       return Accounts.main;
     }
@@ -91,6 +94,9 @@ abstract final class Accounts {
 
   @pragma("vm:prefer-inline")
   static Account get(AccountType key) {
+    if (key == AccountType.heartbeat && TvPrivacy.current.anonymousHistory) {
+      return AnonymousAccount();
+    }
     return accountMode[key.index];
   }
 

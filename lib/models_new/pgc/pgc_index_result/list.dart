@@ -1,4 +1,6 @@
+import 'package:PiliPlus/pages/tv/tv_filters.dart';
 class PgcIndexItem {
+  final ({bool paid,bool preview}) access;
   String? badge;
   String? cover;
   String? indexShow;
@@ -7,6 +9,7 @@ class PgcIndexItem {
   String? title;
 
   PgcIndexItem({
+    this.access = (paid:false,preview:false),
     this.badge,
     this.cover,
     this.indexShow,
@@ -16,6 +19,7 @@ class PgcIndexItem {
   });
 
   factory PgcIndexItem.fromJson(Map<String, dynamic> json) => PgcIndexItem(
+    access: tvPgcAccess(json),
     badge: json['badge'] as String?,
     cover: json['cover'] as String?,
     indexShow: json['index_show'] as String?,

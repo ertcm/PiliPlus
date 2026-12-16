@@ -64,6 +64,8 @@ import 'package:get/get.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
+import 'package:PiliPlus/pages/tv/media3.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:native_device_orientation/native_device_orientation.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi show Size, Rectangle;
@@ -76,7 +78,7 @@ typedef PlayCallback = Future<void>? Function();
 typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
-  Player? _videoPlayerController;
+  PlatformPlayer? _videoPlayerController;
   VideoController? _videoController;
 
   static PlPlayerController? _instance;
@@ -172,7 +174,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   double get longPressSpeed => _longPressSpeed.value;
 
   /// [videoPlayerController] instance of Player
-  Player? get videoPlayerController => _videoPlayerController;
+  PlatformPlayer? get videoPlayerController => _videoPlayerController;
 
   /// [videoController] instance of Player
   VideoController? get videoController => _videoController;
@@ -413,7 +415,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 弹幕相关配置
   late final enableTapDm = PlatformUtils.isMobile && Pref.enableTapDm;
-  late RuleFilter filters = Pref.danmakuFilterRule;
+  late RuleFilter filters = PlatformUtils.isTV
+      ? RuleFilter.empty()
+      : Pref.danmakuFilterRule;
   // 关联弹幕控制器
   DanmakuController<DanmakuExtra>? danmakuController;
   bool showDanmaku = true;
@@ -461,7 +465,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late final showBangumiReply = Pref.showBangumiReply;
   late final reverseFromFirst = Pref.reverseFromFirst;
   late final horizontalPreview = Pref.horizontalPreview;
-  late final showDmChart = Pref.showDmChart;
+  late bool showDmChart = Pref.showDmChart;
   late final showViewPoints = Pref.showViewPoints;
   late final showFsScreenshotBtn = Pref.showFsScreenshotBtn;
   late final showFsLockBtn = Pref.showFsLockBtn;
@@ -474,7 +478,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   late final bool enableVerticalExpand = Pref.enableVerticalExpand;
   late final bool pipNoDanmaku = Pref.pipNoDanmaku;
 
-  late final bool tempPlayerConf = Pref.tempPlayerConf;
+  late final bool tempPlayerConf = PlatformUtils.isTV
+      ? !tvPref('tv.global', false)
+      : Pref.tempPlayerConf;
 
   late int? cacheVideoQa = PlatformUtils.isMobile || Platform.isLinux
       ? null
@@ -817,7 +823,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         setting.put(SettingBoxKey.superResolutionType, type.index);
       }
     }
-    pp ??= _videoPlayerController!;
+    if (pp == null && _videoPlayerController is! NativePlayer) {
+      SmartDialog.showToast('超分辨率仅在 mpv 内核可用');
+      return;
+    }
+    pp ??= _videoPlayerController! as NativePlayer;
     switch (type) {
       case SuperResolutionType.disable:
         return pp.command(const ['change-list', 'glsl-shaders', 'clr', '']);
@@ -844,8 +854,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
-  Future<Player> _initPlayer() async {
+  Future<PlatformPlayer> _initPlayer() async {
     assert(_videoPlayerController == null);
+    if (PlatformUtils.isTV &&
+        Platform.isAndroid &&
+        (tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false))) {
+      final media = TvMedia3(BrowserUa.pc);
+      _startListeners(media);
+      return media;
+    }
     final opt = {
       'video-sync': Pref.videoSync,
       if (Platform.isAndroid) 'ao': Pref.audioOutput,
@@ -917,11 +934,27 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return;
       }
       _videoPlayerController = player;
-      if (isAnim && superResolutionType.value != .disable) {
+      if (player is NativePlayer &&
+          isAnim &&
+          superResolutionType.value != .disable) {
         await setShader();
       }
     }
 
+    if (player is TvMedia3) {
+      await player.open(
+        Media(
+          dataSource.videoSource,
+          start: seekTo,
+          extras: {
+            'audio': ?dataSource.audioSource,
+            if (isLive) 'live': '1',
+          },
+        ),
+        play: false,
+      );
+      return;
+    }
     final Map<String, String> extras = {
       if (dataSource is FileSource)
         'cache': 'no'
@@ -965,7 +998,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (dataSource is FileSource) {
       return null;
     }
-    if (_videoPlayerController case final ctr? when (ctr.current.isNotEmpty)) {
+    if (_videoPlayerController case final TvMedia3 media) return media.reload();
+    if (_videoPlayerController case final NativePlayer ctr
+        when (ctr.current.isNotEmpty)) {
       var media = ctr.current.last;
       if (!isLive) media = media.copyWith(start: ctr.state.position);
       return ctr.open(media, play: true);
@@ -1028,7 +1063,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   /// 播放事件监听
-  void _startListeners(NativePlayer player) {
+  void _startListeners(PlatformPlayer player) {
     assert(_subscriptions == null);
     final stream = player.stream;
     _subscriptions = [
@@ -1122,6 +1157,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         })),
       stream.error.listen((String event) {
+        if (player is TvMedia3) {
+          SmartDialog.showToast('播放失败 $event，尝试重新加载或切换到 mpv');
+          isBuffering.value = false;
+          return;
+        }
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
           return;
@@ -1308,7 +1348,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// Toggle Change the videofit accordingly
   void toggleVideoFit(VideoFitType value) {
     _prefFit = videoFit.value = value;
-    video.put(VideoBoxKey.cacheVideoFit, value.index);
+    if (!PlatformUtils.isTV || !tempPlayerConf) {
+      video.put(VideoBoxKey.cacheVideoFit, value.index);
+    }
   }
 
   /// 读取fit

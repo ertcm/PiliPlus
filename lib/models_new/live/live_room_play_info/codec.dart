@@ -2,6 +2,7 @@ import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models_new/live/live_room_play_info/url_info.dart';
 
 class CodecItem {
+  final int bitrate;
   String? codecName;
   LiveQuality currentQn;
   List<LiveQuality> acceptQn;
@@ -9,6 +10,7 @@ class CodecItem {
   List<UrlInfo> urlInfo;
 
   CodecItem({
+    this.bitrate = 0,
     this.codecName,
     required this.currentQn,
     required this.acceptQn,
@@ -20,6 +22,7 @@ class CodecItem {
     Map<String, dynamic> json,
     List<LiveQuality>? liveQn,
   ) => CodecItem(
+    bitrate: int.tryParse('${json['bitrate'] ?? json['bandwidth']}') ?? 0,
     codecName: json['codec_name'],
     currentQn: LiveQuality.fromFormat(json['current_qn'] as int, liveQn),
     acceptQn: (json['accept_qn'] as List)

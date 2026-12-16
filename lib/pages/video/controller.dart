@@ -60,6 +60,7 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/reply_scheme_helper.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
@@ -156,7 +157,7 @@ class VideoDetailController extends GetxController
   set rotate(int value) {
     if (_rotate == value) return;
     final player = plPlayerController.videoPlayerController;
-    if (player == null) return;
+    if (player is! NativePlayer) return;
     _rotate = value;
     player.setProperty('video-rotate', _rotate.toString());
   }
@@ -313,6 +314,7 @@ class VideoDetailController extends GetxController
 
   late final watchProgress = GStorage.watchProgress;
   void cacheLocalProgress() {
+    if (TvPrivacy.current.anonymousHistory) return;
     if (plPlayerController.playerStatus.isCompleted) {
       watchProgress.put(cid.value.toString(), entry.totalTimeMilli);
     } else if (playedTime case final playedTime?) {
@@ -550,7 +552,7 @@ class VideoDetailController extends GetxController
   @override
   BlockConfigMixin get blockConfig => plPlayerController;
   @override
-  Player? get player => plPlayerController.videoPlayerController;
+  PlatformPlayer? get player => plPlayerController.videoPlayerController;
   @override
   bool get isFullScreen => plPlayerController.isFullScreen.value;
   @override
@@ -786,7 +788,7 @@ class VideoDetailController extends GetxController
       }
 
       if (plPlayerController.showDmChart && dmTrend.value == null) {
-        _getDmTrend();
+        loadDmTrend();
       }
     }
 
@@ -887,7 +889,12 @@ class VideoDetailController extends GetxController
         if (progress != null) {
           defaultST = Duration(milliseconds: progress);
         } else {
-          defaultST = Duration(milliseconds: data.lastPlayTime);
+          defaultST = Duration(
+            milliseconds:
+                PlatformUtils.isTV && GStorage.setting.get('tv.resume') == false
+                ? 0
+                : data.lastPlayTime,
+          );
         }
       }
 
@@ -958,7 +965,17 @@ class VideoDetailController extends GetxController
         );
         return;
       }
-      final cacheVideoQa = plPlayerController.cacheVideoQa!;
+      final portraitQa = PlatformUtils.isTV
+          ? GStorage.setting.get('tv.portraitQuality')
+          : null;
+      final portrait = (video.first.height ?? 0) > (video.first.width ?? 0);
+      final cacheVideoQa =
+          portrait &&
+              portraitQa is int &&
+              portraitQa > 0 &&
+              args['tvManualQuality'] != true
+          ? portraitQa
+          : plPlayerController.cacheVideoQa!;
       final (
         int targetQuality,
         FormatItem targetFormat,
@@ -1123,7 +1140,16 @@ class VideoDetailController extends GetxController
   EdgeInfoData? steinEdgeInfo;
   late final RxBool showSteinEdgeInfo = false.obs;
 
-  Future<void> getSteinEdgeInfo([int? edgeId]) async {
+  Future<void>? pendingStein;
+  int? currentEdge;
+  int _edgeRequest = 0;
+
+  Future<void> getSteinEdgeInfo([int? edgeId]) {
+    currentEdge = edgeId;
+    return pendingStein = _loadSteinEdge(edgeId, ++_edgeRequest);
+  }
+
+  Future<void> _loadSteinEdge(int? edgeId, int request) async {
     steinEdgeInfo = null;
     try {
       final res = await Request().get(
@@ -1134,6 +1160,7 @@ class VideoDetailController extends GetxController
           'edge_id': ?edgeId,
         },
       );
+      if (isClosed || request != _edgeRequest) return;
       if (res.data['code'] == 0) {
         steinEdgeInfo = EdgeInfoData.fromJson(res.data['data']);
       } else {
@@ -1154,17 +1181,21 @@ class VideoDetailController extends GetxController
     if (plPlayerController.showViewPoints) {
       viewPointList.clear();
     }
+    final current = (bvid, cid.value);
     final res = await VideoHttp.playInfo(
       bvid: bvid,
       cid: cid.value,
       seasonId: seasonId,
       epId: epId,
     );
+    if (isClosed || current != (bvid, cid.value)) return;
     if (res case Success(:final response)) {
       // interactive video
       if (isUgc && graphVersion == null) {
         try {
-          if (ugcIntroCtr.videoDetail.value.rights?.isSteinGate == 1) {
+          if ((PlatformUtils.isTV &&
+                  (response.interaction?.graphVersion ?? 0) > 0) ||
+              ugcIntroCtr.videoDetail.value.rights?.isSteinGate == 1) {
             graphVersion = response.interaction?.graphVersion;
             getSteinEdgeInfo();
           }
@@ -1228,6 +1259,23 @@ class VideoDetailController extends GetxController
             ? 1
             : 0,
     };
+    if (PlatformUtils.isTV && Pref.subtitlePreferenceV2.index != 0) {
+      final lang = GStorage.setting.get('tv.subtitleLanguage');
+      if (lang is String && lang.isNotEmpty) {
+        final preferred = sub.indexWhere((s) {
+          final code = s.lan.toLowerCase();
+          if (code.startsWith('ai') && Pref.subtitlePreferenceV2.index == 2)
+            return false;
+          return code == lang ||
+              code.startsWith('$lang-') ||
+              code.endsWith('-$lang');
+        });
+        if (preferred >= 0) {
+          await setSubtitle(preferred + 1);
+          return;
+        }
+      }
+    }
     await setSubtitle(idx);
   }
 
@@ -1321,14 +1369,16 @@ class VideoDetailController extends GetxController
       currLang.value = null;
 
       // dm trend
-      if (plPlayerController.showDmChart) {
-        dmTrend.value = null;
-      }
+      _trendRequest++;
+      dmTrend.value = null;
 
       // interactive video
       if (!isStein) {
         graphVersion = null;
       }
+      _edgeRequest++;
+      pendingStein = null;
+      currentEdge = null;
       steinEdgeInfo = null;
       showSteinEdgeInfo.value = false;
     }
@@ -1338,7 +1388,14 @@ class VideoDetailController extends GetxController
       Rx<LoadingState<List<double>>?>(null);
   late final RxBool showDmTrendChart = true.obs;
 
-  Future<void> _getDmTrend() async {
+  int _trendRequest = 0;
+
+  Future<void> loadDmTrend() async {
+    if (isFileSource || !plPlayerController.showDmChart) return;
+    final request = ++_trendRequest;
+    final source = (bvid, cid.value);
+    bool stale() =>
+        isClosed || request != _trendRequest || source != (bvid, cid.value);
     dmTrend.value = LoadingState<List<double>>.loading();
     try {
       final res = await Request().get(
@@ -1357,6 +1414,7 @@ class VideoDetailController extends GetxController
           },
         ),
       );
+      if (stale()) return;
       dynamic json;
       try {
         json = (res.data['modules'] as List).first['params']['data'];
@@ -1371,8 +1429,9 @@ class VideoDetailController extends GetxController
       }
       dmTrend.value = const Error(null);
     } catch (e) {
+      if (stale()) return;
       dmTrend.value = const Error(null);
-      if (kDebugMode) debugPrint('_getDmTrend: $e');
+      if (kDebugMode) debugPrint('loadDmTrend: $e');
     }
   }
 

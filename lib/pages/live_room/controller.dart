@@ -44,6 +44,7 @@ import 'package:PiliPlus/utils/extension/rx_ext.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -192,7 +193,30 @@ class LiveRoomController extends GetxController
   int codecIndex = 0;
   int liveUrlIndex = 0;
 
+  late bool highRate = PlatformUtils.isTV && tvPref('tv.highRate', false);
   void _initStreamIndex() {
+    streamIndex = formatIndex = codecIndex = liveUrlIndex = 0;
+    if (highRate) {
+      var best = -1;
+      final target = currentQn.value?.code;
+      for (final (i, s) in stream.indexed) {
+        for (final (j, f) in s.format.indexed) {
+          for (final (k, c) in f.codec.indexed) {
+            if (c.urlInfo.isEmpty || c.currentQn.code != target) continue;
+            final score =
+                c.bitrate * 2 +
+                ((s.protocolName ?? '').contains('hls') ? 1 : 0);
+            if (score > best) {
+              best = score;
+              streamIndex = i;
+              formatIndex = j;
+              codecIndex = k;
+            }
+          }
+        }
+      }
+      if (best >= 0) return;
+    }
     final pref = Pref.liveStream;
     if (pref != null) {
       try {

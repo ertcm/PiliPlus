@@ -342,10 +342,14 @@ abstract final class Pref {
   static bool get blockToast =>
       _setting.get(SettingBoxKey.blockToast, defaultValue: true);
 
-  static String get blockServer => _setting.get(
-    SettingBoxKey.blockServer,
-    defaultValue: HttpString.sponsorBlockBaseUrl,
-  );
+  static String get blockServer {
+    final server = (_setting.get(SettingBoxKey.blockServer) as String?)
+        ?.trim()
+        .replaceFirst(RegExp(r'/+$'), '');
+    return server == null || server.isEmpty || server == 'https://www.bsbsb.top'
+        ? HttpString.sponsorBlockBaseUrl
+        : server;
+  }
 
   static bool get blockTrack =>
       _setting.get(SettingBoxKey.blockTrack, defaultValue: !kDebugMode);
@@ -512,10 +516,12 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.showSeekPreview, defaultValue: true);
 
   static bool get showDmChart =>
-      _setting.get(SettingBoxKey.showDmChart, defaultValue: false);
+      _setting.get(SettingBoxKey.showDmChart, defaultValue: PlatformUtils.isTV);
 
-  static bool get enableCommAntifraud =>
-      _setting.get(SettingBoxKey.enableCommAntifraud, defaultValue: false);
+  static bool get enableCommAntifraud => _setting.get(
+    SettingBoxKey.enableCommAntifraud,
+    defaultValue: PlatformUtils.isTV,
+  );
 
   static bool get biliSendCommAntifraud =>
       Platform.isAndroid &&
@@ -635,6 +641,7 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.optTabletNav, defaultValue: true);
 
   static bool get horizontalScreen {
+    if (PlatformUtils.isTV) return true;
     bool? horizontalScreen = _setting.get(SettingBoxKey.horizontalScreen);
     if (horizontalScreen == null) {
       final isTablet = DeviceUtils.isTablet;
@@ -680,9 +687,11 @@ abstract final class Pref {
       _setting.get(SettingBoxKey.enableWordRe, defaultValue: false);
 
   static bool get autoExitFullscreen =>
+      !PlatformUtils.isTV &&
       _setting.get(SettingBoxKey.enableAutoExit, defaultValue: true);
 
   static bool get autoPlayEnable =>
+      PlatformUtils.isTV ||
       _setting.get(SettingBoxKey.autoPlayEnable, defaultValue: false);
 
   static bool get pipNoDanmaku =>
@@ -793,8 +802,10 @@ abstract final class Pref {
   static bool get autoPiP =>
       _setting.get(SettingBoxKey.autoPiP, defaultValue: false);
 
-  static bool get enableSponsorBlock =>
-      _setting.get(SettingBoxKey.enableSponsorBlock, defaultValue: false);
+  static bool get enableSponsorBlock => _setting.get(
+    SettingBoxKey.enableSponsorBlock,
+    defaultValue: PlatformUtils.isTV,
+  );
 
   static bool get enableHA =>
       _setting.get(SettingBoxKey.enableHA, defaultValue: true);

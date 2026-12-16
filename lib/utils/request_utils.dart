@@ -598,7 +598,7 @@ abstract final class RequestUtils {
           challenge: json['geetest_challenge'],
           gt: gt,
         );
-      gaiaVgateValidate();
+      await gaiaVgateValidate();
     }
   }
 

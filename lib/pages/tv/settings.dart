@@ -1,0 +1,1070 @@
+part of 'home.dart';
+
+typedef _Option = ({String label, String value, VoidCallback action});
+
+extension _Settings on _TvHomeState {
+  void _jump(Channel target, int index) {
+    _selectChannel(target.index, enter: true);
+    _selectTab(index);
+  }
+
+  Future<void> _quickMenu() async {
+    final item = !settings && area == _Area.content && feed.items.isNotEmpty
+        ? feed.items[index]
+        : null;
+    final actions = <(String, VoidCallback)>[
+      if (_custom) ('自定义页内容', _editCustom),
+      if (search && keyword.isNotEmpty && !_custom && !TvPrivacy.active)
+        ('固定到自定义页', () => _pinSearch(current: true)),
+      if (channel == Channel.live)
+        (
+          '直播分区',
+          () {
+            area = _Area.filters;
+            if (_custom) {
+              _jump(Channel.live, 2);
+            } else {
+              _selectTab(2);
+            }
+          },
+        ),
+      if (_liveChannels) ('编辑我的分区', _editAreas),
+      if (dynamicFeed) ('发布动态', _postDynamic),
+      for (final entry in _historyActions(item).entries)
+        (entry.key, entry.value),
+      for (final entry in _libraryActions(item).entries)
+        (entry.key, entry.value),
+      if (item != null)
+        for (final action in _queueActions(item))
+          (action, () => _startQueue(item, action)),
+      if (item?.hasSeries == true) (item!.series!, () => _series(item)),
+      if (seriesShelf && Accounts.main.isLogin)
+        ('筛选    ${tvWatchStates[feed.watchStatus]}', _filterSeries),
+      if (item?.bvid != null || item?.historyKey != null)
+        ('当前视频操作', () => _actions(item!)),
+      ('刷新当前栏目', _refreshColumn),
+      if (channel == Channel.home && tab == 0 && feed.dismissed.isNotEmpty)
+        (
+          '恢复本次隐藏的推荐',
+          () {
+            feed.dismissed.clear();
+            _selectTab(0);
+          },
+        ),
+      if (feed.previousStart != null) ('上次看到位置', _previousRecommendations),
+      if (channel == Channel.home || channel == Channel.zone)
+        (
+          '推荐流设置',
+          () => _jump(Channel.settings, TvSettingSection.recommendation.index),
+        ),
+      ('无痕模式    ${TvPrivacy.current.label}', _privateMode),
+      ('离线缓存', () => openTvOffline(context)),
+      ('个人中心', () => _jump(Channel.mine, 5)),
+      ('消息', () => _jump(Channel.mine, 6)),
+      for (final section in const [
+        TvSettingSection.player,
+        TvSettingSection.video,
+        TvSettingSection.danmaku,
+        TvSettingSection.subtitle,
+        TvSettingSection.sponsor,
+        TvSettingSection.reply,
+        TvSettingSection.dynamics,
+        TvSettingSection.privacy,
+      ])
+        (section.title, () => _jump(Channel.settings, section.index)),
+    ];
+    final i = await chooseTv(context, '快捷操作', [for (final a in actions) a.$1]);
+    if (i != null && mounted) actions[i].$2();
+  }
+
+  _Option _personalOption(
+    String label,
+    Future<void> Function() run, {
+    bool login = true,
+    String value = '查看',
+  }) => (
+    label: label,
+    value: login && !Accounts.main.isLogin ? '需登录' : value,
+    action: () async {
+      if (login && !Accounts.main.isLogin) {
+        await _login();
+        if (!mounted || !Accounts.main.isLogin) return;
+      }
+      try {
+        await run();
+      } catch (_) {
+        if (mounted) SmartDialog.showToast('暂时无法加载，请稍后重试');
+      }
+    },
+  );
+
+  List<_Option> get _personalOptions => tab == 6
+      ? [
+          _personalOption('消息设置', () => tvMsgSettings(context)),
+          _personalOption('折叠消息', () => tvFolded(context)),
+          for (final section in TvInbox.values)
+            _personalOption(section.label, () => openTvInbox(context, section)),
+        ]
+      : [
+          _personalOption(
+            '离线缓存',
+            () => openTvOffline(context),
+            login: false,
+            value: '播放与管理',
+          ),
+          _personalOption(
+            '播放队列',
+            () => tvResumeQueue(context),
+            login: false,
+            value: '继续播放',
+          ),
+          _personalOption(
+            '评论记录',
+            () => openTvReplies(context),
+            value: '本机',
+          ),
+          _personalOption(
+            '我的空间',
+            () => openTvMember(context, Accounts.main.mid),
+          ),
+          _personalOption('编辑资料', () => tvEditProfile(context)),
+          _personalOption('关注分组管理', () => tvGroups(context)),
+          for (final list in TvPeople.values)
+            _personalOption(list.label, () => openTvPeople(context, list)),
+          _personalOption('我的订阅', () => openTvSubscriptions(context)),
+          _personalOption('硬币记录', () => openTvCoins(context, false)),
+          _personalOption('经验记录', () => openTvCoins(context, true)),
+        ];
+
+  List<_Option> get _danmakuOptions {
+    final blocked = DanmakuOptions.blockTypes;
+    return [
+      _switch('弹幕开关', Pref.enableShowDanmaku, SettingBoxKey.enableShowDanmaku),
+      _switch(
+        '直播弹幕',
+        Pref.enableShowLiveDanmaku,
+        SettingBoxKey.enableShowLiveDanmaku,
+      ),
+      _choice(
+        'SuperChat (醒目留言) 显示类型',
+        Pref.superChatType,
+        SuperChatType.values,
+        (v) => v.label,
+        (v) => GStorage.setting.put(SettingBoxKey.superChatType, v.index),
+      ),
+      _choice<double>(
+        '显示区域',
+        Pref.danmakuShowArea,
+        [.25, .5, .75, 1],
+        (v) => '${(v * 100).round()}%',
+        (v) {
+          DanmakuOptions.danmakuShowArea = v;
+          GStorage.setting.put(SettingBoxKey.danmakuShowArea, v);
+        },
+      ),
+      _choice<double>(
+        '不透明度',
+        Pref.danmakuOpacity,
+        [.25, .5, .75, 1],
+        (v) => '${(v * 100).round()}%',
+        (v) => GStorage.setting.put(SettingBoxKey.danmakuOpacity, v),
+      ),
+      _choice<double>(
+        '全屏字体大小',
+        Pref.danmakuFontScaleFS,
+        [.5, .65, .8, 1, 1.2, 1.4, 1.6, 2, 2.5],
+        (v) => '$v ×',
+        (v) {
+          DanmakuOptions.danmakuFontScale = DanmakuOptions.danmakuFontScaleFS =
+              v;
+          GStorage.setting.put(SettingBoxKey.danmakuFontScale, v);
+          GStorage.setting.put(SettingBoxKey.danmakuFontScaleFS, v);
+        },
+      ),
+      _choice(
+        '字体粗细',
+        Pref.danmakuFontWeight,
+        List.generate(9, (i) => i),
+        (v) => '${v + 1}',
+        (v) {
+          DanmakuOptions.danmakuFontWeight = v;
+          GStorage.setting.put(SettingBoxKey.danmakuFontWeight, v);
+        },
+      ),
+      _choice<double>(
+        '描边粗细',
+        Pref.danmakuStrokeWidth,
+        List.generate(11, (i) => i / 2),
+        (v) => v.toStringAsFixed(1),
+        (v) {
+          DanmakuOptions.danmakuStrokeWidth = v;
+          GStorage.setting.put(SettingBoxKey.danmakuStrokeWidth, v);
+        },
+      ),
+      _choice<double>(
+        '弹幕行高',
+        Pref.danmakuLineHeight,
+        List.generate(21, (i) => (i + 10) / 10),
+        (v) => v.toStringAsFixed(1),
+        (v) {
+          DanmakuOptions.danmakuLineHeight = v;
+          GStorage.setting.put(SettingBoxKey.danmakuLineHeight, v);
+        },
+      ),
+      _choice<double>(
+        '静态弹幕时长',
+        Pref.danmakuStaticDuration,
+        List.generate(50, (i) => i + 1.0),
+        (v) => '${v.round()} 秒',
+        (v) {
+          DanmakuOptions.danmakuStaticDuration = v;
+          GStorage.setting.put(SettingBoxKey.danmakuStaticDuration, v);
+        },
+      ),
+      _choice<double>(
+        '滚动弹幕时长',
+        Pref.danmakuDuration,
+        List.generate(50, (i) => i + 1.0),
+        (v) => '${v.round()} 秒',
+        (v) {
+          DanmakuOptions.danmakuDuration = v;
+          GStorage.setting.put(SettingBoxKey.danmakuDuration, v);
+        },
+      ),
+      _choice(
+        '智能云屏蔽',
+        Pref.danmakuWeight,
+        List.generate(11, (i) => i),
+        (v) => v == 0 ? '关闭' : '等级 $v',
+        (v) {
+          DanmakuOptions.danmakuWeight = v;
+          GStorage.setting.put(SettingBoxKey.danmakuWeight, v);
+        },
+      ),
+      _flag('跟随 B 站弹幕屏蔽', 'tv.followShield', true),
+      _flag('显示高赞弹幕图标', 'tv.highLike', true),
+      _switch('合并弹幕', Pref.mergeDanmaku, SettingBoxKey.mergeDanmaku),
+      _switch('显示会员彩色弹幕', Pref.showVipDanmaku, SettingBoxKey.showVipDanmaku),
+      _switch(
+        '海量弹幕',
+        Pref.danmakuMassiveMode,
+        SettingBoxKey.danmakuMassiveMode,
+        onChanged: (v) => DanmakuOptions.danmakuMassiveMode = v,
+      ),
+      _switch(
+        '固定转滚动',
+        Pref.danmakuStatic2Scroll,
+        SettingBoxKey.danmakuStatic2Scroll,
+        onChanged: (v) => DanmakuOptions.danmakuStatic2Scroll = v,
+      ),
+      _switch(
+        '滚动弹幕固定速度',
+        Pref.danmakuFixedV,
+        SettingBoxKey.danmakuFixedV,
+        onChanged: (v) => DanmakuOptions.danmakuFixedV = v,
+      ),
+      _personalOption(
+        '弹幕屏蔽',
+        () => editTvDmRules(context),
+        value: '关键词 / 正则 / UID',
+      ),
+      for (final (type, name) in const [
+        (2, '滚动'),
+        (4, '底部'),
+        (5, '顶部'),
+        (6, '彩色'),
+        (7, '高级'),
+      ])
+        (
+          label: '屏蔽$name弹幕',
+          value: blocked.contains(type) ? '已开启' : '已关闭',
+          action: () {
+            if (!blocked.remove(type)) blocked.add(type);
+            DanmakuOptions.blockColorful = blocked.contains(6);
+            GStorage.setting.put(
+              SettingBoxKey.danmakuBlockType,
+              blocked.toList(),
+            );
+            _refreshOptions();
+          },
+        ),
+    ];
+  }
+
+  List<_Option> get _subtitleOptions => [
+    _choice(
+      '字幕偏好',
+      Pref.subtitlePreferenceV2,
+      SubtitlePrefType.values,
+      (v) => v.desc,
+      (v) => GStorage.setting.put(SettingBoxKey.subtitlePreferenceV2, v.index),
+    ),
+    _choice(
+      '首选字幕语言',
+      tvPref('tv.subtitleLanguage', ''),
+      ['', 'zh', 'zh-cn', 'zh-hans', 'zh-hant', 'en', 'ja', 'ko'],
+      (v) =>
+          const {
+            '': '跟随片源',
+            'zh': '中文',
+            'zh-cn': '中文（中国）',
+            'zh-hans': '简体中文',
+            'zh-hant': '繁体中文',
+            'en': '英语',
+            'ja': '日语',
+            'ko': '韩语',
+          }[v] ??
+          v,
+      (v) => GStorage.setting.put('tv.subtitleLanguage', v),
+    ),
+    _choice(
+      '字体粗细',
+      Pref.subtitleFontWeight,
+      List.generate(9, (i) => i),
+      (v) => '${v + 1}',
+      (v) => GStorage.setting.put(SettingBoxKey.subtitleFontWeight, v),
+    ),
+    _choice<double>(
+      '全屏字体大小',
+      Pref.subtitleFontScaleFS,
+      [.8, 1, 1.2, 1.5, 1.8, 2, 2.5],
+      (v) => '$v ×',
+      (v) {
+        GStorage.setting.put(SettingBoxKey.subtitleFontScaleFS, v);
+        GStorage.setting.put(SettingBoxKey.subtitleFontScale, v);
+      },
+    ),
+    _choice<double>(
+      '背景不透明度',
+      Pref.subtitleBgOpacity,
+      [0, .25, .5, .67, .75, 1],
+      (v) => '${(v * 100).round()}%',
+      (v) => GStorage.setting.put(SettingBoxKey.subtitleBgOpacity, v),
+    ),
+    _choice(
+      '底部边距',
+      Pref.subtitlePaddingB,
+      [8, 16, 24, 32, 48, 64, 96],
+      (v) => '$v',
+      (v) => GStorage.setting.put(SettingBoxKey.subtitlePaddingB, v),
+    ),
+  ];
+
+  Future<void> _switchAccount() async {
+    final saved = Accounts.account.values.toList();
+    final i = await chooseTv(context, '切换账号', [
+      for (final a in saved)
+        a == Accounts.main ? '当前 · $ifLoggedInLabel' : 'UID ${a.mid}',
+      '添加账号',
+    ], initial: saved.indexWhere((a) => a == Accounts.main));
+    if (i == null || !mounted || opening) return;
+    if (i == saved.length) return _login();
+    if (Accounts.accountMode.every((a) => a == saved[i])) return;
+    if (await chooseTv(context, '将四项账号用途全部切换为 UID ${saved[i].mid}？', [
+              '取消',
+              '确认切换',
+            ]) !=
+            1 ||
+        !mounted) {
+      return;
+    }
+    opening = true;
+    _refreshOptions();
+    try {
+      await LoginPageController.useTvAccount(saved[i]);
+    } catch (_) {
+      SmartDialog.showToast('切换账号失败，请重新登录');
+    } finally {
+      if (mounted) {
+        opening = false;
+        if (settings) _refreshOptions();
+      }
+    }
+  }
+
+  _Option _switch(
+    String label,
+    bool enabled,
+    String key, {
+    ValueChanged<bool>? onChanged,
+  }) => (
+    label: label,
+    value: enabled ? '已开启' : '已关闭',
+    action: () {
+      GStorage.setting.put(key, !enabled);
+      onChanged?.call(!enabled);
+      _refreshOptions();
+    },
+  );
+
+  _Option _choice<T>(
+    String label,
+    T value,
+    List<T> choices,
+    String Function(T) describe,
+    void Function(T) save,
+  ) => (
+    label: label,
+    value: describe(value),
+    action: () async {
+      final i = await chooseTv(
+        context,
+        label,
+        choices.map(describe).toList(),
+        initial: math.max(0, choices.indexOf(value)),
+      );
+      if (i != null && mounted) {
+        save(choices[i]);
+        _refreshOptions();
+      }
+    },
+  );
+
+  TvSettingSection? get _section =>
+      personal ? null : TvSettingSection.values[tab];
+
+  List<_Option> get _settings => switch (_section) {
+    null => _personalOptions,
+    .player => _playerOptions,
+    .video => _videoOptions,
+    .danmaku => _danmakuOptions,
+    .subtitle => _subtitleOptions,
+    .sponsor => _sponsorOptions,
+    .reply => _replyOptions,
+    .dynamics => [
+      _flag('关注 UP 主更新提示', 'tv.updates', true),
+      _switch(
+        'Live Photo',
+        Pref.enableLivePhoto,
+        SettingBoxKey.enableLivePhoto,
+      ),
+      _switch(
+        '发布/转发动态反诈',
+        Pref.enableCreateDynAntifraud,
+        SettingBoxKey.enableCreateDynAntifraud,
+      ),
+      _switch(
+        '屏蔽带货动态',
+        Pref.antiGoodsDyn,
+        SettingBoxKey.antiGoodsDyn,
+        onChanged: (v) => DynamicsDataModel.antiGoodsDyn = v,
+      ),
+    ],
+    .style => _appearance,
+    .privacy => _accountOptions,
+    .recommendation => _recommendOptions,
+    .layout => _layoutOptions,
+    .remote => _remoteOptions,
+    .network => _networkOptions,
+    .live => _liveOptions,
+    .extra => _extraOptions,
+  };
+
+  List<_Option> get _accountOptions => [
+    (
+      label: Accounts.account.isEmpty ? '登录' : '切换账号',
+      value: ifLoggedInLabel,
+      action: Accounts.account.isEmpty ? _login : _switchAccount,
+    ),
+    ..._privacyOptions,
+    if (Accounts.main.isLogin)
+      (
+        label: '退出登录',
+        value: '仅本机',
+        action: () async {
+          if (await chooseTv(context, '退出当前电视端账号？', ['取消', '退出登录']) == 1) {
+            await Accounts.deleteAll({Accounts.main});
+            if (mounted) _refreshOptions();
+          }
+        },
+      ),
+    _personalOption(
+      TvPeople.blocked.label,
+      () => openTvPeople(context, TvPeople.blocked),
+    ),
+  ];
+
+  List<_Option> get _replyOptions => [
+    _switch(
+      '发评反诈',
+      Pref.enableCommAntifraud,
+      SettingBoxKey.enableCommAntifraud,
+    ),
+    _switch(
+      '屏蔽带货评论',
+      Pref.antiGoodsReply,
+      SettingBoxKey.antiGoodsReply,
+      onChanged: (v) => ReplyGrpc.antiGoodsReply = v,
+    ),
+    _switch('记录评论', Pref.saveReply, SettingBoxKey.saveReply),
+    _personalOption('评论记录', () => openTvReplies(context), value: '本机'),
+  ];
+
+  List<_Option> get _extraOptions => [
+    (label: '缓存管理', value: '目录与容量', action: () => tvStorage(context)),
+    (label: '日志管理', value: '查看与导出', action: () => tvLogs(context)),
+    (label: '导入 / 导出配置', value: '本机 / 文件', action: () => tvTransfer(context)),
+    (label: '设备信息', value: '版本与设备', action: () => tvDevice(context)),
+    (
+      label: '设备解码器',
+      value: 'Android MediaCodec',
+      action: () => tvDecoders(context),
+    ),
+    (label: '设备解码能力', value: '硬解与 HDR', action: () => tvCapabilities(context)),
+    (label: '检查更新', value: '在线 / 本地 APK', action: () => tvUpdate(context)),
+    _choice(
+      '关注列表排序',
+      Pref.followOrderType,
+      FollowOrderType.values,
+      (v) => v.title,
+      (v) => GStorage.setting.put(SettingBoxKey.followOrderType, v.index),
+    ),
+    _switch('搜索建议', Pref.searchSuggestion, SettingBoxKey.searchSuggestion),
+    _switch('搜索发现', Pref.enableSearchRcmd, SettingBoxKey.enableSearchRcmd),
+    _switch(
+      '记录搜索历史',
+      Pref.recordSearchHistory,
+      SettingBoxKey.recordSearchHistory,
+    ),
+    (
+      label: '清空搜索历史',
+      value: '${TvFeed.searchHistory.length} 条',
+      action: () async {
+        if (await chooseTv(context, '清空全部搜索历史？', ['取消', '清空']) == 1) {
+          await GStorage.setting.delete('tvSearchHistory');
+          if (mounted) _refreshOptions();
+        }
+      },
+    ),
+    (
+      label: TvSettingSection.sponsor.title,
+      value: '查看',
+      action: () => _jump(Channel.settings, TvSettingSection.sponsor.index),
+    ),
+    _choice(
+      '番剧片头/片尾跳过类型',
+      Pref.pgcSkipType,
+      SkipType.values,
+      (it) => it.label,
+      (it) => GStorage.setting.put(SettingBoxKey.pgcSkipType, it.index),
+    ),
+  ];
+
+  List<_Option> get _playerOptions => [
+    _choice(
+      '播放顺序',
+      Pref.playRepeat,
+      PlayRepeat.values,
+      (mode) => mode.label,
+      (mode) => GStorage.video.put(VideoBoxKey.playRepeat, mode.index),
+    ),
+    _choice<double>(
+      '默认倍速',
+      Pref.playSpeedDefault,
+      Pref.speedList,
+      (v) => '$v ×',
+      (v) => GStorage.video.put(VideoBoxKey.playSpeedDefault, v),
+    ),
+    (
+      label: '自定义倍速',
+      value: '${Pref.speedList.length} 档',
+      action: () async {
+        await editTvSpeeds(context);
+        if (mounted) _refreshOptions();
+      },
+    ),
+    _choice(
+      '快进/快退时长',
+      Pref.fastForBackwardDuration,
+      [5, 10, 15, 30, 60],
+      (v) => '$v 秒',
+      (v) => GStorage.setting.put(SettingBoxKey.fastForBackwardDuration, v),
+    ),
+    _choice(
+      '底部进度条展示',
+      Pref.btmProgressBehavior,
+      BtmProgressBehavior.values,
+      (v) => v.label,
+      (v) => GStorage.setting.put(SettingBoxKey.btmProgressBehavior, v.index),
+    ),
+    _switch('显示高能进度条', Pref.showDmChart, SettingBoxKey.showDmChart),
+    _switch('滑动跳转预览视频缩略图', Pref.showSeekPreview, SettingBoxKey.showSeekPreview),
+    _switch(
+      '分P/合集：倒序播放从首集开始播放',
+      Pref.reverseFromFirst,
+      SettingBoxKey.reverseFromFirst,
+    ),
+    _choice(
+      '超分辨率',
+      Pref.superResolutionType,
+      SuperResolutionType.values,
+      (v) => v.label,
+      (v) => GStorage.setting.put(SettingBoxKey.superResolutionType, v.index),
+    ),
+    _choice(
+      '音量均衡',
+      Pref.audioNormalization,
+      [
+        '0',
+        '1',
+        '2',
+        if (Pref.audioNormalization.length > 1) Pref.audioNormalization,
+      ],
+      AudioNormalization.getTitleFromConfig,
+      (v) => GStorage.setting.put(SettingBoxKey.audioNormalization, v),
+    ),
+    (
+      label: '自定义滤镜参数',
+      value: Pref.audioNormalization.length > 1
+          ? '已启用'
+          : 'dynaudnorm / loudnorm',
+      action: _filterAudio,
+    ),
+    if (Pref.audioNormalization == '2' ||
+        Pref.audioNormalization.startsWith('loudnorm='))
+      _choice(
+        '服务器无loudnorm配置时使用',
+        Pref.fallbackNormalization,
+        const ['0', '1'],
+        AudioNormalization.getTitleFromConfig,
+        (v) => GStorage.setting.put(SettingBoxKey.fallbackNormalization, v),
+      ),
+  ];
+
+  List<_Option> get _videoOptions {
+    final decodeOptions = {
+      HwDecType.kHwdec: '硬件优先',
+      HwDecType.mediacodecCopy.hwdec: '兼容硬解',
+      HwDecType.no.hwdec: '启用软解',
+    };
+    return [
+      if (tvPref('tv.ipv4', false))
+        (
+          label: '播放器内核',
+          value: 'ExoPlayer · 仅 IPv4',
+          action: () => SmartDialog.showToast('可在网络设置关闭仅使用 IPv4'),
+        )
+      else
+        _select('播放器内核', 'tv.engine', ['mpv', 'ExoPlayer']),
+      if (tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false))
+        _select('渲染视图', 'tv.render', ['SurfaceView', 'TextureView']),
+      _choice(
+        '默认画质',
+        VideoQuality.fromCode(Pref.defaultVideoQa),
+        VideoQuality.values,
+        (q) => q.desc,
+        (q) {
+          GStorage.setting.put(SettingBoxKey.defaultVideoQa, q.code);
+          GStorage.setting.put(SettingBoxKey.defaultVideoQaCellular, q.code);
+        },
+      ),
+      _choice(
+        '竖屏视频默认画质',
+        tvPref('tv.portraitQuality', 0),
+        [0, for (final q in VideoQuality.values) q.code],
+        (v) => v == 0 ? '跟随默认画质' : VideoQuality.fromCode(v).desc,
+        (v) => GStorage.setting.put('tv.portraitQuality', v),
+      ),
+      _choice(
+        '默认音质',
+        AudioQuality.fromCode(Pref.defaultAudioQa),
+        AudioQuality.values,
+        (q) => q.desc,
+        (q) {
+          GStorage.setting.putAll({
+            SettingBoxKey.defaultAudioQa: q.code,
+            SettingBoxKey.defaultAudioQaCellular: q.code,
+          });
+        },
+      ),
+      _choice(
+        '首选解码格式',
+        Pref.preferCodecs.firstOrNull ?? VideoDecodeFormatType.AVC,
+        VideoDecodeFormatType.values,
+        (v) => v.name,
+        (v) {
+          final order = [
+            v.name,
+            for (final codec in Pref.preferCodecs)
+              if (codec != v) codec.name,
+          ];
+          GStorage.setting.putAll({
+            SettingBoxKey.preferCodecs: order,
+            SettingBoxKey.preferCodecsCellular: order,
+          });
+        },
+      ),
+      _choice(
+        '硬解模式',
+        Pref.enableHA ? Pref.hardwareDecoding : HwDecType.no.hwdec,
+        decodeOptions.keys.toList(),
+        (v) => decodeOptions[v] ?? '自定义',
+        (v) {
+          final hardware = v != HwDecType.no.hwdec;
+          GStorage.setting.putAll({
+            SettingBoxKey.enableHA: hardware,
+            SettingBoxKey.hardwareDecoding: hardware ? v : HwDecType.kHwdec,
+          });
+        },
+      ),
+    ];
+  }
+
+  List<_Option> get _sponsorOptions {
+    final rules = Pref.blockSettings;
+    return [
+      _switch(
+        '空降助手',
+        Pref.enableSponsorBlock,
+        SettingBoxKey.enableSponsorBlock,
+      ),
+      if (Pref.enableSponsorBlock) ...[
+        (
+          label: '服务器地址',
+          value: Uri.tryParse(Pref.blockServer)?.host ?? '自定义',
+          action: () async {
+            await editBlockServer(context);
+            if (mounted) _refreshOptions();
+          },
+        ),
+        (
+          label: '用户 ID',
+          value: '修改或随机生成',
+          action: () async {
+            final i = await chooseTv(context, '用户 ID', [
+              '修改用户 ID',
+              '随机生成用户 ID',
+            ]);
+            if (i == null || !mounted) return;
+            final raw = i == 0
+                ? await tvInput(
+                    context,
+                    '修改用户 ID',
+                    initial: Pref.blockUserID,
+                    validate: (s) => RegExp(r'^[a-zA-Z0-9]{30,}$').hasMatch(s)
+                        ? null
+                        : '至少 30 位字母或数字',
+                  )
+                : null;
+            if (!mounted ||
+                i == 0 && raw == null ||
+                !await tvConfirm(
+                  context,
+                  '更换用户 ID',
+                  '空降助手的贡献记录和投票关联原 ID。请先自行保管原 ID。',
+                  accept: '确认更换',
+                )) {
+              return;
+            }
+            if (i == 1) {
+              await GStorage.setting.delete(SettingBoxKey.blockUserID);
+              Pref.blockUserID;
+            } else {
+              await GStorage.setting.put(SettingBoxKey.blockUserID, raw);
+            }
+            SmartDialog.showToast('用户 ID 已更新');
+          },
+        ),
+        (label: '您的信息', value: '查看统计', action: () => showBlockStats(context)),
+        _switch('显示跳过Toast', Pref.blockToast, SettingBoxKey.blockToast),
+        _switch('跳过次数统计跟踪', Pref.blockTrack, SettingBoxKey.blockTrack),
+        (
+          label: '最短片段时长',
+          value: '${Pref.blockLimit} 秒',
+          action: () async {
+            final raw = await tvInput(
+              context,
+              '最短时长（秒）',
+              initial: Pref.blockLimit.toString(),
+              keyboard: const TextInputType.numberWithOptions(decimal: true),
+              validate: (s) =>
+                  (double.tryParse(s) ?? -1) >= 0 && double.parse(s).isFinite
+                  ? null
+                  : '请输入非负秒数',
+            );
+            if (raw == null || !mounted) return;
+            GStorage.setting.put(SettingBoxKey.blockLimit, double.parse(raw));
+            _refreshOptions();
+          },
+        ),
+        (
+          label: '片段标记颜色',
+          value: '按分类设置',
+          action: () async {
+            final i = await chooseTv(context, '选择要配色的分类', [
+              for (final r in rules) r.first.title,
+              '恢复所有默认颜色',
+            ]);
+            if (!mounted || i == null) return;
+            if (i == rules.length) {
+              if (await chooseTv(context, '恢复所有片段颜色？', ['取消', '恢复默认']) == 1) {
+                await GStorage.setting.delete(SettingBoxKey.blockColor);
+              }
+              return;
+            }
+            final values = Pref.blockColor
+                .map((e) => e.toARGB32().toRadixString(16).substring(2))
+                .toList();
+            final raw = await tvInput(
+              context,
+              rules[i].first.title,
+              initial: values[i],
+              hint: '六位颜色值',
+              validate: (s) => RegExp(r'^#?[A-Fa-f0-9]{6}$').hasMatch(s)
+                  ? null
+                  : '请输入六位十六进制颜色值',
+            );
+            if (raw == null) return;
+            values[i] = raw.replaceFirst('#', '');
+            await GStorage.setting.put(SettingBoxKey.blockColor, values);
+          },
+        ),
+        for (final (i, rule) in rules.indexed)
+          _choice(
+            rule.first.title,
+            rule.second,
+            SkipType.values,
+            (v) => v.label,
+            (v) {
+              final values = rules.map((r) => r.second.index).toList();
+              values[i] = v.index;
+              GStorage.setting.put(SettingBoxKey.blockSettings, values);
+            },
+          ),
+      ],
+    ];
+  }
+
+  String _optionHelp(_Option option) => switch (option.label) {
+    '首页推荐来源' => '选择 Web 端、App 端或桌面端 / PC。各来源的推荐内容、排序和可用标签有差别。',
+    '保留首页推荐刷新' => '通过菜单刷新时，新内容排在前面，上次浏览的内容保留在后面。离开推荐页后重新加载。',
+    '显示上次看到位置提示' => '保留推荐刷新后，在旧内容开始处显示标记。按菜单键可跳到「上次看到位置」。',
+    '点赞率' => '按点赞数与播放量的比例筛选 Web 推荐、热门和分区。缺少统计数据的视频不按此项过滤。',
+    '标题关键词过滤' => '应用于推荐、热门、分区及启用过滤的相关视频。支持正则表达式，多个关键词用 | 分隔，留空清除。',
+    '分区关键词过滤' => '按分区名过滤 App 推荐、热门和分区。可用 | 分隔多个关键词，留空清除。',
+    '视频时长' => '隐藏低于该时长的推荐视频。选择「自定义」可按秒输入。',
+    '播放量' => '按最低播放次数过滤推荐、热门、分区以及启用过滤的相关视频。',
+    '已关注UP豁免推荐过滤' => '在首页推荐中保留带有已关注标记的 UP 投稿。相关视频没有这个标记。',
+    '过滤器也应用于详情页相关视频' => '标题、时长、点赞率和播放量条件也用于播放器里的「相关视频」。',
+    '无痕模式' => _privacyHelp,
+    '主账号' || '记录观看' || '视频取流' || '推荐' => _roleHelp(option.label),
+    '切换账号' => '快速切换会同时更改四项用途，也可以在下方为各项单独选账号。添加新账号后可自行分配。',
+    '了解账号模式' => '查看每项用途当前指定的账号和无痕模式的影响。',
+    '底部进度条展示' => '控制栏收起后仍可显示底部进度条。电视版始终全屏播放，「仅全屏时展示」与「始终展示」效果相同。',
+    '显示高能进度条' => '波峰代表该时段的弹幕数量。没有数据时只显示进度条。关闭弹幕文字后仍可查看高能进度条。',
+    '滑动跳转预览视频缩略图' => '播放时按左右键或长按连续快进快退，预览目标画面。片源没有缩略图时显示时间。',
+    '分P/合集：倒序播放从首集开始播放' => '在选集里切换播放顺序时，从排列后的第一集开始。关闭后留在当前集。',
+    '超分辨率' => '默认设置对番剧生效，需硬件解码和设备支持。单个视频也可在播放菜单中调整。',
+    '音量均衡' => 'mpv 下次播放使用所选的音频滤镜，降低不同片源的音量差异。',
+    'SuperChat (醒目留言) 显示类型' => '下次打开直播间后生效。播放中按下键选「醒目留言」，可滚动查看和打开全文。',
+    '海量弹幕' => '弹幕密集时会增加设备负担，卡顿时可尝试关闭。',
+    'UP 关注卡片' => '进度条显示时按上键选择关注按钮，再按上打开更多设置。左键可进入主页。自定义快捷键优先。',
+    '在线人数常驻' => '视频右上角显示实时观看人数，控制栏收起后保留。直播显示高能观众或房间观看数据。',
+    '触屏手势' => '中间双击暂停，左右双击跳转。横滑定位，两侧竖滑调整亮度和音量。长按临时加速，双指缩放。',
+    '播放设置应用到全局' => '保存播放时调整的画质、音质、倍速、字幕、弹幕、画面比例、播放顺序和进度条等，作为下次播放的默认值。',
+    '长按快进模式' => '递增加速每秒提高一档，长视频可达到更高倍率。松开后跳转，重新按下从首档开始。按视频总时长可指定遍历时间。',
+    '长按遍历全片时间' => '在按视频总时长模式下生效。选择 30 秒时，长按约 15 秒可以跨过半部视频。',
+    '自定义页内容' => '把不同频道的栏目放到同一页浏览，或固定一个关键词和指定类型的搜索结果。',
+    '风控验证' => 'B 站要求人机验证后可在此手动完成。图形操作可能需要鼠标。请求有效期为五分钟。',
+    '导入 / 导出配置' => '可迁移主题、布局、按键、画质、播放、弹幕和网络偏好。文件内包含手动固定的搜索词，不含登录凭据。',
+    '检查更新' => '选择本地电视版 APK，或配置电视版 HTTPS 更新清单。安装前检查版本、包名和签名。',
+    '设备解码能力' => '查看当前播放器设置、系统报告的硬解、分辨率和 HDR 能力。实际解码器见播放信息。',
+    '播放器内核' => '下次打开播放器时生效。mpv 支持滤镜及超分辨率。ExoPlayer 使用 Android Media3，支持选择渲染视图。',
+    '渲染视图' => 'ExoPlayer 下次播放时生效。优先使用 SurfaceView，画面出现遮挡时可尝试 TextureView。',
+    '硬解模式' => '播放黑屏或闪退时，可尝试兼容硬解或启用软解。软解对处理器要求较高。',
+    '首选解码格式' => '优先使用此编码，不可用时自动切换。老款电视可优先尝试 AVC。',
+    '默认画质' => '尝试选择不超过此画质的最高可用清晰度。',
+    '发布/转发动态反诈' => '公开发布或转发后约 5 秒，检查游客能否打开动态详情。仅自己可见的动态会跳过检查。',
+    '屏蔽带货动态' => '刷新动态后，隐藏含商品卡片的动态及其转发。',
+    '屏蔽带货评论' => '重新打开评论区时过滤含商品链接或商品标记的评论。',
+    '发评反诈' => '发送后约 8 秒检查评论是否可见。也可以在「评论记录」里选择「检查评论」。',
+    '记录评论' => '在本机记录新发表的评论。更改此项后，完全退出并重新打开应用生效。',
+    '服务器地址' => Pref.blockServer,
+    '跳过次数统计跟踪' => '开启后会向所选服务器报告片段跳过次数。',
+    '您的信息' => '按空降助手用户 ID 统计贡献，与哔哩哔哩账号独立。',
+    '最短片段时长' => '忽略短于此时长的片段。',
+    '番剧片头/片尾跳过类型' => '选择番剧片头和片尾的跳过方式。',
+    _ => option.value,
+  };
+
+  Widget _settingsView() {
+    final options = _settings;
+    final accent = tvAccent(context);
+    final section = _section;
+    final messages = personal && tab == 6;
+    final option = options[index];
+    rowExtent = 61;
+    return Row(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: [
+        Expanded(
+          flex: 3,
+          child: ListView.builder(
+            controller: grid,
+            itemCount: options.length,
+            itemExtent: rowExtent,
+            itemBuilder: (_, i) {
+              final selected = area == _Area.content && i == index;
+              final option = options[i];
+              return GestureDetector(
+                onTap: option.action,
+                child: Container(
+                  margin: const EdgeInsets.symmetric(vertical: 3),
+                  padding: const EdgeInsets.symmetric(horizontal: 19),
+                  decoration: BoxDecoration(
+                    color: selected
+                        ? accent
+                        : TvLook.text.withValues(alpha: .065),
+                    borderRadius: BorderRadius.circular(15),
+                  ),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          option.label,
+                          style: TextStyle(
+                            color: selected ? ink : TvLook.text,
+                          ),
+                        ),
+                      ),
+                      if (section == TvSettingSection.style && i == 1) ...[
+                        Icon(
+                          Icons.palette_outlined,
+                          color: selected ? ink : tvLabelAccent(context),
+                          size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                      ],
+                      ConstrainedBox(
+                        constraints: const BoxConstraints(maxWidth: 165),
+                        child: Text(
+                          option.value,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: selected ? ink : tvLabelAccent(context),
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 10),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: selected ? ink : TvLook.hint,
+                      ),
+                    ],
+                  ),
+                ),
+              );
+            },
+          ),
+        ),
+        const SizedBox(width: 34),
+        Expanded(
+          flex: 2,
+          child: Container(
+            margin: const EdgeInsets.only(top: 4, right: 8, bottom: 20),
+            padding: const EdgeInsets.all(24),
+            decoration: BoxDecoration(
+              borderRadius: BorderRadius.circular(22),
+              border: Border.all(color: Colors.white12),
+              gradient: LinearGradient(
+                begin: Alignment.topLeft,
+                end: Alignment.bottomRight,
+                colors: [Color.lerp(TvLook.base, accent, .16)!, TvLook.card],
+              ),
+            ),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  section?.icon ??
+                      (messages
+                          ? Icons.mail_outline
+                          : Icons.account_circle_outlined),
+                  size: 36,
+                  color: tvLabelAccent(context),
+                ),
+                const SizedBox(height: 20),
+                Text(
+                  labels[tab],
+                  style: const TextStyle(
+                    fontSize: 25,
+                    fontWeight: FontWeight.bold,
+                  ),
+                ),
+                const SizedBox(height: 12),
+                Text(
+                  section?.description ??
+                      (messages
+                          ? '按确认键进入消息列表，上下浏览，左右翻页。按返回键回到列表。'
+                          : '上下选择，确认打开。按返回键可回到上次选中的位置。离线缓存可在未登录时使用。'),
+                  style: TextStyle(
+                    color: TvLook.hint,
+                    height: 1.65,
+                    fontSize: 15,
+                  ),
+                ),
+                const SizedBox(height: 24),
+                if (section == TvSettingSection.style) ...[
+                  Wrap(
+                    spacing: 9,
+                    runSpacing: 8,
+                    children: [
+                      for (final color in [
+                        accent,
+                        ...[
+                          1,
+                          3,
+                          4,
+                          9,
+                          11,
+                          14,
+                        ].map((i) => colorThemeTypes[i].color),
+                      ])
+                        CircleAvatar(radius: 13, backgroundColor: color),
+                    ],
+                  ),
+                  const SizedBox(height: 18),
+                  Container(
+                    height: 6,
+                    decoration: BoxDecoration(
+                      borderRadius: BorderRadius.circular(4),
+                      gradient: LinearGradient(
+                        colors: [accent, accent.withValues(alpha: .08)],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 14),
+                  Text(
+                    Pref.dynamicColor ? '动态取色' : _chosenColor,
+                    style: TextStyle(color: tvLabelAccent(context)),
+                  ),
+                ] else ...[
+                  Text(
+                    option.label,
+                    style: TextStyle(
+                      color: tvLabelAccent(context),
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  Text(
+                    _optionHelp(option),
+                    maxLines: 4,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: TvLook.hint,
+                      height: 1.5,
+                      fontSize: 14,
+                    ),
+                  ),
+                ],
+              ],
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}

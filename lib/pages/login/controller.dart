@@ -226,23 +226,28 @@ class LoginPageController extends GetxController
       );
       if (result.data['code'] == 0) {
         try {
-          await LoginAccount(
+          final account = LoginAccount(
             BiliCookieJar.fromJson(
               Map.fromEntries(
                 cookieTextController.text.split(';').map((item) {
                   final list = item.split('=');
-                  return MapEntry(list.first, list.skip(1).join());
+                  return MapEntry(list.first.trim(), list.skip(1).join('='));
                 }),
               ),
             ),
             null,
             null,
-          ).onChange();
-          if (!Accounts.main.isLogin) await switchAccountDialog(Get.context!);
+          );
+          await account.onChange();
+          if (PlatformUtils.isTV) {
+            await _saveTvLogin(account);
+          } else if (!Accounts.main.isLogin) {
+            await switchAccountDialog(Get.context!);
+          }
           SmartDialog.showToast('登录成功');
           Get.back();
         } catch (e) {
-          SmartDialog.showToast("登录失败: $e");
+          SmartDialog.showToast("登录失败，请检查 Cookie 是否有效");
         }
       } else {
         SmartDialog.showToast("哔哩哔哩登录已失效，请重新登录");
@@ -468,7 +473,7 @@ class LoginPageController extends GetxController
       }
       if (data['token_info'] == null || data['cookie_info'] == null) {
         SmartDialog.showToast(
-          '登录异常，接口未返回身份信息，可能是因为账号风控，请尝试其它登录方式。\n${res["msg"]}，\n $data',
+          '登录异常，接口未返回身份信息，请尝试其它登录方式。',
         );
         return;
       }
@@ -672,6 +677,41 @@ class LoginPageController extends GetxController
         captchaData.token?.isNotEmpty == true;
   }
 
+  // Adding a second account should not overwrite an existing role assignment.
+  // A renewed login replaces only roles already assigned to the same user.
+  static Future<void> _saveTvLogin(LoginAccount account) async {
+    if (!Accounts.accountMode.any((a) => a.isLogin)) {
+      await useTvAccount(account);
+      return;
+    }
+    final roles = AccountType.values.where(
+      (role) => Accounts.accountMode[role.index] == account,
+    ).toSet();
+    if (!Accounts.main.isLogin) roles.add(AccountType.main);
+    for (final role in roles) {
+      if (Accounts.accountMode[role.index] == account) {
+        Accounts.accountMode[role.index] = account;
+      }
+      await Accounts.set(role, account);
+    }
+    if (roles.isEmpty) SmartDialog.showToast('已添加账号，可在隐私设置中分配用途');
+  }
+
+  // Explicit quick selection assigns all four roles.
+  static Future<void> useTvAccount(LoginAccount account) async {
+    for (final type in AccountType.values.reversed) {
+      // When signing in again, avoid saving the old instance over the new
+      // one under the same account ID. Update main last so history is ready.
+      if (Accounts.accountMode[type.index] == account) {
+        Accounts.accountMode[type.index] = account;
+      }
+      await Accounts.set(type, account);
+    }
+    if (!Accounts.main.isLogin) {
+      throw StateError('登录未成功');
+    }
+  }
+
   Future<void> setAccount(Map tokenInfo, List cookieInfo) async {
     final account = LoginAccount(
       BiliCookieJar.fromList(cookieInfo),
@@ -679,6 +719,10 @@ class LoginPageController extends GetxController
       tokenInfo['refresh_token'],
     );
     await Future.wait([?account.onChange(), AnonymousAccount().delete()]);
+    if (PlatformUtils.isTV) {
+      await _saveTvLogin(account);
+      return;
+    }
     for (int i = 0; i < AccountType.values.length; i++) {
       if (Accounts.accountMode[i].mid == account.mid) {
         Accounts.accountMode[i] = account;

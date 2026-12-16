@@ -13,6 +13,8 @@ import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:brotli/brotli.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
@@ -27,7 +29,8 @@ class Request {
 
   static final Request _instance = Request._internal();
   static late AccountManager accountManager;
-  static final _enableHttp2 = Pref.enableHttp2;
+  static final _enableHttp2 =
+      Pref.enableHttp2 && !(PlatformUtils.isTV && tvPref('tv.ipv4', false));
   static late final Dio dio;
   static Dio? _http11Dio;
   static Dio get http11Dio =>

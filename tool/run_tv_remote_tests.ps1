@@ -1,0 +1,44 @@
+# Run the remote tests without compiling the desktop-only native plugins.
+$ErrorActionPreference = 'Stop'
+$root = (Resolve-Path (Join-Path $PSScriptRoot '..')).Path
+$project = Join-Path $root '.dart_tool/tv_remote_test'
+$source = Join-Path $project 'lib/pages/tv'
+$tests = Join-Path $project 'test'
+New-Item -ItemType Directory -Force -Path $source,$tests | Out-Null
+foreach ($name in 'widgets.dart', 'live_chat.dart', 'live_guide.dart', 'dynamic_editor.dart', 'library_panel.dart', 'series_logic.dart', 'search_filters.dart', 'search_board.dart', 'article_content.dart', 'playback_logic.dart', 'tv_filters.dart', 'vtt.dart', 'update_manifest.dart', 'episode_panel.dart', 'comment_logic.dart', 'comment_editor.dart', 'segment_logic.dart', 'timeline.dart', 'shelf.dart', 'page_observer.dart') {
+    Copy-Item -LiteralPath (Join-Path $root "lib/pages/tv/$name") -Destination $source
+}
+foreach ($relative in 'utils/parse_int.dart', 'utils/tv_preferences.dart', 'models/common/search/video_search_type.dart', 'models/common/search/user_search_type.dart', 'models/common/search/article_search_type.dart', 'models/common/enum_with_label.dart', 'plugin/pl_player/models/bottom_progress_behavior.dart', 'common/widgets/pair.dart', 'models/common/sponsor_block/segment_type.dart', 'models/common/sponsor_block/action_type.dart', 'models/common/sponsor_block/post_segment_model.dart') {
+    $target = Join-Path $project "lib/$relative"
+    New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
+    Copy-Item -LiteralPath (Join-Path $root "lib/$relative") -Destination $target
+}
+foreach ($name in 'tv_remote_test.dart', 'tv_live_test.dart', 'tv_dynamic_test.dart', 'tv_library_test.dart', 'tv_search_test.dart', 'tv_adaptation_test.dart', 'tv_playback_test.dart', 'tv_comments_test.dart', 'tv_segments_test.dart', 'tv_timeline_test.dart') {
+    Copy-Item -LiteralPath (Join-Path $root "test/$name") -Destination $tests
+}
+@"
+name: PiliPlus
+publish_to: none
+environment:
+  sdk: ^3.14.0
+dependencies:
+  flutter:
+    sdk: flutter
+  material_ui: 1.13.0
+  html: ^0.15.4
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true
+"@ | Set-Content -LiteralPath (Join-Path $project 'pubspec.yaml') -Encoding utf8
+
+Push-Location $project
+try {
+    flutter pub get --offline
+    if ($LASTEXITCODE -ne 0) { throw 'Prepare the Flutter SDK and the main project dependencies first.' }
+    flutter test --no-pub --reporter expanded test/tv_remote_test.dart test/tv_live_test.dart test/tv_dynamic_test.dart test/tv_library_test.dart test/tv_search_test.dart test/tv_adaptation_test.dart test/tv_playback_test.dart test/tv_comments_test.dart test/tv_segments_test.dart test/tv_timeline_test.dart
+    if ($LASTEXITCODE -ne 0) { throw 'TV remote tests failed.' }
+} finally {
+    Pop-Location
+}

@@ -473,6 +473,7 @@ class HeaderControlState extends State<HeaderControl>
                                     player.state.tracks.video.length <= 2) {
                                   videoDetailCtr.playerInit();
                                 } else {
+                                  if (player is! NativePlayer) return;
                                   player.setProperty(
                                     'file-local-options/vid',
                                     onlyPlayAudio ? 'auto' : 'no',
@@ -630,7 +631,8 @@ class HeaderControlState extends State<HeaderControl>
                     leading: const Icon(Icons.download_outlined, size: 20),
                     title: const Text('保存字幕', style: titleStyle),
                   ),
-                if (plPlayerController.videoPlayerController case final player?)
+                if (plPlayerController.videoPlayerController
+                    case final NativePlayer player)
                   ListTile(
                     dense: true,
                     title: const Text('播放信息', style: titleStyle),

@@ -71,10 +71,12 @@ class SelectDialog<T> extends StatelessWidget {
 
 class CdnSelectDialog extends StatefulWidget {
   final BaseItem? sample;
+  final bool tv;
 
   const CdnSelectDialog({
     super.key,
     this.sample,
+    this.tv = false,
   });
 
   @override
@@ -243,6 +245,40 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
 
   @override
   Widget build(BuildContext context) {
+    if (widget.tv) {
+      return AlertDialog(
+        title: const Text('CDN 设置 · 测速'),
+        content: SizedBox(
+          width: 480,
+          child: SingleChildScrollView(
+            child: Column(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                for (final service in CDNService.values)
+                  ListTile(
+                    autofocus: service == VideoUtils.cdnService,
+                    selected: service == VideoUtils.cdnService,
+                    title: Text(service.desc),
+                    onTap: () => Navigator.pop(context, service),
+                    trailing: _cdnSpeedTest
+                        ? ValueListenableBuilder(
+                            valueListenable: _cdnResList[service.index],
+                            builder: (_, value, _) => Text(
+                              value == null
+                                  ? '等待'
+                                  : value.endsWith('MB/s')
+                                  ? value
+                                  : '不可用',
+                            ),
+                          )
+                        : null,
+                  ),
+              ],
+            ),
+          ),
+        ),
+      );
+    }
     return SelectDialog<CDNService>(
       title: 'CDN 设置',
       values: CDNService.values.map((i) => (i, i.desc)).toList(),

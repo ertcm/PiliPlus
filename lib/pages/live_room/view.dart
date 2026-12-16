@@ -31,6 +31,7 @@ import 'package:PiliPlus/pages/live_room/widgets/header_control.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_player_layout.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_room_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/player_focus.dart';
+import 'package:PiliPlus/pages/tv/player.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
@@ -245,6 +246,13 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   Widget build(BuildContext context) {
+    if (PlatformUtils.isTV) {
+      return TvPlayer(
+        player: plPlayerController,
+        live: liveController,
+        child: Obx(() => _playerBuilder(Alignment.center, true, false)),
+      );
+    }
     Widget child = Obx(_onBuild);
     if (plPlayerController.keyboardControl) {
       child = PlayerFocus(

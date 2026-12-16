@@ -1,4 +1,5 @@
 import 'package:PiliPlus/http/api.dart';
+import 'package:PiliPlus/pages/tv/verification.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -96,7 +97,9 @@ abstract final class SearchHttp {
         final Map<String, dynamic> dataData = resData['data'];
         final vVoucher = dataData['v_voucher'];
         if (vVoucher != null) {
-          // RequestUtils.validate(vVoucher, onSuccess);
+          if (TvVerification.offer(dataData, playback: false)) {
+            return const Error('需要风控验证，按确认进行验证');
+          }
           return const Error('触发风控');
         }
         try {

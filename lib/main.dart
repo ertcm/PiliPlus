@@ -1,5 +1,7 @@
 import 'dart:io';
 
+import 'package:PiliPlus/pages/tv/preferences.dart';
+
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/common/widgets/back_detector.dart';
@@ -30,6 +32,7 @@ import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
+import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
@@ -98,6 +101,11 @@ void main() async {
   await _initAppPath();
   try {
     await GStorage.init();
+    if (PlatformUtils.isTV) {
+      TvPrivacy.current = TvPrivacy.restore(
+        GStorage.setting.get(TvPrivacy.key) == true,
+      );
+    }
   } catch (e) {
     await Utils.copyText(e.toString(), needToast: false);
     if (kDebugMode) debugPrint('GStorage init error: $e');
@@ -140,10 +148,16 @@ void main() async {
 
   SmartDialog.config.toast = SmartConfigToast(displayType: .onlyRefresh);
 
-  FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
+  if (!PlatformUtils.isTV) {
+    FocusManager.instance.addEarlyKeyEventHandler(_onKeyEvent);
+  }
 
   if (PlatformUtils.isMobile) {
-    SystemChrome.setEnabledSystemUIMode(.edgeToEdge);
+    if (PlatformUtils.isTV) {
+      hideSystemBar();
+    } else {
+      SystemChrome.setEnabledSystemUIMode(.edgeToEdge);
+    }
     SystemChrome.setSystemUIOverlayStyle(
       const SystemUiOverlayStyle(
         systemNavigationBarColor: Colors.transparent,
@@ -298,7 +312,9 @@ class MyApp extends StatelessWidget {
       title: Constants.appName,
       theme: light,
       darkTheme: dark,
-      themeMode: ThemeUtils.themeMode = Pref.themeMode,
+      themeMode: ThemeUtils.themeMode = PlatformUtils.isTV
+          ? ThemeMode.dark
+          : Pref.themeMode,
       localizationsDelegates: GlobalMaterialLocalizations.delegates,
       locale: const Locale("zh", "CN"),
       fallbackLocale: const Locale("zh", "CN"),
@@ -413,6 +429,20 @@ class _CustomHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
+    if (PlatformUtils.isTV && tvPref('tv.ipv4', false)) {
+      client.connectionFactory = (uri, proxyHost, proxyPort) async {
+        final host = proxyHost ?? uri.host;
+        final addresses = await InternetAddress.lookup(
+          host,
+          type: InternetAddressType.IPv4,
+        );
+        final matches = addresses.where(
+          (e) => e.type == InternetAddressType.IPv4,
+        );
+        if (matches.isEmpty) throw const SocketException('无可用 IPv4 地址');
+        return Socket.startConnect(matches.first, proxyPort ?? uri.port);
+      };
+    }
     // ..maxConnectionsPerHost = 32
     /// The default value is 15 seconds.
     //   ..idleTimeout = const Duration(seconds: 15);

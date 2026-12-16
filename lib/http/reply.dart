@@ -74,7 +74,11 @@ abstract final class ReplyHttp {
         'sort': 1,
         if (isLogin) 'csrf': Accounts.main.csrf,
       },
-      options: !isLogin ? options : null,
+      options: !isLogin
+          ? options
+          : isCheck
+          ? Options(extra: {'account': Accounts.main})
+          : null,
     );
     if (res.data['code'] == 0) {
       ReplyReplyData replyData = ReplyReplyData.fromJson(res.data['data']);
@@ -183,6 +187,7 @@ abstract final class ReplyHttp {
     required Object oid,
     required int reasonType,
     bool banUid = true,
+    int type = 1,
     String? reasonDesc,
   }) async {
     final res = await Request().post(
@@ -196,7 +201,7 @@ abstract final class ReplyHttp {
         'reason': reasonType,
         'rpid': rpid,
         'scene': 'main',
-        'type': 1,
+        'type': type,
         'content': ?reasonDesc,
       },
       options: Options(contentType: Headers.formUrlEncodedContentType),

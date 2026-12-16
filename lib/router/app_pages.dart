@@ -31,6 +31,9 @@ import 'package:PiliPlus/pages/live_dm_block/view.dart';
 import 'package:PiliPlus/pages/live_room/view.dart';
 import 'package:PiliPlus/pages/login/view.dart';
 import 'package:PiliPlus/pages/main/view.dart';
+import 'package:PiliPlus/pages/tv/account.dart';
+import 'package:PiliPlus/pages/tv/home.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/pages/main_reply/view.dart';
 import 'package:PiliPlus/pages/match_info/view.dart';
 import 'package:PiliPlus/pages/member/view.dart';
@@ -73,7 +76,10 @@ import 'package:get/get.dart';
 
 class Routes {
   static final List<GetPage<dynamic>> getPages = [
-    GetPage(name: '/', page: () => const MainApp()),
+    GetPage(
+      name: '/',
+      page: () => PlatformUtils.isTV ? const TvHome() : const MainApp(),
+    ),
     // 首页(推荐)
     GetPage(name: '/home', page: () => const HomePage()),
     // 热门
@@ -138,7 +144,10 @@ class Routes {
     // 系统消息
     GetPage(name: '/sysMsg', page: () => const SysMsgPage()),
     // 登录页面
-    GetPage(name: '/loginPage', page: () => const LoginPage()),
+    GetPage(
+      name: '/loginPage',
+      page: () => PlatformUtils.isTV ? const TvLogin() : const LoginPage(),
+    ),
     // 用户动态
     GetPage(name: '/memberDynamics', page: () => const MemberDynamicsPage()),
     // 日志

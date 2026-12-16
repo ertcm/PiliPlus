@@ -3,7 +3,7 @@ import 'dart:math' as math;
 
 import 'package:PiliPlus/models/video/play/url.dart' show Volume;
 import 'package:PiliPlus/utils/storage_pref.dart';
-import 'package:media_kit/media_kit.dart' show Player;
+import 'package:media_kit/media_kit.dart' show PlatformPlayer, NativePlayer;
 
 enum AudioNormalization {
   disable('禁用'),
@@ -100,9 +100,10 @@ mixin AudioNormalizationMixin {
   /// （见 mpv 手册 --lavfi-complex 一节），两层互不冲突。
   ///
   /// [volume] 为线性倍数，1.0 即 100%
-  Future<void>? setVolumeCapped(Player? player, double volume) {
+  Future<void>? setVolumeCapped(PlatformPlayer? player, double volume) {
     assert(volume >= 0);
     if (player == null) return null;
+    if (player is! NativePlayer) return player.setVolume(volume * 100);
     final boost = _boostAf(volume);
     if (boost == null) {
       if (_alimiter != null) {

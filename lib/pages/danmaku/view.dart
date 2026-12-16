@@ -1,5 +1,8 @@
 import 'dart:convert';
 
+import 'package:PiliPlus/pages/tv/tv_filters.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/grpc/bilibili/community/service/dm/v1.pb.dart';
 import 'package:PiliPlus/pages/danmaku/controller.dart';
 import 'package:PiliPlus/pages/danmaku/danmaku_model.dart';
@@ -109,11 +112,20 @@ class _PlDanmakuState extends State<PlDanmaku> {
     if (currentPosition == latestAddedPosition) {
       return;
     }
+    final previous = latestAddedPosition;
     latestAddedPosition = currentPosition;
-
-    List<DanmakuElem>? currentDanmakuList = _plDanmakuController
-        .getCurrentDanmaku(currentPosition);
-    if (currentDanmakuList != null) {
+    // Media3 can advance several 100 ms buckets per notification.
+    final start =
+        PlatformUtils.isTV &&
+            previous >= 0 &&
+            currentPosition > previous &&
+            currentPosition - previous <= 900
+        ? previous + 100
+        : currentPosition;
+    for (var t = start; t <= currentPosition; t += 100) {
+      final currentDanmakuList = _plDanmakuController.getCurrentDanmaku(t);
+      if (currentDanmakuList == null) continue;
+      final markLikes = PlatformUtils.isTV && tvPref('tv.highLike', true);
       final blockColorful = DanmakuOptions.blockColorful;
       final danmakuWeight = DanmakuOptions.danmakuWeight;
       for (DanmakuElem e in currentDanmakuList) {
@@ -136,7 +148,7 @@ class _PlDanmakuState extends State<PlDanmaku> {
         } else {
           _controller!.addDanmaku(
             DanmakuContentItem(
-              e.content,
+              tvDanmakuText(e.content, e.attr, markLikes),
               color: blockColorful
                   ? Colors.white
                   : DmUtils.decimalToColor(e.color),

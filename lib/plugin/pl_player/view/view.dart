@@ -1,4 +1,7 @@
 import 'dart:async';
+
+import 'package:PiliPlus/pages/tv/media3.dart';
+
 import 'dart:io';
 import 'dart:math' as math;
 import 'dart:ui' as ui;
@@ -119,7 +122,7 @@ class PLVideoPlayer extends StatefulWidget {
 
 class _PLVideoPlayerState extends State<PLVideoPlayer>
     with WidgetsBindingObserver, TickerProviderStateMixin {
-  late final VideoController videoController;
+  VideoController get videoController => plPlayerController.videoController!;
   late final toolbarAnimCtr = widget.toolbarAnimCtr;
   late final introController = widget.introController!;
   late final pgcController = introController as PgcIntroController;
@@ -239,8 +242,6 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     );
 
     _transformationController = TransformationController();
-
-    videoController = plPlayerController.videoController!;
 
     if (PlatformUtils.isMobile) {
       Future.microtask(() {
@@ -1308,6 +1309,35 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   @override
   Widget build(BuildContext context) {
+    if (PlatformUtils.isTV) {
+      return Stack(
+        fit: StackFit.expand,
+        children: [
+          if (plPlayerController.videoPlayerController case final TvMedia3 exo)
+            Obx(() => TvMediaView(exo, plPlayerController.videoFit.value))
+          else
+            _videoWidget,
+          ?widget.danmuWidget,
+          if (!plPlayerController.isLive &&
+              plPlayerController.videoPlayerController is TvMedia3)
+            Obx(
+              () => TvMediaSubtitle(
+                plPlayerController.videoPlayerController! as TvMedia3,
+                plPlayerController.subtitleConfig.value,
+              ),
+            )
+          else if (!plPlayerController.isLive)
+            Obx(
+              () => SubtitleView(
+                controller: videoController,
+                configuration: plPlayerController.subtitleConfig.value,
+                enableDragSubtitle: false,
+                onUpdatePadding: plPlayerController.onUpdatePadding,
+              ),
+            ),
+        ],
+      );
+    }
     final isFullScreen = this.isFullScreen;
     final primary = isFullScreen && colorScheme.isLight
         ? colorScheme.inversePrimary

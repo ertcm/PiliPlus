@@ -11,6 +11,7 @@ import 'package:PiliPlus/utils/app_sign.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:connectivity_plus/connectivity_plus.dart';
 import 'package:dio/dio.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
@@ -220,7 +221,15 @@ class AccountManager extends Interceptor {
         path.contains('biliimg.com');
   }
 
-  static Account _findAccount(String path) => ApiType.loginApi.contains(path)
+  static const _searchPaths = {
+    Api.searchByType, Api.searchAll, Api.searchTrending, Api.searchSuggest,
+    Api.searchDefault, Api.hotSearchList, Api.searchRecommend,
+    Api.searchArchive, Api.dynSearch, Api.liveSearch,
+  };
+
+  static Account _findAccount(String path) =>
+      ApiType.loginApi.contains(path) ||
+          (TvPrivacy.current.anonymousSearch && _searchPaths.contains(path))
       ? AnonymousAccount()
       : Accounts.get(
           AccountType.values.firstWhere(

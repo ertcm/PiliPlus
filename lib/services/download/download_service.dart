@@ -131,14 +131,14 @@ class DownloadService extends GetxService {
     return result;
   }
 
-  void downloadVideo({
+  Future<void> downloadVideo({
     required Part page,
     VideoDetailData? videoDetail,
     ugc.EpisodeItem? videoArc,
     required VideoQuality videoQuality,
     AudioQuality? audioQuality,
     SeasonInfo? seasonInfo,
-  }) {
+  }) async {
     final cid = page.cid!;
     if (downloadList.indexWhere((e) => e.cid == cid) != -1) {
       return;
@@ -192,16 +192,16 @@ class DownloadService extends GetxService {
       pageData: pageData,
       seasonInfo: seasonInfo,
     );
-    _createDownload(entry);
+    await _createDownload(entry);
   }
 
-  void downloadBangumi({
+  Future<void> downloadBangumi({
     required int index,
     required PgcInfoModel pgcItem,
     required pgc.EpisodeItem episode,
     required VideoQuality quality,
     AudioQuality? audioQuality,
-  }) {
+  }) async {
     final cid = episode.cid!;
     if (downloadList.indexWhere((e) => e.cid == cid) != -1) {
       return;
@@ -263,7 +263,7 @@ class DownloadService extends GetxService {
       ownerName: pgcItem.upInfo?.uname,
       pageData: null,
     );
-    _createDownload(entry);
+    await _createDownload(entry);
   }
 
   Future<void> _createDownload(BiliDownloadEntryInfo entry) async {

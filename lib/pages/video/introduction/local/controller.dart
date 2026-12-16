@@ -50,15 +50,25 @@ class LocalIntroController extends CommonIntroController {
   void onInit() {
     super.onInit();
     videoDetail.value.title = videoDetailCtr.args['title'];
-    final controller = Get.find<DownloadController>();
-    list = RxList<BiliDownloadEntryInfo>(controller.episodes);
+    final playlist =
+        videoDetailCtr.args['playlist'] as List<BiliDownloadEntryInfo>?;
+    list = RxList<BiliDownloadEntryInfo>(
+      playlist ??
+          (PlatformUtils.isTV
+              ? [videoDetailCtr.entry]
+              : Get.find<DownloadController>().episodes),
+    );
     final currCid = videoDetailCtr.cid.value;
-    final index = list.indexWhere((e) => e.cid == currCid);
+    var index = list.indexWhere((e) => e.cid == currCid);
+    if (index == -1) {
+      list.insert(0, videoDetailCtr.entry);
+      index = 0;
+    }
     this.index.value = index;
     if (PlatformUtils.isMobile) {
       onVideoDetailChange(list[index]);
     }
-    if (index != 0) {
+    if (index != 0 && !PlatformUtils.isTV) {
       SchedulerBinding.instance.addPostFrameCallback(jumpToCurr);
     }
   }

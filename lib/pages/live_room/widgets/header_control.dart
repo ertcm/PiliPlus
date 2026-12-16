@@ -313,7 +313,8 @@ class _LiveHeaderControlState extends State<LiveHeaderControl>
             Obx(_playAudioBuilder),
             if (PlatformUtils.isMobile) Obx(_backgroundPlayBuilder),
             _scheduleBtn(),
-            if (plPlayerController.videoPlayerController case final player?)
+            if (plPlayerController.videoPlayerController
+                case final NativePlayer player)
               _moreBtn(isFSOrPip, player),
           ],
         ),

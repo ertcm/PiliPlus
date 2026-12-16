@@ -1,0 +1,613 @@
+import 'dart:async';
+import 'dart:math' as math;
+
+import 'package:flutter/services.dart';
+import 'package:material_ui/material_ui.dart';
+
+const canvas = Color(0xff0b0e14);
+const surface = Color(0xff1a1e27);
+const soft = Color(0xffa7afbf);
+const ink = Color(0xff0a1016);
+
+abstract final class TvLook {
+  static int mode = 0;
+  static double font = 1;
+  static double scale = 1;
+  static int images = 1;
+  static bool get light => mode == 1;
+  static Color get text => light ? ink : Colors.white;
+  static Color get hint => light ? const Color(0xff47556b) : soft;
+  static Color get base => light
+      ? const Color(0xfff2f5fa)
+      : mode == 2
+      ? Colors.black
+      : canvas;
+  static Color get card => light
+      ? Colors.white
+      : mode == 2
+      ? const Color(0xff101010)
+      : surface;
+}
+
+/// Allow for the section heading, grid padding and the 16:9 cover. Reveal
+/// metadata only when the whole line fits below the first row of covers.
+({double height, int lines, bool author}) tvShowcaseFit(
+  double viewport,
+  double cardWidth,
+) {
+  final available = viewport - 56 - cardWidth * 9 / 16;
+  final height = math.min(viewport * .50, available - 43).clamp(188.0, 336.0);
+  final room = available - height;
+  return (
+    height: height,
+    lines: room >= 55
+        ? 2
+        : room >= 34
+        ? 1
+        : 0,
+    author: room >= 76,
+  );
+}
+
+Color tvLabelAccent(BuildContext context) {
+  final base = tvAccent(context);
+  if (!TvLook.light) return base;
+  return HSLColor.fromColor(base).withLightness(.32).toColor();
+}
+
+Color tvAccent(BuildContext context) {
+  final hsl = HSLColor.fromColor(ColorScheme.of(context).primary);
+  return hsl.withLightness(hsl.lightness.clamp(.65, .78)).toColor();
+}
+
+BoxDecoration tvPanel(BuildContext context) => BoxDecoration(
+  gradient: LinearGradient(
+    begin: Alignment.topRight,
+    end: Alignment.bottomLeft,
+    colors: [
+      Color.lerp(canvas, tvAccent(context), .12)!,
+      const Color(0xff11151d),
+      canvas,
+    ],
+    stops: const [0, .46, 1],
+  ),
+  border: const Border(left: BorderSide(color: Colors.white12)),
+);
+
+class TvBackdrop extends StatelessWidget {
+  const TvBackdrop({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => DecoratedBox(
+    decoration: BoxDecoration(
+      gradient: RadialGradient(
+        center: const Alignment(-.75, -1.4),
+        radius: 1.65,
+        colors: TvLook.mode == 2
+            ? [Colors.black, Colors.black]
+            : [Color.lerp(TvLook.base, tvAccent(context), .155)!, TvLook.base],
+      ),
+    ),
+    child: child,
+  );
+}
+
+class TvBrand extends StatelessWidget {
+  const TvBrand({super.key});
+  @override
+  Widget build(BuildContext context) {
+    final accent = tvAccent(context);
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        const Text(
+          'PiliPlus',
+          style: TextStyle(
+            fontSize: 23,
+            fontWeight: FontWeight.w900,
+            letterSpacing: -1.05,
+            height: 1,
+          ),
+        ),
+        const SizedBox(width: 6),
+        Container(
+          padding: const EdgeInsets.symmetric(horizontal: 5, vertical: 2),
+          decoration: BoxDecoration(
+            color: accent,
+            borderRadius: BorderRadius.circular(5),
+          ),
+          child: const Text(
+            'TV',
+            style: TextStyle(
+              fontWeight: FontWeight.w900,
+              fontSize: 12,
+              color: ink,
+              height: 1.12,
+            ),
+          ),
+        ),
+      ],
+    );
+  }
+}
+
+enum TvKey {
+  left,
+  right,
+  up,
+  down,
+  ok,
+  menu,
+  back,
+  play,
+  pause,
+  toggle,
+  next,
+  previous,
+}
+
+TvKey? tvKey(LogicalKeyboardKey key) => switch (key) {
+  LogicalKeyboardKey.arrowUp => .up,
+  LogicalKeyboardKey.arrowDown => .down,
+  LogicalKeyboardKey.arrowLeft || LogicalKeyboardKey.mediaRewind => .left,
+  LogicalKeyboardKey.arrowRight ||
+  LogicalKeyboardKey.mediaFastForward => .right,
+  LogicalKeyboardKey.select ||
+  LogicalKeyboardKey.enter ||
+  LogicalKeyboardKey.numpadEnter ||
+  LogicalKeyboardKey.gameButtonA ||
+  LogicalKeyboardKey.space => .ok,
+  LogicalKeyboardKey.contextMenu || LogicalKeyboardKey.keyM => .menu,
+  LogicalKeyboardKey.goBack ||
+  LogicalKeyboardKey.gameButtonB ||
+  LogicalKeyboardKey.escape => .back,
+  LogicalKeyboardKey.mediaPlay => .play,
+  LogicalKeyboardKey.mediaPause => .pause,
+  LogicalKeyboardKey.mediaPlayPause => .toggle,
+  LogicalKeyboardKey.mediaTrackNext => .next,
+  LogicalKeyboardKey.mediaTrackPrevious => .previous,
+  _ => null,
+};
+
+/// One focus owner per TV route. Lazy grids can recycle every item off screen
+/// without losing the selection or transferring focus to an offstage route.
+class Remote extends StatefulWidget {
+  const Remote({
+    super.key,
+    required this.onKey,
+    required this.child,
+    this.onHold,
+    this.onRepeat,
+    this.onRelease,
+  });
+  final VoidCallback? onRelease;
+  final ValueChanged<TvKey>? onRepeat;
+  final ValueChanged<TvKey> onKey;
+  final Widget child;
+  final VoidCallback? onHold;
+
+  @override
+  State<Remote> createState() => _RemoteState();
+}
+
+class _RemoteState extends State<Remote> {
+  Timer? hold, _repeat;
+  TvKey? _direction;
+  void _release() {
+    _repeat?.cancel();
+    _repeat = null;
+    if (_direction == null) return;
+    _direction = null;
+    widget.onRelease?.call();
+  }
+
+  // Some remotes send only down and up, others repeat dozens of times
+  // per second. Drive held seek from one clock on both kinds of remote.
+  void _startRepeating(TvKey key) {
+    _direction = key;
+    void tick() {
+      if (!mounted ||
+          widget.onRepeat == null ||
+          _direction != key ||
+          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+        _release();
+        return;
+      }
+      widget.onRepeat!(key);
+    }
+
+    _repeat = Timer(const Duration(milliseconds: 400), () {
+      _repeat = Timer.periodic(
+        const Duration(milliseconds: 100),
+        (_) => tick(),
+      );
+      tick();
+    });
+  }
+
+  @override
+  void dispose() {
+    hold?.cancel();
+    _repeat?.cancel();
+    super.dispose();
+  }
+
+  void _cancel() {
+    _release();
+    hold?.cancel();
+    hold = null;
+  }
+
+  @override
+  Widget build(BuildContext context) => PopScope(
+    canPop: false,
+    onPopInvokedWithResult: (popped, _) {
+      if (!popped) {
+        _cancel();
+        widget.onKey(.back);
+      }
+    },
+    child: Focus(
+      autofocus: true,
+      onFocusChange: (focused) {
+        if (!focused) _cancel();
+      },
+      descendantsAreFocusable: false,
+      onKeyEvent: (_, event) {
+        final key = tvKey(event.logicalKey);
+        if (key == null) return KeyEventResult.ignored;
+        if (key == _direction) {
+          if (event is KeyUpEvent) _release();
+          return KeyEventResult.handled;
+        }
+        if (event is KeyRepeatEvent &&
+            widget.onRepeat != null &&
+            (key == TvKey.left || key == TvKey.right)) {
+          return KeyEventResult.handled;
+        }
+        if (key == TvKey.ok && widget.onHold != null) {
+          if (event is KeyDownEvent) {
+            _cancel();
+            hold = Timer(const Duration(milliseconds: 580), widget.onHold!);
+          } else if (event is KeyUpEvent && hold?.isActive == true) {
+            _cancel();
+            widget.onKey(.ok);
+          }
+          return KeyEventResult.handled;
+        }
+        if (event is KeyDownEvent ||
+            event is KeyRepeatEvent &&
+                const {
+                  TvKey.left,
+                  TvKey.right,
+                  TvKey.up,
+                  TvKey.down,
+                }.contains(key)) {
+          _cancel();
+          if (event is KeyDownEvent &&
+              widget.onRepeat != null &&
+              (key == TvKey.left || key == TvKey.right)) {
+            _startRepeating(key);
+          }
+          widget.onKey(key);
+        }
+        return KeyEventResult.handled;
+      },
+      child: widget.child,
+    ),
+  );
+}
+
+/// Keep controls at reading distance, including on TVs with unusual density.
+class TvStage extends StatelessWidget {
+  const TvStage({super.key, required this.child});
+  final Widget child;
+  @override
+  Widget build(BuildContext context) => LayoutBuilder(
+    builder: (context, size) {
+      final themed =
+          context.findAncestorWidgetOfExactType<TvBackdrop>() != null;
+      final scale =
+          math.min(size.maxWidth / 1024, size.maxHeight / 504) *
+          (themed ? TvLook.scale : 1);
+      if (scale <= 0) return const SizedBox.shrink();
+      return FittedBox(
+        child: SizedBox(
+          width: size.maxWidth / scale,
+          height: size.maxHeight / scale,
+          child: MediaQuery(
+            data: MediaQuery.of(context)
+                .copyWith(textScaler: TextScaler.linear(TvLook.font)),
+            child: DefaultTextStyle(
+              style: TextStyle(
+                color: themed ? TvLook.text : Colors.white,
+                fontSize: 16,
+                height: 1.22,
+              ),
+              child: child,
+            ),
+          ),
+        ),
+      );
+    },
+  );
+}
+
+class TvButton extends StatelessWidget {
+  const TvButton(
+    this.title, {
+    super.key,
+    required this.focused,
+    required this.onTap,
+    this.icon,
+    this.selected = false,
+    this.color = surface,
+    this.size = 15,
+  });
+  final String title;
+  final IconData? icon;
+  final VoidCallback onTap;
+  final bool focused, selected;
+  final Color color;
+  final double size;
+  @override
+  Widget build(BuildContext context) {
+    final accent = tvAccent(context);
+    final foreground = focused
+        ? ink
+        : selected
+        ? accent
+        : Colors.white;
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: AnimatedContainer(
+        duration: const Duration(milliseconds: 110),
+        padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
+        decoration: BoxDecoration(
+          borderRadius: BorderRadius.circular(24),
+          color: focused
+              ? accent
+              : selected
+              ? accent.withValues(alpha: .14)
+              : color,
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (icon != null) ...[
+              Icon(icon, size: 18, color: foreground),
+              const SizedBox(width: 7),
+            ],
+            Text(
+              title,
+              style: TextStyle(
+                fontSize: size,
+                color: foreground,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+}
+
+class TvCover extends StatelessWidget {
+  static Widget Function(String, Widget)? cached;
+  const TvCover(
+    this.url, {
+    super.key,
+    this.portrait = false,
+    this.featured = false,
+    this.avatar = false,
+  });
+  final String? url;
+  final bool portrait, featured, avatar;
+  @override
+  Widget build(BuildContext context) {
+    var src = url ?? '';
+    if (src.startsWith('//')) src = 'https:$src';
+    src = src.replaceFirst('http://', 'https://');
+    const placeholder = ColoredBox(
+      color: surface,
+      child: Center(child: Icon(Icons.live_tv_rounded, color: soft, size: 34)),
+    );
+    if (!src.startsWith('https://')) return placeholder;
+    if ((Uri.tryParse(src)?.host.endsWith('.hdslb.com') ?? false) &&
+        !src.contains('@') &&
+        !src.contains('?')) {
+      src += TvLook.images == 0 && !avatar
+          ? (portrait
+                ? '@300w_400h_1c.webp'
+                : featured
+                ? '@800w_450h_1c.webp'
+                : '@400w_225h_1c.webp')
+          : TvLook.images == 2 && !avatar
+          ? (portrait
+                ? '@720w_960h_1c.webp'
+                : featured
+                ? '@1920w_1080h_1c.webp'
+                : '@960w_540h_1c.webp')
+          : avatar
+          ? '@240w_240h_1c.webp'
+          : featured
+          ? '@1280w_720h_1c.webp'
+          : portrait
+          ? '@480w_640h_1c.webp'
+          : '@640w_360h_1c.webp';
+    }
+    if (cached != null &&
+        Uri.tryParse(src)?.host.endsWith('.hdslb.com') == true) {
+      return cached!(src, placeholder);
+    }
+    return Image.network(
+      src,
+      fit: BoxFit.cover,
+      cacheWidth: TvLook.images == 2
+          ? (featured
+                ? 1920
+                : portrait
+                ? 720
+                : 960)
+          : featured
+          ? 1250
+          : portrait
+          ? 420
+          : 560,
+      headers: const {'referer': 'https://www.bilibili.com/'},
+      errorBuilder: (_, _, _) => placeholder,
+      frameBuilder: (_, image, frame, _) => frame == null ? placeholder : image,
+    );
+  }
+}
+
+void revealRow(
+  ScrollController controller,
+  int row,
+  double extent, {
+  double padding = 0,
+  double start = 0,
+}) {
+  if (!controller.hasClients || !controller.position.hasContentDimensions) {
+    return;
+  }
+  final p = controller.position;
+  final top = start + row * extent;
+  final end = top + extent + padding * 2 - p.viewportDimension;
+  final offset = top < p.pixels
+      ? top
+      : end > p.pixels
+      ? end
+      : p.pixels;
+  if (offset != p.pixels) {
+    controller.animateTo(
+      offset.clamp(0.0, p.maxScrollExtent),
+      duration: const Duration(milliseconds: 155),
+      curve: Curves.easeOutCubic,
+    );
+  }
+}
+
+Future<int?> chooseTv(
+  BuildContext context,
+  String title,
+  List<String> options, {
+  int initial = 0,
+}) {
+  if (options.isEmpty) return Future.value();
+  return showDialog<int>(
+    context: context,
+    barrierColor: Colors.black54,
+    builder: (_) => _Choices(title, options, initial),
+  );
+}
+
+class _Choices extends StatefulWidget {
+  const _Choices(this.title, this.options, this.initial);
+  final String title;
+  final List<String> options;
+  final int initial;
+  @override
+  State<_Choices> createState() => _ChoicesState();
+}
+
+class _ChoicesState extends State<_Choices> {
+  late int index = widget.initial.clamp(0, widget.options.length - 1);
+  final scroll = ScrollController();
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback(
+      (_) => revealRow(scroll, index, 54),
+    );
+  }
+
+  @override
+  void dispose() {
+    scroll.dispose();
+    super.dispose();
+  }
+
+  void key(TvKey key) {
+    if (key == TvKey.back || key == TvKey.left) {
+      Navigator.pop(context);
+    } else if (key == TvKey.ok) {
+      Navigator.pop(context, index);
+    } else if (key == TvKey.down || key == TvKey.up) {
+      setState(
+        () => index = (index + (key == TvKey.up ? -1 : 1)).clamp(
+          0,
+          widget.options.length - 1,
+        ),
+      );
+      revealRow(scroll, index, 54);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) => Remote(
+    onKey: key,
+    child: TvStage(
+      child: Align(
+        alignment: Alignment.centerRight,
+        child: Container(
+          decoration: tvPanel(context),
+          width: 390,
+          padding: const EdgeInsets.fromLTRB(26, 32, 26, 24),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(
+                widget.title,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(
+                  fontWeight: FontWeight.bold,
+                  fontSize: 23,
+                ),
+              ),
+              const SizedBox(height: 18),
+              Expanded(
+                child: ListView.builder(
+                  controller: scroll,
+                  itemExtent: 54,
+                  itemCount: widget.options.length,
+                  itemBuilder: (_, i) => GestureDetector(
+                    onTap: () => Navigator.pop(context, i),
+                    child: Container(
+                      alignment: Alignment.centerLeft,
+                      margin: const EdgeInsets.symmetric(vertical: 3),
+                      padding: const EdgeInsets.symmetric(horizontal: 14),
+                      decoration: BoxDecoration(
+                        color: i == index
+                            ? tvAccent(context)
+                            : Colors.white.withValues(alpha: .06),
+                        borderRadius: BorderRadius.circular(10),
+                      ),
+                      child: Text(
+                        widget.options[i],
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: i == index ? ink : Colors.white,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              const SizedBox(height: 13),
+              const Text(
+                '↑ ↓ 选择       确认 应用       返回 关闭',
+                style: TextStyle(fontSize: 13, color: soft),
+              ),
+            ],
+          ),
+        ),
+      ),
+    ),
+  );
+}

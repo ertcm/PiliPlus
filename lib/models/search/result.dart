@@ -1,3 +1,4 @@
+import 'package:PiliPlus/pages/tv/tv_filters.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/models/horizontal_video_model.dart';
 import 'package:PiliPlus/models/model_avatar.dart';
@@ -416,6 +417,7 @@ class SearchPgcData extends SearchNumData<SearchPgcItemModel> {
 }
 
 class SearchPgcItemModel {
+  ({bool paid,bool preview}) access=(paid:false,preview:false);
   SearchPgcItemModel({
     this.type,
     this.mediaId,
@@ -471,6 +473,7 @@ class SearchPgcItemModel {
   String? indexShow;
 
   SearchPgcItemModel.fromJson(Map<String, dynamic> json) {
+    access=tvPgcAccess(json);
     type = json['type'];
     mediaId = json['media_id'];
     title = Em.regTitle(json['title']);

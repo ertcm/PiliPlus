@@ -37,6 +37,27 @@ mixin BlockConfigMixin {
 
 mixin BlockMixin on GetxController {
   int? _lastBlockPos;
+  int _generation = 0;
+  bool editingSegments = false;
+  String? segmentError;
+  bool loadingSegments = false;
+  List<SegmentModel> get activeSegments => List.of(_segmentList)..sort();
+
+  List<Segment> markersForDuration(int milliseconds) {
+    if (segmentProgressList.isEmpty || milliseconds <= 0) {
+      return segmentProgressList.toList();
+    }
+    return [
+      for (final item in _segmentList)
+        if (item.segment.$1 <= milliseconds)
+          Segment(
+            start: (item.segment.$1 / milliseconds).clamp(0.0, 1.0),
+            end: (item.segment.$2 / milliseconds).clamp(0.0, 1.0),
+            color: blockConfig._getColor(item.segmentType),
+          ),
+    ];
+  }
+
   BlockConfigMixin get blockConfig;
   StreamSubscription<Duration>? _blockListener;
   StreamSubscription<Duration>? get blockListener => _blockListener;
@@ -48,7 +69,7 @@ mixin BlockMixin on GetxController {
   late final List<Object> listData = [];
 
   RxString? get videoLabel => null;
-  Player? get player;
+  PlatformPlayer? get player;
   bool get autoPlay;
   int? get timeLength;
   bool get preInitPlayer;
@@ -62,32 +83,42 @@ mixin BlockMixin on GetxController {
   Future<void> querySponsorBlock({
     required String bvid,
     required int cid,
+    bool refresh = false,
   }) async {
-    resetBlock();
+    if (!refresh) resetBlock();
+    final generation = ++_generation;
+    loadingSegments = true;
+    segmentError = null;
 
     final result = await SponsorBlock.getSkipSegments(bvid: bvid, cid: cid);
+    if (generation != _generation || isClosed) return;
+    loadingSegments = false;
     switch (result) {
       case Success<List<SegmentItemModel>>(:final response):
+        if (refresh) resetBlock();
         handleSBData(response);
       case Error(:final code) when code != 404:
+        segmentError = result.toString();
         if (kDebugMode) {
           result.toast();
         }
       default:
+        if (refresh) resetBlock();
     }
   }
 
   Future<void> initSkip() async {
     if (isClosed) return;
     if (_segmentList.isNotEmpty) {
+      final source = player;
+      if (source == null) return;
       _blockListener?.cancel();
-      await player?.stream.buffer.first;
-      if (isClosed) return;
-      _blockListener = player?.stream.position.listen(_onPosChanged);
+      _blockListener = source.stream.position.listen(_onPosChanged);
     }
   }
 
   void _onPosChanged(Duration position) {
+    if (editingSegments) return;
     final currentPos = position.inSeconds;
     if (currentPos != _lastBlockPos) {
       _lastBlockPos = currentPos;
@@ -134,14 +165,20 @@ mixin BlockMixin on GetxController {
 
     if (list.isNotEmpty) {
       try {
-        final duration = list.first.videoDuration ?? timeLength!;
+        final duration = list.first.videoDuration ?? timeLength ?? 0;
+        final existing = _segmentList
+            .map((item) => item.uuid)
+            .where((id) => id.isNotEmpty)
+            .toSet();
         // segmentList
         _segmentList.addAll(
           list
               .where(
                 (item) =>
                     blockConfig.enableList.contains(item.category) &&
-                    item.segment[1] >= item.segment[0],
+                    item.segment.length == 2 &&
+                    item.segment[1] >= item.segment[0] &&
+                    (item.uuid.isEmpty || existing.add(item.uuid)),
               )
               .map(
                 (item) {
@@ -160,18 +197,19 @@ mixin BlockMixin on GetxController {
         );
 
         // _segmentProgressList
-        segmentProgressList.addAll(
-          _segmentList.map((e) {
-            double start = (e.segment.$1 / duration).clamp(0.0, 1.0);
-            double end = (e.segment.$2 / duration).clamp(0.0, 1.0);
-            return Segment(
-              start: start,
-              end: end,
-              color: blockConfig._getColor(e.segmentType),
-            );
-          }),
-        );
-
+        if (duration > 0) {
+          segmentProgressList.assignAll(
+            _segmentList.map((e) {
+              double start = (e.segment.$1 / duration).clamp(0.0, 1.0);
+              double end = (e.segment.$2 / duration).clamp(0.0, 1.0);
+              return Segment(
+                start: start,
+                end: end,
+                color: blockConfig._getColor(e.segmentType),
+              );
+            }),
+          );
+        }
         if (_blockListener == null && (autoPlay || preInitPlayer)) {
           initSkip();
         }
@@ -444,6 +482,15 @@ mixin BlockMixin on GetxController {
   }
 
   void resetBlock() {
+    _generation++;
+    loadingSegments = false;
+    segmentError = null;
+    for (var i = listData.length - 1; i >= 0; i--) {
+      if (listData[i] is! SegmentModel) continue;
+      listData.removeAt(i);
+      listKey.currentState?.removeItem(i, (_, _) => const SizedBox.shrink());
+    }
+    if (listData.isEmpty) _stopSkipTimer();
     cancelBlockListener();
     _lastBlockPos = null;
     videoLabel?.value = '';

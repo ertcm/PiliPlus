@@ -268,6 +268,7 @@ abstract final class DynamicsHttp {
     dynamic rid,
     dynamic type,
     bool clearCookie = false,
+    bool asAuthor = false,
   }) async {
     final res = await Request().get(
       Api.dynamicDetail,
@@ -283,7 +284,11 @@ abstract final class DynamicsHttp {
             '{"platform":"web","device":"pc","spmid":"333.1330"}',
         if (!clearCookie && Accounts.main.isLogin) 'csrf': Accounts.main.csrf,
       },
-      options: clearCookie ? ReplyHttp.options : null,
+      options: clearCookie
+          ? ReplyHttp.options
+          : asAuthor
+          ? Options(extra: {'account': Accounts.main})
+          : null,
     );
     if (res.data['code'] == 0) {
       try {

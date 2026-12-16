@@ -23,7 +23,7 @@ class SegmentItemModel {
 
   factory SegmentItemModel.fromJson(Map<String, dynamic> json) =>
       SegmentItemModel(
-        cid: json["cid"],
+        cid: json["cid"]?.toString(),
         category: json["category"],
         actionType: json["actionType"],
         segment: (json["segment"] as List)
@@ -33,7 +33,7 @@ class SegmentItemModel {
         videoDuration: json["videoDuration"] == null
             ? null
             : (json["videoDuration"] as num) * 1000,
-        votes: json["votes"],
+        votes: int.tryParse(json['votes'].toString()),
       );
 
   factory SegmentItemModel.fromPgcJson(
@@ -65,13 +65,13 @@ class SegmentItemModel {
 
   factory SegmentItemModel.fromNormalizedJson(Map<String, dynamic> json) =>
       SegmentItemModel(
-        cid: json["cid"],
+        cid: json["cid"]?.toString(),
         category: json["category"],
         actionType: json["actionType"],
         segment: (json["segment"] as List).fromCast<int>(),
         uuid: json["UUID"],
         videoDuration: json["videoDuration"],
-        votes: json["votes"],
+        votes: int.tryParse(json['votes'].toString()),
       );
 
   static List<SegmentItemModel>? fromCache(dynamic segments) {

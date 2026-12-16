@@ -24,6 +24,7 @@ import 'package:PiliPlus/models_new/video/video_tag/data.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/danmaku/view.dart';
 import 'package:PiliPlus/pages/episode_panel/view.dart';
+import 'package:PiliPlus/pages/tv/player.dart';
 import 'package:PiliPlus/pages/video/ai_conclusion/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/local/controller.dart';
@@ -133,6 +134,8 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
       videoDetailController.plPlayerController.pipNoDanmaku;
 
   bool isShowing = true;
+  Object? _coveredSource;
+  late final _tvPlayerKey = GlobalKey<TvPlayerState>();
 
   bool get isFullScreen =>
       videoDetailController.plPlayerController.isFullScreen.value;
@@ -244,6 +247,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
 
     if (status.isCompleted) {
+      if (PlatformUtils.isTV &&
+          !shutdownTimerService.isWaiting &&
+          _tvPlayerKey.currentState?.handleCompletion() == true) {
+        return;
+      }
       try {
         if (videoDetailController
                 .steinEdgeInfo
@@ -386,12 +394,21 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
     introController.cancelTimer();
 
+    if (PlatformUtils.isTV && videoDetailController.videoState.value) {
+      _coveredSource = plPlayerController?.dataSource;
+    }
     videoDetailController
       ..videoState.value = false
       ..cancelBlockListener()
       ..playerStatus = plPlayerController?.playerStatus
       ..brightness = plPlayerController?.brightness.value;
     if (plPlayerController != null) {
+      if (PlatformUtils.isTV &&
+          plPlayerController!.cid == videoDetailController.cid.value) {
+        videoDetailController.playedTime =
+            plPlayerController!.videoPlayerController?.state.position ??
+            videoDetailController.playedTime;
+      }
       videoDetailController.makeHeartBeat();
       plPlayerController!
         ..removeStatusLister(playerListener)
@@ -444,6 +461,22 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     plPlayerController
       ?..addStatusLister(playerListener)
       ..addPositionListener(positionListener);
+    // A TV shelf may close without starting another video. In that case keep
+    // the paused media and avoid tearing down and reopening the same decoder.
+    final source = _coveredSource;
+    _coveredSource = null;
+    if (source != null &&
+        identical(source, plPlayerController?.dataSource) &&
+        plPlayerController?.videoPlayerController != null &&
+        videoDetailController.autoPlay) {
+      videoDetailController
+        ..videoState.value = true
+        ..initSkip();
+      if (videoDetailController.playerStatus?.isPlaying == true) {
+        plPlayerController!.play();
+      }
+      return;
+    }
     if (videoDetailController.autoPlay) {
       videoDetailController.playerInit(
         autoplay: videoDetailController.playerStatus?.isPlaying ?? false,
@@ -1132,13 +1165,19 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         !isFullScreen &&
         !videoDetailController.plPlayerController.isDesktopPip &&
         (videoDetailController.horizontalScreen || isPortrait),
-    onPopInvokedWithResult:
-        videoDetailController.plPlayerController.onPopInvokedWithResult,
+    onPopInvokedWithResult: (popped, result) {
+      if (popped || !PlatformUtils.isTV) {
+        videoDetailController.plPlayerController.onPopInvokedWithResult(
+          popped,
+          result,
+        );
+      }
+    },
     child: Obx(
       () =>
           !videoDetailController.videoState.value ||
               !videoDetailController.autoPlay ||
-              plPlayerController?.videoController == null
+              plPlayerController?.videoPlayerController == null
           ? const SizedBox.shrink()
           : PLVideoPlayer(
               plPlayerController: plPlayerController!,
@@ -1254,6 +1293,19 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   @override
   Widget build(BuildContext context) {
+    if (PlatformUtils.isTV) {
+      isPortrait = false;
+      final height = MediaQuery.sizeOf(context).height;
+      videoDetailController.onSetVideoConstraints(height, height, height);
+      return TvPlayer(
+        key: _tvPlayerKey,
+        onReverse: onReversePlay,
+        player: videoDetailController.plPlayerController,
+        video: videoDetailController,
+        intro: introController,
+        child: videoPlayer(),
+      );
+    }
     Widget child = VideoLayoutBuilder(
       padding: padding,
       theme: theme.hashCode,
@@ -1513,7 +1565,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
         plPlayer(),
 
-        Obx(_buildManualPlay),
+        if (!PlatformUtils.isTV) Obx(_buildManualPlay),
 
         if (videoDetailController.plPlayerController.enableBlock ||
             videoDetailController.continuePlayingPart)
@@ -1567,7 +1619,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         //   ),
         // ),
 
-        Obx(_buildSteinEdge),
+        if (!PlatformUtils.isTV) Obx(_buildSteinEdge),
 
         ?overlay,
       ],
@@ -1924,7 +1976,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
   }
 
-  void onReversePlay({required bool isSeason}) {
+  void onReversePlay({required bool isSeason, int? sectionIndex}) {
     if (isSeason && videoDetailController.isPlayAll) {
       SmartDialog.showToast('当前为播放全部，合集不支持倒序');
       return;
@@ -1939,8 +1991,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     if (isSeason) {
       if (!videoDetail.hasSeason) return;
       // reverse season
-      final section =
-          videoDetail.ugcSeason!.sections![ugcIntroController.sectionIndex];
+      final section = videoDetail
+          .ugcSeason!
+          .sections![sectionIndex ?? ugcIntroController.sectionIndex];
       section
         ..isReversed = !section.isReversed
         ..episodes = section.episodes!.reversed.toList();

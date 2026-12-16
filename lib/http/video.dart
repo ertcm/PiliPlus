@@ -36,6 +36,7 @@ import 'package:PiliPlus/utils/recommend_filter.dart';
 import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/pages/tv/verification.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
@@ -288,6 +289,10 @@ abstract final class VideoHttp {
         queryParameters: params,
       );
 
+      if (TvVerification.offer(res.data['data'], playback: true) ||
+          TvVerification.offer(res.data['result'], playback: true)) {
+        return const Error('需要风控验证，请按确认键或进入网络设置');
+      }
       if (res.data['code'] == 0) {
         late PlayUrlModel data;
         switch (videoType) {

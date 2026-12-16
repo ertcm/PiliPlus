@@ -90,7 +90,8 @@ class PgcIntroController extends CommonIntroController {
 
     super.onInit();
 
-    seasonIndex = pgcItem.seasons?.indexWhere((e) => e.seasonId == seasonId) ?? 0;
+    seasonIndex =
+        pgcItem.seasons?.indexWhere((e) => e.seasonId == seasonId) ?? 0;
     _updateEpisodeIndex(cid.value);
 
     _onGetPgcInfo();
@@ -258,6 +259,12 @@ class PgcIntroController extends CommonIntroController {
         ],
       ),
     );
+  }
+
+  void reverseEpisodes() {
+    final list = episodes;
+    list.setAll(0, list.reversed.toList());
+    _updateEpisodeIndex(videoDetailCtr.cid.value);
   }
 
   void _updateEpisodeIndex(int cid) {
