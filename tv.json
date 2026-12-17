@@ -1,8 +1,8 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 12,
+  "versionCode": 13,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/42165b4ed720e31ae222057255e1c767ac848aaa/PiliPlus-TV-2.2.1-12.apk",
-  "sha256": "c44cee827231dd7426d303151bbd4e5e6661b6c841ace313200b219c11058d80",
-  "notes": "修复自发顶部和底部弹幕在满轨时误滚动的问题。修复 UP 主空间内搜索失败，并在首页推荐、今日精选、UP 主投稿和空间搜索结果中显示可确认的充电专属标识。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/a17e55bc839a526b726d314b428e084ca9302790/PiliPlus-TV-2.2.1-13.apk",
+  "sha256": "772cf3da314a0b9d7c3fc768a392f3d2b4b57cac0995a3f0679b884bc2d56147",
+  "notes": "新增全屏视频详情页，支持分 P 续播、合集、评论和相关推荐。修复切换焦点时封面闪烁、视频加载及返回时的画面跳动。播放中可调弹幕行高、范围和字号，左下角显示在线人数，右上角显示时间。优化评论看图、遥控器选色和 CDN 测速。"
 }
