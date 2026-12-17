@@ -108,15 +108,42 @@ class _Palette extends StatefulWidget {
 
 class _PaletteState extends State<_Palette> {
   static const columns = 5;
-  late int selected = Pref.customColor.clamp(0, colorThemeTypes.length);
+  late final preset = colorThemeTypes.elementAtOrNull(Pref.customColor);
+  late final current = preset == null ? 0 : Pref.customColor + 1;
+  late final seed = preset?.color ?? Color(Pref.customColor);
+  late int selected = current;
+  late final schemes = [
+    for (final color in [seed, ...colorThemeTypes.map((e) => e.color)])
+      color.asColorSchemeSeed(
+        Pref.schemeVariant,
+        TvLook.light ? Brightness.light : Brightness.dark,
+      ),
+  ];
+
+  String _name(int i) => i == 0 ? '自定义' : colorThemeTypes[i - 1].label;
+
+  Future<Color?> _input(BuildContext context, Color color) async {
+    final value = await tvInput(
+      context,
+      '输入颜色值',
+      initial: tvColorHex(color).substring(1),
+      hint: '如 FF7299',
+      validate: (value) =>
+          RegExp(r'^#?[0-9a-fA-F]{6}$').hasMatch(value) ? null : '请输入六位十六进制颜色值',
+    );
+    return value == null
+        ? null
+        : Color(0xff000000 | int.parse(value.replaceFirst('#', ''), radix: 16));
+  }
+
   Future<void> _choose(int i) async {
-    int? result = i;
-    if (i == colorThemeTypes.length) {
-      result = await showDialog<int>(
-        context: context,
-        builder: (_) => const _HexInput(),
-      );
-    }
+    final result = i == 0
+        ? await showDialog<int>(
+            context: context,
+            barrierColor: const Color(0xd9090c10),
+            builder: (_) => TvColorWheel(initial: seed, input: _input),
+          )
+        : i - 1;
     if (mounted && result != null) Navigator.pop(context, result);
   }
 
@@ -135,7 +162,7 @@ class _PaletteState extends State<_Palette> {
           _ => 0,
         };
         final next = selected + step;
-        if (next >= 0 && next <= colorThemeTypes.length) {
+        if (next != selected && next >= 0 && next < schemes.length) {
           setState(() => selected = next);
         }
     }
@@ -143,58 +170,56 @@ class _PaletteState extends State<_Palette> {
 
   @override
   Widget build(BuildContext context) {
-    final current = colorThemeTypes.elementAtOrNull(selected);
-    final swatch = current?.color ?? tvAccent(context);
-    final foreground =
-        ThemeData.estimateBrightnessForColor(swatch) == Brightness.light
-        ? ink
-        : Colors.white;
+    final preview = schemes[selected];
+    final accent = tvAccent(context);
     return Remote(
       onKey: _key,
       child: TvStage(
         child: Align(
           alignment: Alignment.centerRight,
           child: Container(
-            width: 506,
-            padding: const EdgeInsets.symmetric(horizontal: 32, vertical: 28),
+            width: 550,
+            padding: const EdgeInsets.symmetric(horizontal: 26, vertical: 22),
             decoration: tvPanel(context),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 const Text(
-                  '指定颜色',
+                  '应用主题',
                   style: TextStyle(fontSize: 24, fontWeight: FontWeight.w800),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 14),
                 Container(
-                  height: 64,
+                  height: 54,
                   padding: const EdgeInsets.symmetric(horizontal: 18),
                   decoration: BoxDecoration(
-                    color: swatch,
+                    color: preview.primary,
                     borderRadius: BorderRadius.circular(15),
                   ),
                   child: Row(
                     children: [
-                      Icon(Icons.palette_outlined, color: foreground),
+                      Icon(Icons.palette_outlined, color: preview.onPrimary),
                       const SizedBox(width: 10),
                       Text(
-                        current?.label ?? '自定义颜色',
+                        selected == 0
+                            ? '自定义  ${tvColorHex(seed)}'
+                            : _name(selected),
                         style: TextStyle(
                           fontSize: 18,
                           fontWeight: FontWeight.bold,
-                          color: foreground,
+                          color: preview.onPrimary,
                         ),
                       ),
                       const Spacer(),
                       Icon(
                         Icons.play_circle_fill_rounded,
-                        color: foreground,
-                        size: 32,
+                        color: preview.onPrimary,
+                        size: 30,
                       ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 16),
+                const SizedBox(height: 12),
                 Expanded(
                   child: LayoutBuilder(
                     builder: (_, size) => GridView.builder(
@@ -203,53 +228,49 @@ class _PaletteState extends State<_Palette> {
                       gridDelegate: SliverGridDelegateWithFixedCrossAxisCount(
                         crossAxisCount: columns,
                         mainAxisExtent:
-                            size.maxHeight /
-                            ((colorThemeTypes.length + 1) / columns).ceil(),
+                            size.maxHeight / (schemes.length / columns).ceil(),
                       ),
-                      itemCount: colorThemeTypes.length + 1,
+                      itemCount: schemes.length,
                       itemBuilder: (_, i) {
                         final focused = selected == i;
-                        final color = colorThemeTypes.elementAtOrNull(i)?.color;
                         return GestureDetector(
                           onTap: () => _choose(i),
-                          child: Center(
-                            child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 120),
-                              width: focused ? 59 : 50,
-                              height: focused ? 59 : 50,
-                              padding: const EdgeInsets.all(4),
-                              decoration: BoxDecoration(
-                                shape: BoxShape.circle,
-                                border: Border.all(
-                                  color: focused
-                                      ? Colors.white
-                                      : Colors.transparent,
-                                  width: 2.5,
-                                ),
+                          child: Container(
+                            margin: const EdgeInsets.all(2),
+                            padding: const EdgeInsets.symmetric(vertical: 4),
+                            decoration: BoxDecoration(
+                              borderRadius: BorderRadius.circular(14),
+                              color: focused
+                                  ? accent.withValues(alpha: .14)
+                                  : null,
+                              border: Border.all(
+                                color: focused ? accent : Colors.transparent,
+                                width: 2,
                               ),
-                              child: DecoratedBox(
-                                decoration: BoxDecoration(
-                                  shape: BoxShape.circle,
-                                  color: color ?? Colors.white12,
-                                ),
-                                child: color == null
-                                    ? const Icon(
-                                        Icons.add_rounded,
-                                        color: Colors.white,
-                                      )
-                                    : !Pref.dynamicColor &&
-                                          Pref.customColor == i
-                                    ? Icon(
-                                        Icons.check_rounded,
-                                        color:
-                                            ThemeData.estimateBrightnessForColor(
-                                                  color,
-                                                ) ==
-                                                Brightness.light
-                                            ? ink
-                                            : Colors.white,
-                                      )
-                                    : null,
+                            ),
+                            child: FittedBox(
+                              fit: BoxFit.scaleDown,
+                              child: Column(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  SizedBox.square(
+                                    dimension: 42,
+                                    child: ColorPalette(
+                                      colorScheme: schemes[i],
+                                      selected:
+                                          !Pref.dynamicColor && current == i,
+                                      showBgColor: false,
+                                    ),
+                                  ),
+                                  const SizedBox(height: 4),
+                                  Text(
+                                    _name(i),
+                                    style: TextStyle(
+                                      fontSize: 13,
+                                      color: focused ? accent : Colors.white,
+                                    ),
+                                  ),
+                                ],
                               ),
                             ),
                           ),
@@ -258,10 +279,12 @@ class _PaletteState extends State<_Palette> {
                     ),
                   ),
                 ),
-                const SizedBox(height: 14),
-                const Text(
-                  '方向键预览     确认应用并关闭动态取色     返回取消',
-                  style: TextStyle(fontSize: 14, color: soft),
+                const SizedBox(height: 10),
+                Text(
+                  selected == 0
+                      ? '确认打开取色球     返回取消'
+                      : '方向键预览     确认应用并关闭动态取色     返回取消',
+                  style: const TextStyle(fontSize: 14, color: soft),
                 ),
               ],
             ),
@@ -270,50 +293,4 @@ class _PaletteState extends State<_Palette> {
       ),
     );
   }
-}
-
-class _HexInput extends StatefulWidget {
-  const _HexInput();
-  @override
-  State<_HexInput> createState() => _HexInputState();
-}
-
-class _HexInputState extends State<_HexInput> {
-  final input = TextEditingController();
-  bool invalid = false;
-  @override
-  void dispose() {
-    input.dispose();
-    super.dispose();
-  }
-
-  void _submit() {
-    final raw = input.text.trim().replaceFirst(RegExp('^#'), '');
-    if (!RegExp(r'^[A-Fa-f0-9]{6}$').hasMatch(raw)) {
-      setState(() => invalid = true);
-      return;
-    }
-    Navigator.pop(context, 0xff000000 | int.parse(raw, radix: 16));
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    content: TextField(
-      autofocus: true,
-      controller: input,
-      textInputAction: TextInputAction.done,
-      autocorrect: false,
-      enableSuggestions: false,
-      onSubmitted: (_) => _submit(),
-      decoration: InputDecoration(
-        labelText: '自定义颜色',
-        hintText: '如 FF7299',
-        errorText: invalid ? '请输入六位十六进制颜色值' : null,
-        suffixIcon: IconButton(
-          onPressed: _submit,
-          icon: const Icon(Icons.done),
-        ),
-      ),
-    ),
-  );
 }

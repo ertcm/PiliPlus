@@ -23,6 +23,27 @@ abstract final class DanmakuOptions {
 
   static bool get sameFontScale => danmakuFontScale == danmakuFontScaleFS;
 
+  // The renderer shares these values across players. Forget session-only
+  // changes when the last TV player releases the underlying controller.
+  static void reload() {
+    blockTypes
+      ..clear()
+      ..addAll(Pref.danmakuBlockType);
+    blockColorful = blockTypes.contains(6);
+    danmakuWeight = Pref.danmakuWeight;
+    danmakuFontScaleFS = Pref.danmakuFontScaleFS;
+    danmakuFontScale = Pref.danmakuFontScale;
+    danmakuFontWeight = Pref.danmakuFontWeight;
+    danmakuShowArea = Pref.danmakuShowArea;
+    danmakuDuration = Pref.danmakuDuration;
+    danmakuStaticDuration = Pref.danmakuStaticDuration;
+    danmakuStrokeWidth = Pref.danmakuStrokeWidth;
+    danmakuFixedV = Pref.danmakuFixedV;
+    danmakuStatic2Scroll = Pref.danmakuStatic2Scroll;
+    danmakuMassiveMode = Pref.danmakuMassiveMode;
+    danmakuLineHeight = Pref.danmakuLineHeight;
+  }
+
   static DanmakuOption get({
     required bool notFullscreen,
     double speed = 1.0,

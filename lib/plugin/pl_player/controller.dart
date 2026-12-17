@@ -1702,6 +1702,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       showSystemBar();
     }
     danmakuController = null;
+    if (PlatformUtils.isTV && tempPlayerConf) DanmakuOptions.reload();
     _stopOrientationListener();
     _disableAutoEnterPip();
     setPlayCallBack(null);

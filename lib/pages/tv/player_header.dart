@@ -110,57 +110,26 @@ extension _PlayerHeader on TvPlayerState {
     );
   });
 
-  Widget _audienceBadge() => IgnorePointer(
-    key: const ValueKey('tv-online-count'),
-    child: TvStage(
-      child: Align(
-        alignment: Alignment.topRight,
-        child: Padding(
-          padding: const EdgeInsets.only(top: 25, right: 36),
-          child: Obx(() {
-            if (live case final room?) {
-              final active = room.onlineCount.value;
-              final watched = room.watchedShow.value;
-              return _countLabel(active == null ? watched : '高能观众  $active');
-            }
-            final ctr = video!;
-            final cid = ctr.cid.value;
-            if (cid < 1) return const SizedBox.shrink();
-            return _VideoAudience(
-              key: ValueKey((ctr.bvid, cid)),
-              bvid: ctr.bvid,
-              cid: cid,
-            );
-          }),
-        ),
-      ),
-    ),
-  );
+  Widget _audienceBadge() => Obx(() {
+    if (live case final room?) {
+      final active = room.onlineCount.value;
+      final watched = room.watchedShow.value;
+      return _countLabel(active == null ? watched : '高能观众  $active');
+    }
+    final ctr = video!;
+    final cid = ctr.cid.value;
+    if (cid < 1) return const SizedBox.shrink();
+    return _VideoAudience(
+      key: ValueKey((ctr.bvid, cid)),
+      bvid: ctr.bvid,
+      cid: cid,
+    );
+  });
 }
 
-Widget _countLabel(String? label) {
-  if (label == null || label.isEmpty) return const SizedBox.shrink();
-  return DecoratedBox(
-    decoration: BoxDecoration(
-      color: const Color(0xD9212228),
-      borderRadius: BorderRadius.circular(18),
-    ),
-    child: Padding(
-      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 7),
-      child: Row(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          const Icon(Icons.people_alt_outlined, size: 17, color: Colors.white),
-          const SizedBox(width: 7),
-          Text(
-            label,
-            style: const TextStyle(fontSize: 14, color: Colors.white),
-          ),
-        ],
-      ),
-    ),
-  );
-}
+Widget _countLabel(String? label) => label == null || label.isEmpty
+    ? const SizedBox.shrink()
+    : Text(label, maxLines: 1);
 
 class _VideoAudience extends StatefulWidget {
   const _VideoAudience({super.key, required this.bvid, required this.cid});

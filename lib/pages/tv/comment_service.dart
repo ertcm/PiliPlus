@@ -7,6 +7,7 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models_new/reply/reply.dart';
 import 'package:PiliPlus/pages/tv/comment_logic.dart';
+import 'package:PiliPlus/pages/tv/pictures.dart' show tvMediaUrl;
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -31,13 +32,15 @@ class TvDiscussion {
     bool pinned = false,
     bool preview = true,
   }) => TvComment(
+    avatar: item.member?.avatar,
+    time: item.ctime,
+    upLiked: item.upAction?.like == true,
     parent: item.parent ?? 0,
     dialog: item.dialog ?? 0,
     pinned: pinned,
     disliked: item.action == 2,
     pictures: [
-      for (final pic in item.content?.pictures ?? [])
-        if (pic.imgSrc != null) pic.imgSrc!,
+      for (final pic in item.content?.pictures ?? []) ?tvMediaUrl(pic.imgSrc),
     ],
     previews: [
       if (preview)
@@ -55,6 +58,8 @@ class TvDiscussion {
   );
 
   static TvComment saved(ReplyInfo data) => TvComment(
+    avatar: data.member.face,
+    time: data.ctime.toInt(),
     id: data.id.toInt(),
     root: data.root.toInt(),
     author: data.mid.toInt(),
@@ -68,8 +73,7 @@ class TvDiscussion {
     parent: data.parent.toInt(),
     dialog: data.dialog.toInt(),
     pictures: [
-      for (final pic in data.content.pictures)
-        if (pic.imgSrc.isNotEmpty) pic.imgSrc,
+      for (final pic in data.content.pictures) ?tvMediaUrl(pic.imgSrc),
     ],
   );
 

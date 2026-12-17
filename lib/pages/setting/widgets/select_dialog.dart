@@ -71,16 +71,36 @@ class SelectDialog<T> extends StatelessWidget {
 
 class CdnSelectDialog extends StatefulWidget {
   final BaseItem? sample;
-  final bool tv;
 
   const CdnSelectDialog({
     super.key,
     this.sample,
-    this.tv = false,
   });
 
   @override
   State<CdnSelectDialog> createState() => _CdnSelectDialogState();
+
+  static Future<List<String>> sampleUrls() async {
+    final result = await VideoHttp.videoUrl(
+      cid: 196018899,
+      bvid: 'BV1fK4y1t7hj',
+      qn: VideoQuality.high1080.code,
+      tryLook: false,
+      videoType: VideoType.ugc,
+    );
+    final media = result.dataOrNull;
+    // The play API can return a progressive file instead of a DASH stream.
+    // Compare mirrors of a single representation, never mix their URLs.
+    final candidates = <Iterable<String>>[
+      for (final item in media?.dash?.video ?? []) item.playUrls,
+      for (final part in media?.durl ?? []) part.playUrls,
+    ];
+    for (final candidate in candidates) {
+      final urls = candidate.where((s) => s.isNotEmpty).toList();
+      if (urls.isNotEmpty) return urls;
+    }
+    throw StateError('无法获取视频流');
+  }
 }
 
 class _CdnSelectDialogState extends State<CdnSelectDialog> {
@@ -128,39 +148,27 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
     super.dispose();
   }
 
-  Future<BaseItem> _getSampleUrl() async {
-    final result = await VideoHttp.videoUrl(
-      cid: 196018899,
-      bvid: 'BV1fK4y1t7hj',
-      qn: VideoQuality.high1080.code,
-      tryLook: false,
-      videoType: VideoType.ugc,
-    );
-    final item = result.dataOrNull?.dash?.video?.first;
-    if (item == null) throw Exception('无法获取视频流');
-    return item;
-  }
-
   Future<void> _startSpeedTest() async {
     try {
-      final videoItem = widget.sample ?? await _getSampleUrl();
-      await _testAllCdnServices(videoItem);
+      final urls =
+          widget.sample?.playUrls ?? await CdnSelectDialog.sampleUrls();
+      await _testAllCdnServices(urls);
     } catch (e) {
       if (kDebugMode) debugPrint('CDN speed test failed: $e');
     }
   }
 
-  Future<void> _testAllCdnServices(BaseItem videoItem) async {
+  Future<void> _testAllCdnServices(Iterable<String> urls) async {
     for (final item in CDNService.values) {
       if (!mounted) break;
-      await _testSingleCdn(item, videoItem);
+      await _testSingleCdn(item, urls);
     }
   }
 
-  Future<void> _testSingleCdn(CDNService item, BaseItem videoItem) async {
+  Future<void> _testSingleCdn(CDNService item, Iterable<String> urls) async {
     try {
       final cdnUrl = VideoUtils.getCdnUrl(
-        videoItem.playUrls,
+        urls,
         defaultCDNService: item,
       );
       await _measureDownloadSpeed(cdnUrl, item.index);
@@ -245,40 +253,6 @@ class _CdnSelectDialogState extends State<CdnSelectDialog> {
 
   @override
   Widget build(BuildContext context) {
-    if (widget.tv) {
-      return AlertDialog(
-        title: const Text('CDN 设置 · 测速'),
-        content: SizedBox(
-          width: 480,
-          child: SingleChildScrollView(
-            child: Column(
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                for (final service in CDNService.values)
-                  ListTile(
-                    autofocus: service == VideoUtils.cdnService,
-                    selected: service == VideoUtils.cdnService,
-                    title: Text(service.desc),
-                    onTap: () => Navigator.pop(context, service),
-                    trailing: _cdnSpeedTest
-                        ? ValueListenableBuilder(
-                            valueListenable: _cdnResList[service.index],
-                            builder: (_, value, _) => Text(
-                              value == null
-                                  ? '等待'
-                                  : value.endsWith('MB/s')
-                                  ? value
-                                  : '不可用',
-                            ),
-                          )
-                        : null,
-                  ),
-              ],
-            ),
-          ),
-        ),
-      );
-    }
     return SelectDialog<CDNService>(
       title: 'CDN 设置',
       values: CDNService.values.map((i) => (i, i.desc)).toList(),

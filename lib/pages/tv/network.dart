@@ -104,7 +104,7 @@ extension _TvNetwork on _TvHomeState {
             !await tvConfirm(
               context,
               'CDN 测速',
-              '将依次下载短视频样本进行测速，每个节点约 8 MB。返回时停止。',
+              '依次下载同一视频的片段，每个节点最多取 2 MB 测速。返回时停止。测速结果仅代表当前网络和样本。',
               accept: '开始测速',
             )) {
           return;
@@ -113,7 +113,7 @@ extension _TvNetwork on _TvHomeState {
         final choice = Pref.cdnSpeedTest
             ? await showDialog<CDNService>(
                 context: context,
-                builder: (_) => const CdnSelectDialog(tv: true),
+                builder: (_) => const _CdnPanel(),
               )
             : CDNService.values.elementAtOrNull(
                 await chooseTv(context, 'CDN 设置', [
@@ -312,5 +312,234 @@ extension _TvNetwork on _TvHomeState {
     if (raw == null) return;
     await GStorage.setting.put(SettingBoxKey.audioNormalization, raw);
     if (mounted) _refreshOptions();
+  }
+}
+
+class _CdnPanel extends StatefulWidget {
+  const _CdnPanel();
+
+  @override
+  State<_CdnPanel> createState() => _CdnPanelState();
+}
+
+class _CdnPanelState extends State<_CdnPanel> {
+  static const extent = 51.0;
+  final scroll = ScrollController();
+  int cursor = VideoUtils.cdnService.index;
+  final results = <CDNService, String>{};
+  TvCdnProbe? probe;
+  String? sampleStatus = '正在获取测速样本…';
+  CDNService? current;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted) return;
+      revealRow(scroll, cursor, extent);
+      _run();
+    });
+  }
+
+  @override
+  void dispose() {
+    probe?.cancel();
+    scroll.dispose();
+    super.dispose();
+  }
+
+  Future<void> _run({CDNService? only}) async {
+    if (probe != null) return;
+    final engine = probe = TvCdnProbe(
+      userAgent: BrowserUa.pc,
+      referer: '${HttpString.baseUrl}/',
+      ipv4Only: tvPref('tv.ipv4', false),
+      proxy: Pref.enableSystemProxy
+          ? '${Pref.systemProxyHost}:${Pref.systemProxyPort}'
+          : null,
+    );
+    setState(() {
+      sampleStatus = '正在获取测速样本…';
+      if (only == null) results.clear();
+    });
+    try {
+      final urls = await CdnSelectDialog.sampleUrls().timeout(
+        const Duration(seconds: 18),
+      );
+      if (!mounted) return;
+      sampleStatus = null;
+      for (final node in only == null ? CDNService.values : [only]) {
+        if (!mounted) return;
+        setState(() => current = node);
+        String status;
+        try {
+          final target = tvCdnTarget(
+            VideoUtils.getCdnUrl(urls, defaultCDNService: node),
+            node.host,
+          );
+          status = target == null ? '样本不支持' : await engine.measure(target);
+        } catch (error) {
+          status = TvCdnProbe.describe(error);
+        }
+        if (!mounted) return;
+        setState(() => results[node] = status);
+      }
+    } catch (error) {
+      if (!mounted) return;
+      sampleStatus = TvVerification.current?.playback == true
+          ? '样本需要验证，请返回网络设置完成风控验证'
+          : error is TimeoutException
+          ? '获取样本超时，按菜单键重试'
+          : '未取得视频样本，按菜单键重试';
+    } finally {
+      engine.cancel();
+      probe = null;
+      if (mounted) setState(() => current = null);
+    }
+  }
+
+  void _key(TvKey key) {
+    switch (key) {
+      case TvKey.back:
+        Navigator.pop(context);
+      case TvKey.ok:
+        Navigator.pop(context, CDNService.values[cursor]);
+      case TvKey.up || TvKey.down || TvKey.left || TvKey.right:
+        final step = switch (key) {
+          TvKey.up => -1,
+          TvKey.down => 1,
+          TvKey.left => -6,
+          _ => 6,
+        };
+        setState(
+          () => cursor = (cursor + step).clamp(0, CDNService.values.length - 1),
+        );
+        revealRow(scroll, cursor, extent);
+      case TvKey.menu:
+        _run(only: sampleStatus == null ? CDNService.values[cursor] : null);
+      default:
+        break;
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final accent = tvAccent(context);
+    return Remote(
+      onKey: _key,
+      child: TvStage(
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Container(
+            width: 558,
+            padding: const EdgeInsets.fromLTRB(22, 20, 22, 18),
+            decoration: tvPanel(context),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Row(
+                  children: [
+                    const Text(
+                      'CDN 设置',
+                      style: TextStyle(
+                        fontSize: 22,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                    const Spacer(),
+                    Text(
+                      '${results.length} / ${CDNService.values.length}',
+                      style: TextStyle(color: accent),
+                    ),
+                  ],
+                ),
+                const SizedBox(height: 9),
+                Text(
+                  sampleStatus ??
+                      (current == null
+                          ? '测速完成，按菜单键重测选中节点'
+                          : '正在测速 · ${current!.desc}'),
+                  style: const TextStyle(fontSize: 14, color: soft),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                ),
+                const SizedBox(height: 12),
+                Expanded(
+                  child: ListView.builder(
+                    controller: scroll,
+                    itemExtent: extent,
+                    itemCount: CDNService.values.length,
+                    itemBuilder: (_, i) {
+                      final node = CDNService.values[i];
+                      final selected = cursor == i;
+                      final text = node == current
+                          ? '测速中…'
+                          : results[node] ??
+                                (sampleStatus != null && probe == null
+                                    ? '未测速'
+                                    : '等待');
+                      return GestureDetector(
+                        onTap: () => Navigator.pop(context, node),
+                        child: Container(
+                          margin: const EdgeInsets.symmetric(vertical: 3),
+                          padding: const EdgeInsets.symmetric(horizontal: 13),
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(11),
+                            color: selected
+                                ? accent
+                                : Colors.white.withValues(alpha: .05),
+                          ),
+                          child: Row(
+                            children: [
+                              if (node == VideoUtils.cdnService)
+                                Padding(
+                                  padding: const EdgeInsets.only(right: 6),
+                                  child: Icon(
+                                    Icons.check_rounded,
+                                    size: 17,
+                                    color: selected ? ink : accent,
+                                  ),
+                                ),
+                              Expanded(
+                                child: Text(
+                                  node.desc,
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    fontSize: 15,
+                                    color: selected ? ink : Colors.white,
+                                  ),
+                                ),
+                              ),
+                              const SizedBox(width: 10),
+                              Text(
+                                text,
+                                style: TextStyle(
+                                  fontSize: 14,
+                                  color: selected
+                                      ? ink
+                                      : text.contains('B/s')
+                                      ? accent
+                                      : soft,
+                                ),
+                              ),
+                            ],
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+                const SizedBox(height: 10),
+                const Text(
+                  '↑ ↓ 选择     ← → 翻页     确认 应用     返回 停止并关闭',
+                  style: TextStyle(fontSize: 13, color: soft),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
   }
 }

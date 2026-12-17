@@ -17,6 +17,7 @@ const tvButtons = [
   '互动',
   '醒目留言',
   '更多设置',
+  '视频详情页',
 ];
 const tvShortcuts = [
   '默认',
@@ -35,4 +36,5 @@ const tvShortcuts = [
   '定时关闭',
   '字幕',
   '视频互动',
+  '视频详情页',
 ];

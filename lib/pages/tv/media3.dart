@@ -50,6 +50,7 @@ class TvMedia3 extends PlatformPlayer {
       return;
     }
     if (call.method != 'state') return;
+    final first = metrics.isEmpty;
     metrics = m;
     final ended = m['ended'] == true;
     state.playing = m['playing'] == true;
@@ -57,13 +58,20 @@ class TvMedia3 extends PlatformPlayer {
     state.buffering = m['buffering'] == true;
     state.position = Duration(milliseconds: m['position']);
     state.buffer = Duration(milliseconds: m['buffer']);
-    if ((m['duration'] as int) > 0) {
-      state.duration = Duration(milliseconds: m['duration']);
+    final length = m['duration'] as int;
+    if (length > 0 && (first || state.duration.inMilliseconds != length)) {
+      state.duration = Duration(milliseconds: length);
       durationController.add(state.duration);
     }
-    if ((m['width'] as int) > 0 && m['height'] > 0) {
-      state.width = m['width'];
-      state.height = m['height'];
+    // Native progress is sampled every 200 ms. Only a new video size needs
+    // to lay out the platform view again.
+    final width = m['width'] as int;
+    final height = m['height'] as int;
+    if (width > 0 &&
+        height > 0 &&
+        (first || state.width != width || state.height != height)) {
+      state.width = width;
+      state.height = height;
       sizeController.add((state.width, state.height));
     }
     positionController.add(state.position);

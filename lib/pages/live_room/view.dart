@@ -298,7 +298,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
                 child: LiveDanmaku(
                   liveRoomController: liveController,
                   plPlayerController: plPlayerController,
-                  isFullScreen: isFullScreen,
+                  isFullScreen: PlatformUtils.isTV || isFullScreen,
                   isPipMode: isPipMode,
                 ),
               ),

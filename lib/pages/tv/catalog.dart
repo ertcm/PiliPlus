@@ -53,7 +53,7 @@ enum TvSettingSection {
   danmaku(
     SettingType.dmSetting,
     Icons.subtitles_outlined,
-    '设置弹幕样式和屏蔽类型。按确认键修改，下次打开视频时生效。',
+    '设置弹幕样式和屏蔽类型。播放中可长按控制栏的「弹幕」实时调整，或从「更多设置」进入。',
   ),
   subtitle(
     null,

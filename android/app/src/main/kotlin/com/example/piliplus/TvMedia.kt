@@ -1,6 +1,7 @@
 package com.example.piliplus
 
 import android.content.Context
+import android.graphics.Color
 import android.net.Uri
 import android.os.Handler
 import android.os.Looper
@@ -8,6 +9,7 @@ import android.os.SystemClock
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
+import android.widget.FrameLayout
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -41,6 +43,7 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
     private var output: View? = null
+    private var shutter: View? = null
     private var outputId: Long = 0
     private var session: Long = 0
     private var generation: Long = 0
@@ -91,6 +94,10 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                             }))
                         val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
                         if (call.argument<Boolean>("software") == true) {
+                            // Keep software codec input buffers on the playback thread.
+                            // The asynchronous AVC adapter on PLZ110 crashed while
+                            // filling a codec buffer. Leave the hardware path alone.
+                            renderers.forceDisableMediaCodecAsynchronousQueueing()
                             renderers.setMediaCodecSelector { mime, secure, tunnel ->
                                 val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
                                 if (!mime.startsWith("video/")) all else all.filter { it.softwareOnly }.ifEmpty { all }
@@ -112,6 +119,12 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                         speed = 0
                         fps = 0.0
                         p.addListener(object : Player.Listener {
+                            override fun onRenderedFirstFrame() {
+                                if (this@TvMedia.player === p && outputId == session) {
+                                    shutter?.visibility = View.INVISIBLE
+                                }
+                            }
+
                             override fun onEvents(player: Player, events: Player.Events) {
                                 if (this@TvMedia.player === p) publish()
                             }
@@ -197,6 +210,9 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     }
 
     private fun attach(view: View?) {
+        // Flutter can leave a snapshot of the previous route behind an empty
+        // surface. Hide it until this player actually renders its first frame.
+        shutter?.visibility = View.VISIBLE
         when(view) {
             is SurfaceView -> player?.setVideoSurfaceView(view)
             is TextureView -> player?.setVideoTextureView(view)
@@ -208,15 +224,22 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         val view = if (options["texture"] == true) TextureView(context) else SurfaceView(context)
         view.isFocusable = false
         view.isFocusableInTouchMode = false
+        val cover = View(context).apply { setBackgroundColor(Color.BLACK) }
+        val container = FrameLayout(context).apply {
+            addView(view)
+            addView(cover)
+        }
         outputId = (options["id"] as Number).toLong()
         output = view
+        shutter = cover
         if (outputId == session) attach(view)
         return object : PlatformView {
-            override fun getView(): View = view
+            override fun getView(): View = container
             override fun dispose() {
                 if (output === view) {
                     if (session == outputId) player?.clearVideoSurface()
                     output = null
+                    shutter = null
                 }
             }
         }

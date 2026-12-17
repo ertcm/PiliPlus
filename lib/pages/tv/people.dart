@@ -1,10 +1,14 @@
 import 'package:PiliPlus/pages/tv/social.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
-import 'package:PiliPlus/pages/tv/catalog.dart' show tvRecommendationSource;
+import 'package:PiliPlus/pages/tv/catalog.dart'
+    show TvItem, tvRecommendationSource;
+import 'package:PiliPlus/pages/tv/video_details.dart';
+import 'package:PiliPlus/pages/tv/playback_logic.dart';
 import 'package:PiliPlus/models/common/rcmd_source.dart';
 import 'package:PiliPlus/http/black.dart';
 import 'package:PiliPlus/http/follow.dart';
 import 'package:PiliPlus/pages/tv/live_photo.dart';
+import 'package:PiliPlus/pages/tv/pictures.dart';
 import 'package:PiliPlus/pages/tv/member_search.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/pages/tv/saved_queue.dart';
@@ -45,6 +49,8 @@ Future<void> playTvVideo(
   int? cid,
   String? title,
   String? cover,
+  int? progress,
+  TvDetailProgress? detailProgress,
 }) async {
   final part = (cid ?? 0) > 0 ? cid : await SearchHttp.ab2c(bvid: bvid);
   if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
@@ -57,6 +63,10 @@ Future<void> playTvVideo(
     cid: part,
     title: title,
     cover: cover,
+    progress: progress,
+    extraArguments: detailProgress == null
+        ? null
+        : {TvDetailProgress.argument: detailProgress},
   );
 }
 
@@ -69,20 +79,53 @@ ShelfEntry _video(
   String? badge,
   int? duration,
   String? desc,
-}) => ShelfEntry(
-  title,
-  info: [
-    ?badge,
-    if ((duration ?? 0) > 0) DurationUtils.formatDuration(duration!),
-    ?summary,
-  ].join('    ·    '),
-  image: cover,
-  body: desc ?? '',
-  verb: '播放',
-  open: (ctx) => playTvVideo(ctx, bvid, cid: cid, title: title, cover: cover),
+}) => tvVideoShelfEntry(
+  TvItem(
+    title,
+    bvid: bvid,
+    cover: cover,
+    cid: cid,
+    duration: duration,
+    badge: badge,
+  ),
+  info: summary,
+  body: desc,
 );
 
-Future<void> _relation(
+ShelfEntry tvVideoShelfEntry(TvItem item, {String? info, String? body}) {
+  final canOpenDetails = item.queueEntry != null;
+  final detailsFirst = canOpenDetails && tvPref('tv.detail', false);
+  Future<void> play(BuildContext ctx) => playTvVideo(
+    ctx,
+    item.bvid!,
+    cid: item.cid,
+    title: item.title,
+    cover: item.cover,
+    progress: item.progress,
+  );
+  Future<void> details(BuildContext ctx) async {
+    await openTvVideoDetails(ctx, item);
+  }
+
+  return ShelfEntry(
+    item.title,
+    info: [
+      ?item.badge,
+      if ((item.duration ?? 0) > 0)
+        DurationUtils.formatDuration(item.duration!),
+      ?(info ?? item.by),
+    ].join('    ·    '),
+    image: item.cover,
+    body: body ?? '',
+    verb: detailsFirst ? '查看详情' : '播放',
+    open: detailsFirst ? details : play,
+    actions: {
+      if (detailsFirst) '播放': play else if (canOpenDetails) '查看详情': details,
+    },
+  );
+}
+
+Future<void> tvManageRelation(
   BuildContext context,
   int mid, {
   bool unblock = false,
@@ -91,6 +134,7 @@ Future<void> _relation(
     SmartDialog.showToast('请在「我的」登录后操作');
     return;
   }
+  final user = Accounts.main.mid;
   final attr = unblock
       ? 128
       : (await UserHttp.userRelation(mid)).data.attribute ?? 0;
@@ -100,7 +144,9 @@ Future<void> _relation(
     0 => ('关注', 1),
     _ => ('取消关注', 2),
   };
-  if (await chooseTv(context, '$label · UID $mid', ['取消', '确认$label']) != 1) {
+  if (await chooseTv(context, '$label · UID $mid', ['取消', '确认$label']) != 1 ||
+      !context.mounted ||
+      Accounts.main.mid != user) {
     return;
   }
   final result = await VideoHttp.relationMod(mid: mid, act: act, reSrc: 11);
@@ -148,7 +194,8 @@ Future<void> openTvMember(
         '查看动态': (ctx) => _memberDynamics(ctx, mid),
         '搜索 TA 的动态': (ctx) => _searchDynamics(ctx, mid),
         if (mid != Accounts.main.mid) '举报用户': (ctx) => tvReportMember(ctx, mid),
-        if (mid != Accounts.main.mid) '关注管理': (ctx) => _relation(ctx, mid),
+        if (mid != Accounts.main.mid)
+          '关注管理': (ctx) => tvManageRelation(ctx, mid),
       },
       load: (page) async {
         if (page == 1) {
@@ -308,7 +355,7 @@ Future<void> openTvPeople(BuildContext context, TvPeople list) => openShelf(
                 image: u.face,
                 avatar: true,
                 verb: '黑名单管理',
-                open: (ctx) => _relation(ctx, u.mid!, unblock: true),
+                open: (ctx) => tvManageRelation(ctx, u.mid!, unblock: true),
                 actions: {'查看主页': (ctx) => openTvMember(ctx, u.mid!)},
               ),
         ], more: page * 50 < (data.total ?? 0));
@@ -353,7 +400,7 @@ Future<void> openTvPeople(BuildContext context, TvPeople list) => openShelf(
                       owner: mid,
                     );
                   },
-                '关注管理': (ctx) => _relation(ctx, u.mid),
+                '关注管理': (ctx) => tvManageRelation(ctx, u.mid),
               },
             ),
         ],
@@ -507,6 +554,17 @@ Future<void> showTvDynamic(
         title: archive.title,
         cover: archive.cover,
       ),
+    if (archive?.bvid?.startsWith('BV') == true)
+      '查看详情': (ctx) async {
+        await openTvVideoDetails(
+          ctx,
+          TvItem(
+            archive!.title ?? archive.bvid!,
+            bvid: archive.bvid,
+            cover: archive.cover,
+          ),
+        );
+      },
     if (images != null && images.isNotEmpty)
       '图片    ${images.length} 张': (ctx) async {
         final urls = [
@@ -616,63 +674,4 @@ Future<void> _memberDynamics(BuildContext context, int mid, {String? keyword}) {
       },
     ),
   ).whenComplete(reload.dispose);
-}
-
-Future<void> showTvPictures(BuildContext context, List<String> urls) =>
-    showDialog<void>(
-      context: context,
-      builder: (_) => _Photos([
-        for (final url in urls) url.startsWith('//') ? 'https:$url' : url,
-      ]),
-    );
-
-class _Photos extends StatefulWidget {
-  const _Photos(this.urls);
-  final List<String> urls;
-  @override
-  State<_Photos> createState() => _PhotosState();
-}
-
-class _PhotosState extends State<_Photos> {
-  int index = 0;
-  @override
-  Widget build(BuildContext context) => Remote(
-    onKey: (key) {
-      if (key == TvKey.back || key == TvKey.ok) {
-        Navigator.of(context).pop();
-        return;
-      }
-      final step = switch (key) {
-        TvKey.left || TvKey.up => -1,
-        TvKey.right || TvKey.down => 1,
-        _ => 0,
-      };
-      setState(() => index = (index + step).clamp(0, widget.urls.length - 1));
-    },
-    child: Material(
-      color: Colors.black,
-      child: Stack(
-        fit: StackFit.expand,
-        children: [
-          Image.network(
-            widget.urls[index].replaceFirst('http://', 'https://'),
-            fit: BoxFit.contain,
-            headers: const {'referer': 'https://www.bilibili.com/'},
-            errorBuilder: (_, _, _) => const Center(child: Text('图片加载失败')),
-          ),
-          Positioned(
-            bottom: 18,
-            right: 28,
-            child: Text(
-              '←  ${index + 1} / ${widget.urls.length}  →     确认返回',
-              style: const TextStyle(
-                backgroundColor: Colors.black87,
-                color: Colors.white,
-              ),
-            ),
-          ),
-        ],
-      ),
-    ),
-  );
 }

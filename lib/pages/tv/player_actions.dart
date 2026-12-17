@@ -104,102 +104,21 @@ extension _PlayerActions on TvPlayerState {
 
   Future<void> _chooseFolders(CommonIntroController ctr) async {
     if (panelOpen) return;
-    final user = Accounts.main.mid;
     final target = ctr.getFavRidType;
-    bool valid() =>
-        mounted && Accounts.main.mid == user && ctr.getFavRidType == target;
     _hide();
     panelOpen = true;
     try {
-      final response = await ctr.queryVideoInFolder();
-      if (!valid()) return;
-      if (!response.isSuccess) {
-        await response.toast();
-        return;
-      }
-      final list = [...?response.data.list];
-      final before = {
-        for (final f in list)
-          if (f.favState == 1) f.id,
-      };
-      final checked = before.toSet();
-      var cursor = 0;
-      while (valid()) {
-        if (!mounted) return;
-        final selected = await chooseTv(context, '选择收藏夹 · 可多选', [
-          '保存选择    ${checked.length} 个',
-          for (final f in list)
-            '${checked.contains(f.id) ? '已选  ·  ' : '未选  ·  '}${f.title}',
-          '新建收藏夹',
-        ], initial: cursor);
-        if (selected == null || !valid()) return;
-        if (selected == 0) {
-          final add = checked.difference(before),
-              del = before.difference(checked);
-          if (add.isEmpty && del.isEmpty) return;
-          if (!mounted) return;
-          if (await chooseTv(
-                    context,
-                    '添加到 ${add.length} 个，移出 ${del.length} 个',
-                    ['取消', '保存收藏变更'],
-                  ) !=
-                  1 ||
-              !valid()) {
-            return;
-          }
-          final result = await FavHttp.favVideo(
-            resources: '${target.$1}:${target.$2}',
-            addIds: add.join(','),
-            delIds: del.join(','),
-          );
-          if (!result.isSuccess) {
-            await result.toast();
-            return;
-          }
-          if (valid() && ctr.hasFav.value != checked.isNotEmpty) {
-            ctr.updateFavCount(checked.isEmpty ? -1 : 1);
-            ctr.hasFav.value = checked.isNotEmpty;
-          }
-          SmartDialog.showToast('收藏已更新');
-          return;
-        }
-        cursor = selected;
-        if (selected <= list.length) {
-          final id = list[selected - 1].id;
-          if (!checked.remove(id)) checked.add(id);
-          continue;
-        }
-        if (!mounted) return;
-        final name = await tvInput(
-          context,
-          '新建收藏夹',
-          maxLength: 20,
-          validate: (s) => s.trim().isEmpty ? '请输入名称' : null,
-        );
-        if (name == null || !mounted) continue;
-        final privacy = await chooseTv(context, '创建「$name」', [
-          '取消',
-          '创建私密收藏夹',
-          '创建公开收藏夹',
-        ]);
-        if (privacy == null || privacy == 0 || !valid()) continue;
-        final created = await FavHttp.addOrEditFolder(
-          isAdd: true,
-          title: name.trim(),
-          privacy: privacy == 1 ? 1 : 0,
-          cover: '',
-          intro: '',
-        );
-        if (!created.isSuccess) {
-          await created.toast();
-          continue;
-        }
-        list.add(created.data);
-        checked.add(created.data.id);
-        cursor = 0;
-      }
-    } catch (_) {
-      SmartDialog.showToast('未能更新收藏夹，请稍后重试');
+      await tvChooseVideoFolders(
+        context,
+        target: target,
+        load: ctr.queryVideoInFolder,
+        current: () => mounted && ctr.getFavRidType == target,
+        onSaved: (saved) {
+          if (ctr.hasFav.value == saved) return;
+          ctr.updateFavCount(saved ? 1 : -1);
+          ctr.hasFav.value = saved;
+        },
+      );
     } finally {
       panelOpen = false;
       if (mounted) _show();

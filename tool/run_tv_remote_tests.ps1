@@ -5,7 +5,9 @@ $project = Join-Path $root '.dart_tool/tv_remote_test'
 $source = Join-Path $project 'lib/pages/tv'
 $tests = Join-Path $project 'test'
 New-Item -ItemType Directory -Force -Path $source,$tests | Out-Null
-foreach ($name in 'widgets.dart', 'live_chat.dart', 'live_guide.dart', 'dynamic_editor.dart', 'library_panel.dart', 'series_logic.dart', 'search_filters.dart', 'search_board.dart', 'article_content.dart', 'playback_logic.dart', 'tv_filters.dart', 'vtt.dart', 'update_manifest.dart', 'episode_panel.dart', 'comment_logic.dart', 'comment_editor.dart', 'segment_logic.dart', 'timeline.dart', 'shelf.dart', 'page_observer.dart') {
+foreach ($name in 'widgets.dart', 'live_chat.dart', 'live_guide.dart', 'dynamic_editor.dart', 'library_panel.dart', 'series_logic.dart', 'search_filters.dart', 'search_board.dart', 'article_content.dart', 'playback_logic.dart', 'tv_filters.dart', 'vtt.dart', 'update_manifest.dart', 'episode_panel.dart', 'comment_logic.dart', 'comment_editor.dart', 'segment_logic.dart', 'timeline.dart', 'shelf.dart', 'page_observer.dart',
+    'buffering.dart', 'cdn_probe.dart', 'color_wheel.dart', 'comment_card.dart', 'danmaku_panel.dart',
+    'detail_view.dart', 'pictures.dart', 'playback_corners.dart') {
     Copy-Item -LiteralPath (Join-Path $root "lib/pages/tv/$name") -Destination $source
 }
 foreach ($relative in 'utils/parse_int.dart', 'utils/tv_preferences.dart', 'models/common/search/video_search_type.dart', 'models/common/search/user_search_type.dart', 'models/common/search/article_search_type.dart', 'models/common/enum_with_label.dart', 'plugin/pl_player/models/bottom_progress_behavior.dart', 'common/widgets/pair.dart', 'models/common/sponsor_block/segment_type.dart', 'models/common/sponsor_block/action_type.dart', 'models/common/sponsor_block/post_segment_model.dart') {
@@ -13,7 +15,8 @@ foreach ($relative in 'utils/parse_int.dart', 'utils/tv_preferences.dart', 'mode
     New-Item -ItemType Directory -Force -Path (Split-Path $target) | Out-Null
     Copy-Item -LiteralPath (Join-Path $root "lib/$relative") -Destination $target
 }
-foreach ($name in 'tv_remote_test.dart', 'tv_live_test.dart', 'tv_dynamic_test.dart', 'tv_library_test.dart', 'tv_search_test.dart', 'tv_adaptation_test.dart', 'tv_playback_test.dart', 'tv_comments_test.dart', 'tv_segments_test.dart', 'tv_timeline_test.dart') {
+$testFiles = @('tv_remote_test.dart', 'tv_live_test.dart', 'tv_dynamic_test.dart', 'tv_library_test.dart', 'tv_search_test.dart', 'tv_adaptation_test.dart', 'tv_playback_test.dart', 'tv_comments_test.dart', 'tv_segments_test.dart', 'tv_timeline_test.dart', 'tv_polish_test.dart', 'tv_cdn_test.dart')
+foreach ($name in $testFiles) {
     Copy-Item -LiteralPath (Join-Path $root "test/$name") -Destination $tests
 }
 @"
@@ -37,7 +40,8 @@ Push-Location $project
 try {
     flutter pub get --offline
     if ($LASTEXITCODE -ne 0) { throw 'Prepare the Flutter SDK and the main project dependencies first.' }
-    flutter test --no-pub --reporter expanded test/tv_remote_test.dart test/tv_live_test.dart test/tv_dynamic_test.dart test/tv_library_test.dart test/tv_search_test.dart test/tv_adaptation_test.dart test/tv_playback_test.dart test/tv_comments_test.dart test/tv_segments_test.dart test/tv_timeline_test.dart
+    $selectedTests = $testFiles | ForEach-Object { "test/$_" }
+    flutter test --no-pub --reporter expanded @selectedTests
     if ($LASTEXITCODE -ne 0) { throw 'TV remote tests failed.' }
 } finally {
     Pop-Location

@@ -20,7 +20,8 @@ import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/pages/tv/catalog.dart';
 import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
-import 'package:PiliPlus/pages/tv/shelf.dart';
+import 'package:PiliPlus/pages/tv/video_actions.dart';
+import 'package:PiliPlus/pages/tv/video_details.dart';
 
 import 'package:PiliPlus/pages/tv/live_chat.dart';
 import 'package:PiliPlus/models/common/super_chat_type.dart';
@@ -28,6 +29,10 @@ import 'package:PiliPlus/models/common/super_chat_type.dart';
 import 'package:PiliPlus/models/common/super_resolution_type.dart';
 import 'package:PiliPlus/models_new/video/video_shot/data.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart';
+import 'package:PiliPlus/pages/tv/playback_corners.dart';
+import 'package:PiliPlus/pages/tv/buffering.dart';
+import 'package:PiliPlus/pages/tv/danmaku_panel.dart';
+import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/pages/tv/series.dart';
 import 'package:PiliPlus/pages/tv/episode_panel.dart';
 import 'package:PiliPlus/pages/tv/timeline.dart';
@@ -75,6 +80,7 @@ import 'package:material_ui/material_ui.dart';
 part 'player_actions.dart';
 part 'player_remote.dart';
 part 'player_header.dart';
+part 'player_danmaku.dart';
 part 'player_info.dart';
 part 'player_media.dart';
 part 'seek_preview.dart';
@@ -121,7 +127,8 @@ class TvPlayerState extends State<TvPlayer> {
   int? pendingSeconds;
   int? selected;
   bool visible = true, authorFocus = false;
-  bool showOnline = tvPref('tv.online', false);
+  bool showOnline = tvPref('tv.online', true);
+  bool showClock = tvPref('tv.clock', true);
   final liveFollow = <int, bool>{}.obs;
   final _checkedAuthors = <int>{};
   Future<void> _readLiveRelation(int id) async {
@@ -161,8 +168,10 @@ class TvPlayerState extends State<TvPlayer> {
   TvPlaylist? queue;
   final String? savedQueue = TvPrivacy.active ? null : tvQueueKey;
   bool _completionPending = false;
+  bool _leaving = false, _surfaceClosed = false;
   Timer? _completionTimer;
   bool handleCompletion() {
+    if (_leaving) return true;
     if (streaming || !mounted || !player.visible) return false;
     if (!finishEpisode && !_hasStory && !_playlistAdvances) return false;
     if (_completionPending || switching) return true;
@@ -184,7 +193,7 @@ class TvPlayerState extends State<TvPlayer> {
       _completionPending = false;
       if (finishEpisode) {
         finishEpisode = false;
-        Navigator.pop(context);
+        _leavePlayer();
         return;
       }
       if (_hasStory) {
@@ -461,10 +470,33 @@ class TvPlayerState extends State<TvPlayer> {
         run: _superChats,
       ),
     10: (title: '更多设置', icon: Icons.more_horiz, run: _menu),
+    if (!streaming && video!.isUgc && !video!.isFileSource)
+      11: (title: '详情', icon: Icons.info_outline_rounded, run: _videoDetails),
   };
 
+  void _leavePlayer() {
+    if (_leaving || ModalRoute.isCurrentOf(context) != true) return;
+    // Hybrid-composed video does not inherit the Flutter route's opacity.
+    // Fade it under a black layer before the surrounding page fades away.
+    if (player.videoPlayerController is TvMedia3) {
+      setState(() => _leaving = true);
+    } else {
+      Navigator.pop(context);
+    }
+  }
+
+  void _closeSurface() {
+    if (!mounted || _surfaceClosed) return;
+    if (ModalRoute.isCurrentOf(context) != true) {
+      setState(() => _leaving = false);
+      return;
+    }
+    setState(() => _surfaceClosed = true);
+    Navigator.pop(context);
+  }
+
   void _key(TvKey key) {
-    if (panelOpen) return;
+    if (panelOpen || _leaving) return;
     final current = selected;
     if (authorFocus) {
       switch (key) {
@@ -506,7 +538,7 @@ class TvPlayerState extends State<TvPlayer> {
           SmartDialog.showToast('再按一次返回键退出播放');
           return;
         }
-        Navigator.pop(context);
+        _leavePlayer();
       }
       return;
     }
@@ -696,6 +728,39 @@ class TvPlayerState extends State<TvPlayer> {
         if (i > 0)
           'tv.subtitleLanguage': ctr.subtitles[i - 1].lan.toLowerCase(),
       });
+    }
+  }
+
+  Future<void> _videoDetails() async {
+    final source = video;
+    if (panelOpen || source == null || !source.isUgc || source.isFileSource) {
+      return;
+    }
+    final detail = intro?.videoDetail.value;
+    _hide();
+    panelOpen = true;
+    try {
+      await openTvVideoDetails(
+        context,
+        TvItem(
+          _title,
+          bvid: source.bvid,
+          aid: source.aid,
+          cid: source.cid.value,
+          by: detail?.owner?.name,
+          mid: detail?.owner?.mid,
+          cover: detail?.pic ?? source.args['cover'] as String?,
+          duration: player.duration.value,
+          progress: player.position.value * 1000,
+        ),
+        fromPlayer: true,
+      );
+    } finally {
+      panelOpen = false;
+      if (mounted) {
+        if (intro case final UgcIntroController ctr) ctr.queryFollowStatus();
+        _show();
+      }
     }
   }
 
@@ -958,6 +1023,7 @@ class TvPlayerState extends State<TvPlayer> {
       ],
       ('画质', _quality),
       ('弹幕   ${player.enableShowDanmakuAdaptive.value ? '开' : '关'}', _danmaku),
+      ('弹幕设置', _danmakuSettings),
       if (streaming || !video!.isFileSource) ('发弹幕', _sendDanmaku),
       ('画面比例   ${player.videoFit.value.desc}', _fit),
       ('定时关闭   $_timerLabel', _sleep),
@@ -970,8 +1036,16 @@ class TvPlayerState extends State<TvPlayer> {
             await GStorage.setting.put('tv.online', showOnline);
           },
         ),
+      (
+        '常驻时钟   ${showClock ? '开' : '关'}',
+        () async {
+          setState(() => showClock = !showClock);
+          await GStorage.setting.put('tv.clock', showClock);
+        },
+      ),
       if (!streaming && !video!.isFileSource) ...[
         ('在线人数', _online),
+        if (video!.isUgc) ('视频详情页', _videoDetails),
         if (video!.isUgc) ('AI 总结', _ai),
         ('视频 TAG', _tags),
         if (video!.isUgc) ('举报视频', () => tvReportVideo(context, video!.aid)),
@@ -1090,7 +1164,9 @@ class TvPlayerState extends State<TvPlayer> {
         ? (key) => _seek(key == TvKey.left ? -1 : 1, repeat: true, remote: true)
         : null,
     onRelease: _releaseSeek,
-    onHold: tvPref('tv.key.2', 0) != 0
+    onHold: selected != null && _buttonIds.elementAtOrNull(selected!) == 2
+        ? _danmakuSettings
+        : tvPref('tv.key.2', 0) != 0
         ? () => _shortcut(2)
         : tvPref('tv.author', true) &&
               (streaming || intro is UgcIntroController)
@@ -1106,7 +1182,9 @@ class TvPlayerState extends State<TvPlayer> {
         child: Stack(
           fit: StackFit.expand,
           children: [
-            if (tvPref('tv.touch', true))
+            if (_surfaceClosed)
+              const ColoredBox(color: Colors.black)
+            else if (tvPref('tv.touch', true))
               TvTouch(
                 player: player,
                 live: streaming,
@@ -1130,19 +1208,13 @@ class TvPlayerState extends State<TvPlayer> {
                   ),
                 );
               }
-              if (player.isBuffering.value ||
-                  player.dataStatus.value != .loaded) {
-                return IgnorePointer(
-                  child: Center(
-                    child: CircularProgressIndicator(color: tvAccent(context)),
-                  ),
-                );
-              }
-              return const SizedBox.shrink();
+              return TvBuffering(
+                busy:
+                    player.isBuffering.value ||
+                    player.dataStatus.value != .loaded,
+              );
             }),
-            if (!visible &&
-                !panelOpen &&
-                (tvPref('tv.clock', false) || tvPref('tv.stats', false)))
+            if (!visible && !panelOpen && tvPref('tv.stats', false))
               _persistentInfo(),
             if (!visible && !streaming && pinned && !panelOpen)
               IgnorePointer(
@@ -1178,7 +1250,7 @@ class TvPlayerState extends State<TvPlayer> {
                     Positioned(
                       top: 28,
                       left: 36,
-                      right: _countEnabled ? 260 : 36,
+                      right: showClock ? 88 : 36,
                       child: Obx(
                         () => Text(
                           _title,
@@ -1207,7 +1279,7 @@ class TvPlayerState extends State<TvPlayer> {
                         child: _seekPreview(),
                       ),
                     Positioned(
-                      bottom: 24,
+                      bottom: _countEnabled ? 30 : 24,
                       left: 36,
                       right: 36,
                       child: Column(
@@ -1241,7 +1313,13 @@ class TvPlayerState extends State<TvPlayer> {
                                         )
                                       else
                                         Text(
-                                          authorFocus
+                                          selected != null &&
+                                                  _buttonIds.elementAtOrNull(
+                                                        selected!,
+                                                      ) ==
+                                                      2
+                                              ? '确认 开关弹幕     长按确认 弹幕设置'
+                                              : authorFocus
                                               ? '确认 关注设置     ← 主页     ↑ 菜单     ↓ 进度条'
                                               : _canFollow &&
                                                     tvPref('tv.key.0', 0) == 0
@@ -1282,7 +1360,25 @@ class TvPlayerState extends State<TvPlayer> {
                   ],
                 ),
               ),
-            if (_countEnabled) _audienceBadge(),
+            if (_countEnabled || showClock)
+              TvPlaybackCorners(
+                key: const ValueKey('tv-playback-corners'),
+                audience: _countEnabled ? _audienceBadge() : null,
+                clock: showClock,
+                controls: visible,
+                timeline: !streaming && pinned && !panelOpen,
+              ),
+            if (_leaving)
+              TweenAnimationBuilder<double>(
+                key: const ValueKey('tv-surface-exit'),
+                tween: Tween(begin: 0, end: 1),
+                duration: const Duration(milliseconds: 100),
+                curve: Curves.easeOut,
+                onEnd: _closeSurface,
+                builder: (_, opacity, child) =>
+                    Opacity(opacity: opacity, child: child),
+                child: const ColoredBox(color: Colors.black),
+              ),
           ],
         ),
       ),

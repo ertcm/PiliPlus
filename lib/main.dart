@@ -321,7 +321,11 @@ class MyApp extends StatelessWidget {
       supportedLocales: const [Locale("zh", "CN"), Locale("en", "US")],
       initialRoute: '/',
       getPages: Routes.getPages,
-      defaultTransition: Pref.pageTransition,
+      // Avoid Android's snapshot/zoom transition on top of a native video
+      // surface. The TV grid should stay stationary as playback fades out.
+      defaultTransition: PlatformUtils.isTV
+          ? Transition.fadeIn
+          : Pref.pageTransition,
       builder: FlutterSmartDialog.init(
         toastBuilder: CustomToast.new,
         loadingBuilder: LoadingWidget.new,

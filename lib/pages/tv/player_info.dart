@@ -283,35 +283,7 @@ extension _Inspection on TvPlayerState {
     }
     final i = await _panel('视频 TAG', tags);
     if (!mounted || i == null || !_activeVideo(id)) return;
-    final feed = TvFeed(Channel.search, 1, keyword: tags[i]);
-    await openShelf(
-      context,
-      TvShelf(
-        title: '视频 TAG  /  ${tags[i]}',
-        load: (page) async {
-          final start = feed.items.length;
-          await feed.load();
-          if (feed.error != null) throw StateError(feed.error!);
-          return ShelfBatch([
-            for (final v in feed.items.skip(start))
-              if (v.bvid != null)
-                ShelfEntry(
-                  v.title,
-                  info: v.by ?? '',
-                  image: v.cover,
-                  verb: '播放',
-                  open: (ctx) => playTvVideo(
-                    ctx,
-                    v.bvid!,
-                    cid: v.cid,
-                    title: v.title,
-                    cover: v.cover,
-                  ),
-                ),
-          ], more: feed.more);
-        },
-      ),
-    );
+    await openTvTag(context, tags[i]);
   });
   Future<void> _dmList() => tvGuard(() async {
     final id = (video!.bvid, video!.cid.value);

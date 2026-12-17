@@ -1,10 +1,8 @@
 part of 'player.dart';
 
 extension _RemoteControls on TvPlayerState {
-  List<int> get _buttonIds => tvVisibleOrder(
+  List<int> get _buttonIds => tvControlOrder(
     GStorage.setting.get('tv.buttons'),
-    tvButtons.length,
-    [0, tvButtons.length - 1],
   ).where(_buttons.containsKey).toList();
   List<_Action> get _controls {
     final buttons = _buttons;
@@ -33,6 +31,7 @@ extension _RemoteControls on TvPlayerState {
         11: () => _switchEpisode(true),
         14: _subtitles,
         if (_buttons.containsKey(8)) 15: _interact,
+        if (_buttons.containsKey(11)) 16: _videoDetails,
       },
     };
     final action = actions[id];
@@ -95,13 +94,12 @@ extension _RemoteControls on TvPlayerState {
   }
 
   Widget _persistentInfo() => Positioned(
-    top: _countEnabled ? 74 : 14,
+    top: showClock ? 42 : 14,
     right: 20,
     child: IgnorePointer(
       child: StreamBuilder<int>(
         stream: Stream.periodic(const Duration(seconds: 2), (v) => v),
         builder: (_, _) {
-          final now = DateTime.now();
           final data = player.videoPlayerController?.state;
           return DecoratedBox(
             decoration: BoxDecoration(
@@ -112,12 +110,9 @@ extension _RemoteControls on TvPlayerState {
               padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
               child: Text(
                 [
-                  if (tvPref('tv.stats', false))
-                    '${data?.width ?? 0} × ${data?.height ?? 0}   ${player.playbackSpeed}×',
-                  if (tvPref('tv.clock', false))
-                    '${now.hour.toString().padLeft(2, "0")}:${now.minute.toString().padLeft(2, "0")}',
-                  if (tvPref('tv.stats', false)) '\n${_metrics().join("\n")}',
-                ].join('    '),
+                  '${data?.width ?? 0} × ${data?.height ?? 0}   ${player.playbackSpeed}×',
+                  ..._metrics(),
+                ].join('\n'),
                 textAlign: TextAlign.right,
                 style: const TextStyle(fontSize: 14, color: Colors.white),
               ),

@@ -1,11 +1,13 @@
+import 'package:PiliPlus/common/widgets/color_palette.dart';
+import 'package:PiliPlus/pages/tv/color_wheel.dart';
+import 'package:PiliPlus/utils/extension/theme_ext.dart' show ColorExtension;
 import 'package:PiliPlus/pages/tv/social.dart';
-import 'package:PiliPlus/models_new/video/video_detail/data.dart';
-import 'package:PiliPlus/pages/tv/comment_editor.dart' show TvCommentReader;
+import 'package:PiliPlus/pages/tv/video_details.dart';
 
 import 'dart:async';
 
 import 'package:cached_network_image_ce/cached_network_image.dart'
-    show CachedNetworkImage;
+    show CachedNetworkImageProvider;
 
 import 'package:PiliPlus/models/common/video/subtitle_pref_type.dart';
 
@@ -25,6 +27,9 @@ import 'package:PiliPlus/pages/tv/shelf.dart'
     show openShelf, TvShelf, ShelfBatch, ShelfEntry;
 
 import 'package:PiliPlus/models/common/video/cdn_type.dart';
+import 'package:PiliPlus/http/browser_ua.dart';
+import 'package:PiliPlus/http/constants.dart';
+import 'package:PiliPlus/pages/tv/cdn_probe.dart';
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart'
     show CdnSelectDialog;
 import 'package:PiliPlus/utils/video_utils.dart';
@@ -252,12 +257,14 @@ class _TvHomeState extends State<TvHome> {
       if (mounted) unawaited(tvAutoUpdate(context));
     });
     _readAppearance();
-    TvCover.cached = (src, fallback) => CachedNetworkImage(
-      imageUrl: src,
-      fit: BoxFit.cover,
-      fadeInDuration: const Duration(milliseconds: 110),
-      placeholder: (_, _) => fallback,
-      errorBuilder: (_, _, _) => fallback,
+    // Use the same disk cache with a synchronous, stable ImageProvider key.
+    // Rebuilding the grid must not replay a fade or wait for a layout pass.
+    TvCover.cached = (src) => CachedNetworkImageProvider(
+      src,
+      headers: const {
+        'user-agent': BrowserUa.pc,
+        'referer': '${HttpString.baseUrl}/',
+      },
     );
     final startup = tvPref('tv.start', 1);
     rail = _channels.contains(startup) ? startup : Channel.home.index;
@@ -1004,85 +1011,11 @@ class _TvHomeState extends State<TvHome> {
   }
 
   Future<void> _details(TvItem item) async {
-    if (opening || item.bvid == null) return;
+    if (opening || item.queueEntry == null) return;
     final source = feed;
-    final video = item.bvid!;
-    VideoDetailData? data;
-    setState(() => opening = true);
-    try {
-      data = (await VideoHttp.videoIntro(bvid: video)).data;
-    } catch (_) {
-      // The card still offers playback if the separate details API fails.
-    } finally {
-      if (mounted) setState(() => opening = false);
-    }
-    if (!mounted || source != feed || !ModalRoute.of(context)!.isCurrent) {
-      return;
-    }
-    final mid = data?.owner?.mid ?? item.mid;
-    final title = data?.title ?? item.title;
-    final pages = data?.pages?.where((p) => (p.cid ?? 0) > 0).toList();
-    final actions = [
-      '立即播放',
-      if (pages != null && pages.length > 1) '分 P',
-      if ((mid ?? 0) > 0) '查看主页',
-      '更多操作',
-    ];
-    final note = [
-      if ((data?.owner?.name ?? item.by) case final String name) name,
-      if ((data?.duration ?? item.duration) case final int seconds)
-        DurationUtils.formatDuration(seconds),
-      video,
-    ].join('   ·   ');
-    final body = [
-      if (data?.stat case final s?)
-        '${s.view ?? 0} 播放    ${s.danmaku ?? 0} 弹幕    ${s.like} 赞',
-      if (data?.argueInfo?.argueMsg case final String msg when msg.isNotEmpty)
-        msg,
-      if (data == null)
-        '暂时无法加载简介，仍可尝试播放。'
-      else if (data.desc case final String desc when desc.trim().isNotEmpty)
-        desc.trim()
-      else
-        '暂无简介',
-    ].join('\n\n');
-    while (true) {
-      if (!mounted || feed != source) return;
-      final picked = await showDialog<int>(
-        context: context,
-        builder: (_) => TvCommentReader(
-          title: title,
-          note: note,
-          content: body,
-          actions: actions,
-        ),
-      );
-      if (picked == null || !mounted || feed != source) return;
-      switch (actions[picked]) {
-        case '立即播放':
-          return _open(item, direct: true);
-        case '查看主页':
-          await openTvMember(context, mid!);
-        case '更多操作':
-          return _actions(item, fromDetails: true);
-        case '分 P':
-          final i = await chooseTv(context, '分 P', [
-            for (final (i, p) in pages!.indexed)
-              'P${i + 1}   ${p.part ?? title}',
-          ], initial: math.max(0, pages.indexWhere((p) => p.cid == item.cid)));
-          if (i != null && mounted && source == feed) {
-            return _open(
-              TvItem(
-                title,
-                bvid: video,
-                cover: data?.pic ?? item.cover,
-                cid: pages[i].cid,
-                progress: pages[i].cid == item.cid ? item.progress : null,
-              ),
-              direct: true,
-            );
-          }
-      }
+    final more = await openTvVideoDetails(context, item, cardActions: true);
+    if (more == true && mounted && source == feed) {
+      await _actions(item, fromDetails: true);
     }
   }
 

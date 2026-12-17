@@ -117,10 +117,12 @@ class TvCommentReader extends StatefulWidget {
     required this.content,
     required this.actions,
     this.note,
+    this.attachment,
   });
   final String title, content;
   final List<String> actions;
   final String? note;
+  final Widget? attachment;
 
   @override
   State<TvCommentReader> createState() => _TvCommentReaderState();
@@ -202,9 +204,20 @@ class _TvCommentReaderState extends State<TvCommentReader> {
               Expanded(
                 child: SingleChildScrollView(
                   controller: scroll,
-                  child: Text(
-                    widget.content,
-                    style: const TextStyle(fontSize: 18, height: 1.65),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (widget.content.trim().isNotEmpty)
+                        Text(
+                          widget.content,
+                          style: const TextStyle(fontSize: 18, height: 1.65),
+                        ),
+                      if (widget.attachment case final attachment?)
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12),
+                          child: attachment,
+                        ),
+                    ],
                   ),
                 ),
               ),

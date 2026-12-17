@@ -25,6 +25,7 @@ import 'package:PiliPlus/pages/common/common_intro_controller.dart';
 import 'package:PiliPlus/pages/danmaku/view.dart';
 import 'package:PiliPlus/pages/episode_panel/view.dart';
 import 'package:PiliPlus/pages/tv/player.dart';
+import 'package:PiliPlus/pages/tv/playback_logic.dart' show TvDetailProgress;
 import 'package:PiliPlus/pages/video/ai_conclusion/view.dart';
 import 'package:PiliPlus/pages/video/controller.dart';
 import 'package:PiliPlus/pages/video/introduction/local/controller.dart';
@@ -195,6 +196,19 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
 
   void positionListener(Duration position) {
     videoDetailController.playedTime = position;
+    if (PlatformUtils.isTV) {
+      final source = videoDetailController;
+      final local = source.args[TvDetailProgress.argument];
+      if (local is TvDetailProgress &&
+          plPlayerController?.cid == source.cid.value) {
+        local.record(
+          source.bvid,
+          source.cid.value,
+          position.inMilliseconds,
+          plPlayerController!.durationInMilliseconds,
+        );
+      }
+    }
   }
 
   @override
@@ -1201,7 +1215,9 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
                           isPipMode: isPipMode,
                           cid: videoDetailController.cid.value,
                           playerController: plPlayerController!,
-                          isFullScreen: plPlayerController!.isFullScreen.value,
+                          isFullScreen:
+                              PlatformUtils.isTV ||
+                              plPlayerController!.isFullScreen.value,
                           isFileSource: videoDetailController.isFileSource,
                         ),
                       ),

@@ -1,8 +1,8 @@
 # blbl-up 功能与设置对照
 
-PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)　·　[PiliPlus 对照](PILIPLUS_PARITY.md)
+PiliPlus TV 2.2.1+13　·　2026 年 12 月 17 日　·　[操作指南](TV.md)　·　[PiliPlus 对照](PILIPLUS_PARITY.md)
 
-以 blbl-up 7bb39bd 的 100 个 SettingId 为单位，已支持 94 项，部分支持 0 项，未接入 2 项，不沿用 4 项。统计含操作、设备信息和 1 个未在参考版设置页显示的字段（#48）。本次纳入 16 项完善、5 项新增和 1 项设备能力检测。构建 10 新增项目地址和默认更新源。状态按电视端可执行的操作统计，未逐项验证登录后的线上操作。
+以 blbl-up 7bb39bd 的 100 个 SettingId 为单位，已支持 95 项，部分支持 0 项，未接入 2 项，不沿用 3 项。统计含操作、设备信息和 1 个未在参考版设置页显示的字段（#48）。电视版使用自己的项目地址和更新清单，支持自动及手动检查。状态按电视端可执行的操作统计，未逐项验证登录后的线上操作。
 
 [设置定义](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/app/src/main/java/blbl/cat3399/feature/settings/SettingEntry.kt)　[搜索布局](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/app/src/main/java/blbl/cat3399/feature/search/SearchRenderer.kt)　[变更记录](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/CHANGELOG.md)　[项目说明](https://github.com/MyMaskKing/blbl-up/blob/7bb39bd5affe6227167d75e627cf1c616f55e225/%E9%A1%B9%E7%9B%AE%E6%96%87%E6%A1%A3.md)
 
@@ -21,12 +21,12 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 动态和关注 | 投稿、全部、关注 UP 主、更新标记、空间搜索、图文、Live Photo、分组、关注与粉丝管理。 | 用户权限影响列表数据，更新标记只反映拉取时的状态。未实现所有动态发布素材。 |
 | 直播 | 推荐、我的关注、分区和自选分区、排序、直播观看记录、画质、高码率、主播关注卡片、CDN、缓冲、弹幕、屏蔽、醒目留言、粉丝牌。 | 分区保存在本机，直播专属表情选择仍有差异。 |
 | 我的和账号 | 扫码、密码、短信和 Cookie 登录，多账号分工、无痕、历史管理、最近点赞的视频、稍后再看、收藏夹、追番、订阅、离线缓存。 | 保留原版账号能力。部分图形验证需要指针，登录状态下的真实写入未测试。 |
-| 视频卡片和详情 | 长按查看更多、稍后再看、主页、播放、简介与选分 P。支持播放前查看详情。播放中能看 TAG 并打开相关视频。 | TAG 使用同词搜索获取相关内容，缺完整话题及分区落地页。 |
+| 视频卡片和详情 | 长按选「查看详情」，或开启播放前查看详情。全屏展示封面、简介、UP 主、互动、视频 TAG、分 P、合集和相关推荐。播放中也可打开。 | TAG 使用同词搜索获取相关内容，缺完整话题及分区落地页。 |
 | 播放和队列 | 选集、快进预览、续播、顺序与倒序、播放全部、UP 投稿连播、保存播放队列、定时关闭、播完本集关闭、章节、相关推荐。 | 恢复的是已加载队列快照，未保存服务端后续的分页游标。 |
 | 播放设置和调试 | 常驻在线人数、时钟、进度和热度图、UP 关注、画质、解码、音质、递增跳转、倍速、音量均衡、字幕、播放信息与 AI 总结。 | 支持 mpv 和 ExoPlayer。后者提供两种渲染视图。滤镜与超分由 mpv 提供，播放信息按内核能力展示。 |
-| 弹幕和评论 | 弹幕时间列表、定位、发送、云屏蔽、跟随站内屏蔽、高赞图标、本地样式，评论排序、楼中楼、看图、回复、表情、提及和反诈。 | 缺评论发图、完整图片缩放手势和单条弹幕互动。 |
+| 弹幕和评论 | 弹幕时间列表、定位、发送、云屏蔽、跟随站内屏蔽、高赞图标，播放中调整样式。评论支持排序、楼中楼、预览图片、放大平移、回复、表情、提及和反诈。 | 缺评论发图和单条弹幕互动。 |
 | 互动和空降助手 | 点赞、投币、三连、关注、订阅合集、番剧三连。空降标记、预览、草稿、提交、投票、修改 ID、绑定搬运源。 | 沿用原版提交逻辑，搬运源手动绑定，需确认。未向线上服务器发送测试投稿。 |
-| 设置、更新和诊断 | 偏好配置迁移、图片缓存、离线目录、诊断日志导出、设备硬解规格、手动检查更新。 | 需提供独立电视版更新清单或本地安装包。未接入第三方日志上传或自动更新。 |
+| 设置、更新和诊断 | 偏好配置迁移、图片缓存、离线目录、诊断日志导出、设备硬解规格、自动及手动检查更新。 | 更新使用本项目的电视版清单。未接入第三方日志上传。 |
 
 ## 全部设置与动作
 
@@ -37,7 +37,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 序号 | 功能 | 状态 | 电视入口与说明 | 原项目字段 |
 |---:|---|---|---|---|
 | 1 | 图片质量 | 已支持 | 外观设置 → 图片质量，流畅、标准、高清，影响电视封面请求和解码尺寸。 | `ImageQuality` |
-| 2 | 主题预设 | 已支持 | 外观设置 → 应用主题、动态取色、主题模式。保留 PiliPlus 色板和自选颜色。 | `ThemePreset` |
+| 2 | 主题预设 | 已支持 | 外观设置 → 应用主题、动态取色、主题模式。提供 PiliPlus 的 19 种预设色、遥控器色球和颜色值输入。 | `ThemePreset` |
 | 3 | 接口来源 | 已支持 | 网络设置 → 接口类别。Web 与 App 用于首页推荐、UP 投稿及其连播。推荐流设置可单独改为桌面来源。关键词检索走 Web，其他接口按 PiliPlus 各业务实现。 | `ApiSource` |
 | 4 | 全局请求标识 | 未接入 | 缺少编辑或重置 User-Agent 的设置。各类请求沿用 PiliPlus 对应的客户端标识。 | `UserAgent` |
 | 5 | 仅使用IPv4 | 已支持 | 网络设置 → 仅使用 IPv4。重启后 HTTP 客户端和 ExoPlayer 仅选 IPv4 地址，播放时自动使用 ExoPlayer。系统 WebView 和外部程序另行管理。 | `Ipv4OnlyEnabled` |
@@ -78,7 +78,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 30 | 默认画质 | 已支持 | 音视频设置 → 默认画质，按片源和账号权限回退。 | `PlayerPreferredQn` |
 | 31 | 竖屏画质 | 已支持 | 音视频设置 → 竖屏视频默认画质。可跟随默认值，按视频尺寸区分。 | `PlayerPreferredQnPortrait` |
 | 32 | 默认音质 | 已支持 | 音视频设置 → 默认音质。 | `PlayerPreferredAudioId` |
-| 33 | 点播CDN | 已支持 | 网络设置 → CDN 设置，开启 CDN 测速后经确认进行样本测速。 | `PlayerCdnPreference` |
+| 33 | 点播CDN | 已支持 | 网络设置 → CDN 设置，开启 CDN 测速后经确认逐项测速。按菜单键重测选中节点，样本和节点错误单独提示。 | `PlayerCdnPreference` |
 | 34 | 直播高码率 | 已支持 | 直播设置或播放菜单 → 直播高码率。优先同画质下服务端提供的较高码率，未注明或相同时优先 HLS。没有对应选项时使用常规流。 | `LiveHighBitrateEnabled` |
 | 35 | 倍速 | 已支持 | 播放器设置 → 默认倍速、自定义倍速。 | `PlayerSpeed` |
 | 36 | 短按快进 | 已支持 | 播放器设置 → 快进/快退时长，5 至 60 秒可选。 | `PlayerShortSeekStepSeconds` |
@@ -89,7 +89,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 41 | 自动续播 | 已支持 | 遥控器设置 → 自动续播。取决于可用的观看进度。 | `PlayerAutoResumeEnabled` |
 | 42 | 跳过片段 | 已支持 | 空降助手设置跳过类型。番剧片头片尾可在其它设置中另外选择。 | `PlayerAutoSkipSegmentsEnabled` |
 | 43 | 空降服务器 | 已支持 | 空降助手 → 服务器地址。默认 https://bsb.prts.cc ，可测试、替换和恢复。 | `PlayerAutoSkipServerBaseUrl` |
-| 44 | 播放前详情 | 已支持 | 页面设置 → 播放前查看详情。支持普通视频简介、数据、分 P、主页和更多操作。接口失败可继续尝试播放。 | `PlayerOpenDetailBeforePlay` |
+| 44 | 播放前详情 | 已支持 | 页面设置 → 播放前查看详情。支持普通视频简介、统计、作者、互动、评论、TAG、分 P、合集和相关推荐。接口失败可继续尝试播放。 | `PlayerOpenDetailBeforePlay` |
 | 45 | 播放模式 | 已支持 | 播放器设置 → 播放顺序，也可播放中切换。 | `PlayerPlaybackMode` |
 | 46 | 将调整应用到全局 | 已支持 | 遥控器设置 → 播放设置应用到全局。控制画质、音质、直播画质和高码率、倍速、比例、播放顺序、超分、弹幕、字幕语言与开关、进度条和预览等默认值。定时关闭和手势临时倍速仅当次有效。 | `PlayerSettingsApplyToGlobal` |
 | 47 | UP关注卡片 | 已支持 | 遥控器设置 → UP 关注卡片。普通视频和直播在标题下显示头像、名称与关注操作。时间轴上按上选中，左键进主页，确认核对关系。未分配长按确认时也可直接长按。另有在线人数常驻开关。 | `PlayerUpQuickCardEnabled` |
@@ -121,7 +121,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 63 | 下键焦点 | 已支持 | 遥控器设置 → 下键默认焦点。不可用的按钮按当前播放场景回退。 | `PlayerDownKeyOsdFocusTarget` |
 | 64 | 播放暂停控制栏 | 已支持 | 遥控器设置 → 播放暂停显示控制栏。 | `PlayerTogglePlayStateShowOsd` |
 | 65 | 常驻底部进度 | 已支持 | 播放器设置 → 底部进度条展示。显示高能进度条可单独开启。 | `PlayerPersistentBottomProgressEnabled` |
-| 66 | 常驻时钟 | 已支持 | 遥控器设置 → 常驻时钟。 | `PlayerPersistentClockEnabled` |
+| 66 | 常驻时钟 | 已支持 | 遥控器设置 → 常驻时钟。右上角小字显示，左下角可独立显示在线人数。 | `PlayerPersistentClockEnabled` |
 | 67 | 触屏手势 | 已支持 | 遥控器设置 → 触屏手势。左右双击跳转、中部双击播放暂停、横滑定位、两侧竖滑调亮度与音量、长按临时加速、双指缩放和手势锁。依赖触屏和系统支持。 | `PlayerTouchGesturesEnabled` |
 | 68 | 缩略图大小 | 已支持 | 遥控器设置 → 预览缩略图大小，小、中、大。需要片源提供截图。 | `PlayerVideoShotPreviewSize` |
 
@@ -132,7 +132,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 69 | 弹幕开关 | 已支持 | 弹幕设置 → 弹幕开关。直播弹幕独立设置。 | `DanmakuEnabled` |
 | 70 | 弹幕不透明度 | 已支持 | 弹幕设置 → 不透明度。 | `DanmakuOpacity` |
 | 71 | 弹幕大小 | 已支持 | 弹幕设置 → 全屏字体大小。 | `DanmakuTextSizeSp` |
-| 72 | 轨道密度 | 已支持 | 弹幕设置 → 弹幕行高。通过行距控制可用轨道数。 | `DanmakuLaneDensity` |
+| 72 | 轨道密度 | 已支持 | 弹幕设置 → 弹幕行高。播放中可长按控制栏「弹幕」调节。通过行距控制可用轨道数。 | `DanmakuLaneDensity` |
 | 73 | 描边 | 已支持 | 弹幕设置 → 描边粗细。 | `DanmakuStrokeWidthPx` |
 | 74 | 字重 | 已支持 | 弹幕设置 → 字体粗细。 | `DanmakuFontWeight` |
 | 75 | 弹幕区域 | 已支持 | 弹幕设置 → 显示区域。 | `DanmakuArea` |
@@ -158,7 +158,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 | 90 | 日志标签 | 不沿用 | 沿用 PiliPlus 错误记录格式，不复用另一应用的 Logcat 标签。 | `LogTag` |
 | 91 | 导出日志 | 已支持 | 其它设置 → 日志管理。可选择最近 40 条错误摘要或全部可解析的诊断记录，后者包含设备与内核信息、异常时间、类型和堆栈代码位置。脱敏后保存到用户指定位置或应用目录。 | `ExportLogs` |
 | 92 | 上传日志 | 不沿用 | 没有接入第三方收集服务，用户可自行检查本地导出的摘要。 | `UploadLogs` |
-| 93 | 自动检查更新 | 不沿用 | 未连接其他项目的自动更新渠道。若后续建立本版发布源，自动检查和手动检查可以共用同一来源。 | `AutoUpdateCheckEnabled` |
+| 93 | 自动检查更新 | 已支持 | 其它设置 → 自动检查更新。默认每天首次启动时检查本项目的电视版清单，下载需要用户确认。 | `AutoUpdateCheckEnabled` |
 | 94 | 手动检查更新 | 已支持 | 其它设置 → 检查更新。支持本地 APK 或自定义 HTTPS 清单。校验包名、签名和版本，在线更新另核对 SHA-256。需手动确认。默认读取 android-tv 分支的 tv.json，支持恢复默认地址。 | `CheckUpdate` |
 | 95 | 处理器 | 已支持 | 已支持。blbl-up 取 Android 报告的第一种 CPU 架构，电视版「其它设置 → 设备信息」列出全部支持的架构。两边都未提供具体芯片型号。 | `DeviceCpu` |
 | 96 | 型号 | 已支持 | 设备信息显示制造商和型号。 | `DeviceModel` |
@@ -169,7 +169,7 @@ PiliPlus TV 2.2.1+10　·　2026 年 12 月 16 日　·　[操作指南](TV.md)�
 
 ## 对应实现
 
-- [搜索面板](lib/pages/tv/search_board.dart)、[查询与栏目](lib/pages/tv/catalog.dart)、[焦点和视频详情](lib/pages/tv/home.dart)、[影视筛选](lib/pages/tv/cinema.dart)
+- [搜索面板](lib/pages/tv/search_board.dart)、[查询与栏目](lib/pages/tv/catalog.dart)、[焦点](lib/pages/tv/home.dart)、[视频详情](lib/pages/tv/video_details.dart)、[详情页布局](lib/pages/tv/detail_view.dart)、[影视筛选](lib/pages/tv/cinema.dart)
 - [页面与快捷键](lib/pages/tv/layout.dart)、[布局配置校验](lib/utils/tv_preferences.dart)、[设置](lib/pages/tv/settings.dart)、[外观](lib/pages/tv/appearance.dart)
 - [播放器按键](lib/pages/tv/player_remote.dart)、[播放信息与互动](lib/pages/tv/player_info.dart)、[进度与热度](lib/pages/tv/timeline.dart)、[空降助手](lib/pages/tv/segments.dart)
 - [网络与直播](lib/pages/tv/network.dart)、[日志与设备](lib/pages/tv/maintenance.dart)、[设备能力](android/app/src/main/kotlin/com/example/piliplus/TvDevice.kt)、[ExoPlayer](android/app/src/main/kotlin/com/example/piliplus/TvMedia.kt)、[播放器标题栏](lib/pages/tv/player_header.dart)、[更新检查](lib/pages/tv/updates.dart)

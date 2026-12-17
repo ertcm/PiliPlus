@@ -5,6 +5,9 @@ class TvComment {
     required this.author,
     required this.name,
     required this.text,
+    this.avatar,
+    this.time,
+    this.upLiked = false,
     this.children = 0,
     this.likes = 0,
     this.liked = false,
@@ -17,6 +20,9 @@ class TvComment {
   });
   final int id, root, author, children, likes;
   final String name, text;
+  final String? avatar;
+  final int? time;
+  final bool upLiked;
   final bool liked, disliked, pinned;
   final int parent, dialog;
   final List<String> pictures;
@@ -24,6 +30,9 @@ class TvComment {
   TvComment withLike(bool value) => _react(value, value ? false : disliked);
   TvComment withDislike(bool value) => _react(value ? false : liked, value);
   TvComment _react(bool value, bool negative) => TvComment(
+    avatar: avatar,
+    time: time,
+    upLiked: upLiked,
     parent: parent,
     dialog: dialog,
     pinned: pinned,
@@ -47,6 +56,13 @@ class TvComment {
   );
 
   int get thread => root == 0 ? id : root;
+  bool get hasReplies => children > 0 || previews.isNotEmpty;
+  String get previewText {
+    final item = previews.firstOrNull;
+    if (item == null) return '';
+    return '${item.name}  ${tvReplyText(item).trim().replaceAll(RegExp(r'\s+'), ' ')}';
+  }
+
   String get prefix => root == 0 ? '' : ' 回复 @$name : ';
 }
 

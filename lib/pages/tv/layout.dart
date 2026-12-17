@@ -2,7 +2,9 @@ part of 'home.dart';
 
 extension _TvLayout on _TvHomeState {
   List<int> _order(String key, int count, {List<int> keep = const []}) =>
-      tvVisibleOrder(GStorage.setting.get(key), count, keep);
+      key == 'tv.buttons'
+      ? tvControlOrder(GStorage.setting.get(key))
+      : tvVisibleOrder(GStorage.setting.get(key), count, keep);
   List<int> get _channels {
     final ids = _order(
       'tv.navigation',
@@ -340,18 +342,18 @@ extension _TvLayout on _TvHomeState {
         '控制栏按钮',
         'tv.buttons',
         tvButtons,
-        keep: [0, tvButtons.length - 1],
+        keep: tvRequiredControls,
       ),
     ),
     _select('下键默认焦点', 'tv.down', tvButtons),
     _flag('双击返回退出播放', 'tv.doubleBack'),
     _flag('播放暂停显示控制栏', 'tv.toggleOsd', true),
-    _flag('常驻时钟', 'tv.clock'),
+    _flag('常驻时钟', 'tv.clock', true),
     _flag('播放信息常驻', 'tv.stats'),
     _flag('触屏手势', 'tv.touch', true),
     _flag('自动续播', 'tv.resume', true),
     _flag('播放设置应用到全局', 'tv.global'),
-    _flag('在线人数常驻', 'tv.online'),
+    _flag('在线人数常驻', 'tv.online', true),
     _flag('UP 关注卡片', 'tv.author', true),
     _select('长按快进模式', 'tv.holdMode', ['倍率步长', '固定步长', '按视频总时长', '递增加速'], 3),
     _choice(

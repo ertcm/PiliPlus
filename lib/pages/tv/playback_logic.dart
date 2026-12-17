@@ -1,3 +1,23 @@
+/// Playback positions live only as long as the originating detail page.
+/// Navigating to a related video must not overwrite the current part.
+class TvDetailProgress {
+  TvDetailProgress(this.bvid);
+  static const argument = 'tvDetailProgress';
+  final String bvid;
+  int? current;
+  final _positions = <int, int>{};
+
+  void record(String video, int cid, int milliseconds, int duration) {
+    if (video != bvid || cid <= 0 || milliseconds <= 0) return;
+    current = cid;
+    _positions[cid] = duration > 0 && milliseconds >= duration - 1000
+        ? 0
+        : milliseconds;
+  }
+
+  int? position(int? cid) => _positions[cid];
+}
+
 String? tvAudioError(String raw) {
   const bounds = <String, Map<String, (double, double)>>{
     'dynaudnorm': {

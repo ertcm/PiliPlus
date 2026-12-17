@@ -395,7 +395,18 @@ class TvButton extends StatelessWidget {
 }
 
 class TvCover extends StatelessWidget {
-  static Widget Function(String, Widget)? cached;
+  static ImageProvider Function(String)? cached;
+  static ImageProvider provider(String src) {
+    if (cached != null &&
+        Uri.tryParse(src)?.host.endsWith('.hdslb.com') == true) {
+      return cached!(src);
+    }
+    return NetworkImage(
+      src,
+      headers: const {'referer': 'https://www.bilibili.com/'},
+    );
+  }
+
   const TvCover(
     this.url, {
     super.key,
@@ -438,25 +449,36 @@ class TvCover extends StatelessWidget {
           ? '@480w_640h_1c.webp'
           : '@640w_360h_1c.webp';
     }
-    if (cached != null &&
-        Uri.tryParse(src)?.host.endsWith('.hdslb.com') == true) {
-      return cached!(src, placeholder);
-    }
-    return Image.network(
-      src,
+    final width = avatar
+        ? 240
+        : switch (TvLook.images) {
+            0 =>
+              featured
+                  ? 800
+                  : portrait
+                  ? 300
+                  : 400,
+            2 =>
+              featured
+                  ? 1920
+                  : portrait
+                  ? 720
+                  : 960,
+            _ =>
+              featured
+                  ? 1280
+                  : portrait
+                  ? 480
+                  : 640,
+          };
+    return Image(
+      image: ResizeImage(
+        provider(src),
+        width: width,
+        height: width * 2,
+        policy: ResizeImagePolicy.fit,
+      ),
       fit: BoxFit.cover,
-      cacheWidth: TvLook.images == 2
-          ? (featured
-                ? 1920
-                : portrait
-                ? 720
-                : 960)
-          : featured
-          ? 1250
-          : portrait
-          ? 420
-          : 560,
-      headers: const {'referer': 'https://www.bilibili.com/'},
       errorBuilder: (_, _, _) => placeholder,
       frameBuilder: (_, image, frame, _) => frame == null ? placeholder : image,
     );

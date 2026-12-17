@@ -155,7 +155,7 @@ extension _Settings on _TvHomeState {
       _choice<double>(
         '显示区域',
         Pref.danmakuShowArea,
-        [.25, .5, .75, 1],
+        List.generate(19, (i) => (i + 2) / 20),
         (v) => '${(v * 100).round()}%',
         (v) {
           DanmakuOptions.danmakuShowArea = v;
@@ -165,14 +165,14 @@ extension _Settings on _TvHomeState {
       _choice<double>(
         '不透明度',
         Pref.danmakuOpacity,
-        [.25, .5, .75, 1],
+        List.generate(21, (i) => i / 20),
         (v) => '${(v * 100).round()}%',
         (v) => GStorage.setting.put(SettingBoxKey.danmakuOpacity, v),
       ),
       _choice<double>(
         '全屏字体大小',
         Pref.danmakuFontScaleFS,
-        [.5, .65, .8, 1, 1.2, 1.4, 1.6, 2, 2.5],
+        List.generate(41, (i) => (i + 10) / 20),
         (v) => '$v ×',
         (v) {
           DanmakuOptions.danmakuFontScale = DanmakuOptions.danmakuFontScaleFS =
@@ -234,7 +234,7 @@ extension _Settings on _TvHomeState {
       _choice(
         '智能云屏蔽',
         Pref.danmakuWeight,
-        List.generate(11, (i) => i),
+        List.generate(12, (i) => i),
         (v) => v == 0 ? '关闭' : '等级 $v',
         (v) {
           DanmakuOptions.danmakuWeight = v;
@@ -865,7 +865,8 @@ extension _Settings on _TvHomeState {
     'SuperChat (醒目留言) 显示类型' => '下次打开直播间后生效。播放中按下键选「醒目留言」，可滚动查看和打开全文。',
     '海量弹幕' => '弹幕密集时会增加设备负担，卡顿时可尝试关闭。',
     'UP 关注卡片' => '进度条显示时按上键选择关注按钮，再按上打开更多设置。左键可进入主页。自定义快捷键优先。',
-    '在线人数常驻' => '视频右上角显示实时观看人数，控制栏收起后保留。直播显示高能观众或房间观看数据。',
+    '在线人数常驻' => '屏幕左下角用小字显示实时观看人数，控制栏收起后保留。直播显示高能观众或房间观看数据。',
+    '常驻时钟' => '播放时在屏幕右上角用小字显示系统时间。',
     '触屏手势' => '中间双击暂停，左右双击跳转。横滑定位，两侧竖滑调整亮度和音量。长按临时加速，双指缩放。',
     '播放设置应用到全局' => '保存播放时调整的画质、音质、倍速、字幕、弹幕、画面比例、播放顺序和进度条等，作为下次播放的默认值。',
     '长按快进模式' => '递增加速每秒提高一档，长视频可达到更高倍率。松开后跳转，重新按下从首档开始。按视频总时长可指定遍历时间。',
@@ -1019,18 +1020,8 @@ extension _Settings on _TvHomeState {
                     spacing: 9,
                     runSpacing: 8,
                     children: [
-                      for (final color in [
-                        accent,
-                        ...[
-                          1,
-                          3,
-                          4,
-                          9,
-                          11,
-                          14,
-                        ].map((i) => colorThemeTypes[i].color),
-                      ])
-                        CircleAvatar(radius: 13, backgroundColor: color),
+                      for (final preset in colorThemeTypes)
+                        CircleAvatar(radius: 9, backgroundColor: preset.color),
                     ],
                   ),
                   const SizedBox(height: 18),
