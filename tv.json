@@ -1,8 +1,8 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 13,
+  "versionCode": 14,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/a17e55bc839a526b726d314b428e084ca9302790/PiliPlus-TV-2.2.1-13.apk",
-  "sha256": "772cf3da314a0b9d7c3fc768a392f3d2b4b57cac0995a3f0679b884bc2d56147",
-  "notes": "新增全屏视频详情页，支持分 P 续播、合集、评论和相关推荐。修复切换焦点时封面闪烁、视频加载及返回时的画面跳动。播放中可调弹幕行高、范围和字号，左下角显示在线人数，右上角显示时间。优化评论看图、遥控器选色和 CDN 测速。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/b2953b5d6e590298c90d5579be91366cb9d81885/PiliPlus-TV-2.2.1-14.apk",
+  "sha256": "d5ca81183c0ca756f6c1dd4a2109dc84949ca6cd3719464de7dea17df3177bce",
+  "notes": "重要更新：修复开启「仅使用 IPv4」后 HTTPS 直连缺少 TLS 握手、首页报 HTTP 400 和 CDN 测速失败的问题。曾在旧版开启此选项并登录的用户，建议在可信设备退出旧会话后重新登录。新增图片表情和分组选择器，单击回复、长按管理评论。更新 TV 图标，账号头像移至左上角。"
 }
