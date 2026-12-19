@@ -1,8 +1,9 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 14,
+  "versionCode": 15,
+  "size": 74011627,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/b2953b5d6e590298c90d5579be91366cb9d81885/PiliPlus-TV-2.2.1-14.apk",
-  "sha256": "d5ca81183c0ca756f6c1dd4a2109dc84949ca6cd3719464de7dea17df3177bce",
-  "notes": "重要更新：修复开启「仅使用 IPv4」后 HTTPS 直连缺少 TLS 握手、首页报 HTTP 400 和 CDN 测速失败的问题。曾在旧版开启此选项并登录的用户，建议在可信设备退出旧会话后重新登录。新增图片表情和分组选择器，单击回复、长按管理评论。更新 TV 图标，账号头像移至左上角。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/d08dfd9b97e284d7bdf68c87c756eda31cff16f8/PiliPlus-TV-2.2.1-15.apk",
+  "sha256": "804362d5761546f00d7a6d25ba7f0aa75623b3badc4ffb2367e7524f5927d192",
+  "notes": "首页精选和首行视频显示作者与发布日期，热门、排行榜、搜索、动态、收藏等列表补充发布时间。新版更新页支持下载进度、通知栏进度、取消和重试。下载校验通过后显示安装包路径，自动打开安装器，也可手动选择安装器。"
 }
