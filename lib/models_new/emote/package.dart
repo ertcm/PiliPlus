@@ -1,17 +1,20 @@
 import 'package:PiliPlus/models_new/emote/emote.dart';
 
 class Package {
+  String? name;
   String? url;
   int? type;
   List<Emote>? emote;
 
   Package({
+    this.name,
     this.url,
     this.type,
     this.emote,
   });
 
   factory Package.fromJson(Map<String, dynamic> json) => Package(
+    name: json['text']?.toString(),
     url: json['url'] as String?,
     type: json['type'] as int?,
     emote: (json['emote'] as List<dynamic>?)

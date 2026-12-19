@@ -25,6 +25,14 @@ internal class TvDevice(private val activity: Activity) {
     fun bind(channel: MethodChannel) {
         channel.setMethodCallHandler { call, result ->
             when(call.method) {
+                "networkDiagnostic" -> {
+                    // Only receive the bounded, redacted summary from the TV diagnostic build.
+                    val line = (call.arguments as? String)?.take(1000)
+                    if (!line.isNullOrBlank()) {
+                        android.util.Log.i("PiliPlusNet", line.replace('\n', ' ').replace('\r', ' '))
+                    }
+                    result.success(null)
+                }
                 "capabilities", "decoders" -> {
                     val screen = screenInfo()
                     worker.execute {

@@ -6,6 +6,7 @@ import 'package:PiliPlus/models_new/reply/reply.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/pages/tv/account.dart';
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/comment_card.dart';
 import 'package:PiliPlus/pages/tv/pictures.dart';
 import 'package:PiliPlus/utils/date_utils.dart';
@@ -24,6 +25,7 @@ Future<void> openTvReply(
   TvComment reply, {
   TvComment? root,
   int? dialog,
+  bool compose = false,
 }) {
   final parent =
       root ??
@@ -43,6 +45,7 @@ Future<void> openTvReply(
       thread: parent,
       focusId: reply.root == 0 ? null : reply.id,
       dialog: dialog,
+      compose: compose,
     ),
   );
 }
@@ -54,8 +57,10 @@ class TvComments extends StatefulWidget {
     this.thread,
     this.focusId,
     this.dialog,
+    this.compose = false,
   });
   final int? focusId, dialog;
+  final bool compose;
   final TvDiscussion discussion;
   final TvComment? thread;
 
@@ -98,13 +103,44 @@ class _TvCommentsState extends State<TvComments> {
   @override
   void initState() {
     super.initState();
+    discussion.deleted.addListener(_removeDeleted);
     _load(first: true);
+    if (widget.compose && widget.thread != null) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
+          _write(thread, deferKeyboard: true);
+        }
+      });
+    }
   }
 
   @override
   void dispose() {
+    discussion.deleted.removeListener(_removeDeleted);
     scroll.dispose();
     super.dispose();
+  }
+
+  void _removeDeleted() {
+    final removed = discussion.deleted.value;
+    if (!mounted || removed == null) return;
+    setState(() {
+      final selected = row >= 0 ? items[row].id : null;
+      items.removeWhere(
+        (item) => item.id == removed.id || item.root == removed.id,
+      );
+      if (removed.root != 0) {
+        final parent = items.indexWhere((item) => item.id == removed.root);
+        if (parent >= 0) items[parent] = items[parent].withoutReply(removed.id);
+        if (thread?.id == removed.root) root = thread!.withoutReply(removed.id);
+      }
+      if (selected != null) {
+        final index = items.indexWhere((item) => item.id == selected);
+        row = index < 0 ? row.clamp(-1, items.length - 1) : index;
+        lastRow = row < 0 ? 0 : row;
+      }
+    });
+    if (items.isEmpty && more && thread?.id != removed.id) _load(first: true);
   }
 
   Future<void> _load({bool first = false}) async {
@@ -160,6 +196,9 @@ class _TvCommentsState extends State<TvComments> {
               author: floor.mid ?? parent.author,
               name: floor.member?.uname ?? parent.name,
               text: floor.content?.message ?? parent.text,
+              emotes: floor.content?.emotes == null
+                  ? parent.emotes
+                  : tvReplyEmotes(floor.content?.emotes),
               avatar: floor.member?.avatar ?? parent.avatar,
               time: floor.ctime ?? parent.time,
               likes: floor.like ?? parent.likes,
@@ -249,7 +288,19 @@ class _TvCommentsState extends State<TvComments> {
       }
       focusId = null;
     } catch (_) {
-      if (generation == current) error = '加载失败，按菜单键重试';
+      if (generation == current) {
+        if (!dialogue &&
+            sort == 1 &&
+            page == 1 &&
+            thread?.previews.isNotEmpty == true) {
+          items.addAll(thread!.previews);
+          row = first ? 0 : -1;
+          more = false;
+          error = '仅显示已有回复，按菜单键重新加载';
+        } else {
+          error = '加载失败，按菜单键重试';
+        }
+      }
     } finally {
       if (mounted && generation == current) setState(() => loading = false);
     }
@@ -276,46 +327,30 @@ class _TvCommentsState extends State<TvComments> {
     List<String> actions, {
     String? note,
     List<String> photos = const [],
+    Map<String, TvEmote> emotes = const {},
   }) => showDialog<int>(
     context: context,
     builder: (_) => TvCommentReader(
       title: title,
       content: message,
+      emotes: emotes,
       actions: actions,
       note: note,
       attachment: photos.isEmpty ? null : TvPictureStrip(photos),
     ),
   );
 
-  Future<void> _open(TvComment item) async {
-    final owner = Accounts.main.isLogin && item.author == Accounts.main.mid;
-    final sub = thread == null && item.root == 0;
-    final account = Accounts.main.mid;
-    final canPin =
-        sub &&
-        !mine &&
-        Accounts.main.isLogin &&
-        account > 0 &&
-        discussion.upMid == account;
-    final pin = item.pinned ? '取消置顶' : '置顶评论';
-    final negative = item.disliked ? '取消点踩' : '点踩';
-    final moreActions = [
-      if (sub && item.previews.isNotEmpty) '定位回复',
-      if (item.root != 0 && (mine || dialogue)) '定位到楼中楼',
-      if (owner) '检查评论',
-      if (item.author > 0) '查看主页',
-      if (!mine) negative,
-      if (canPin) pin,
-      if (owner) '删除评论' else '举报评论',
-    ];
-    final actions = [
-      if (item.pictures.isNotEmpty) '查看图片',
-      if (sub && item.hasReplies) '查看回复',
-      if (!dialogue && item.root != 0 && item.dialog > 0) '查看对话',
-      '回复',
-      if (!mine) item.liked ? '取消点赞' : '点赞',
-      '更多',
-    ];
+  void _reply(TvComment item) {
+    if (pending) return;
+    if (thread == null && item.opensThread) {
+      openTvReply(context, discussion, item, compose: !disabled);
+    } else {
+      _write(item);
+    }
+  }
+
+  Future<void> _readFull(TvComment item) async {
+    final actions = [if (item.pictures.isNotEmpty) '查看图片', '回复', '返回'];
     final note = [
       if (item.time != null && item.time! > 0)
         DateFormatUtils.dateFormat(item.time),
@@ -329,14 +364,40 @@ class _TvCommentsState extends State<TvComments> {
       actions,
       note: note,
       photos: item.pictures,
+      emotes: item.emotes,
     );
     if (!mounted || result == null) return;
-    var action = actions[result];
-    if (action == '更多') {
-      final index = await chooseTv(context, item.name, moreActions);
-      if (!mounted || index == null) return;
-      action = moreActions[index];
-    }
+    if (actions[result] == '回复') _reply(item);
+    if (actions[result] == '查看图片') await showTvPictures(context, item.pictures);
+  }
+
+  Future<void> _actions(TvComment item) async {
+    if (pending) return;
+    final account = Accounts.main.isLogin ? Accounts.main.mid : 0;
+    final owner = account > 0 && account == item.author;
+    final canPin =
+        account > 0 &&
+        discussion.upMid == account &&
+        !mine &&
+        thread == null &&
+        item.root == 0;
+    final pin = item.pinned ? '取消置顶' : '置顶评论';
+    final negative = item.disliked ? '取消点踩' : '点踩';
+    final actions = item.actions(
+      account: account,
+      history: mine,
+      inThread: thread != null,
+      dialogue: dialogue,
+      upMid: discussion.upMid,
+    );
+    final result = await chooseTv(
+      context,
+      '${item.name} · ${item.root == 0 ? "评论" : "回复"}',
+      actions,
+    );
+    if (!mounted || result == null) return;
+    if ((Accounts.main.isLogin ? Accounts.main.mid : 0) != account) return;
+    final action = actions[result];
     if (action == '举报评论') {
       await tvReport(
         context,
@@ -347,14 +408,25 @@ class _TvCommentsState extends State<TvComments> {
       );
       return;
     }
-    if (action == '回复') {
-      await _write(item);
-    } else if (action == '查看回复') {
+    if (action == '查看全文') {
+      await _readFull(item);
+    } else if (action == '进入楼中楼') {
       await openTvReply(context, discussion, item);
     } else if (action == '定位回复') {
-      final i = await chooseTv(context, '定位到楼中楼', [
+      final labels = [
         for (final p in item.previews) '${p.name}  ·  ${tvReplyText(p)}',
-      ]);
+      ];
+      final i = await chooseTv(
+        context,
+        '定位到楼中楼',
+        labels,
+        label: (index, style) => TvEmoteText(
+          labels[index],
+          emotes: item.previews[index].emotes,
+          maxLines: 2,
+          style: style,
+        ),
+      );
       if (mounted && i != null) {
         await openTvReply(context, discussion, item.previews[i], root: item);
       }
@@ -372,12 +444,18 @@ class _TvCommentsState extends State<TvComments> {
       await showTvPictures(context, item.pictures);
     } else if (action == '查看主页') {
       await openTvMember(context, item.author);
-    } else if (action == '检查评论' && owner) {
+    } else if (action == '检查评论可见性' && owner) {
       setState(() => pending = true);
       final result = await discussion.check(item);
       if (!mounted) return;
       setState(() => pending = false);
-      await _reader('发评反诈', item.text, ['关闭'], note: result.label);
+      await _reader(
+        '发评反诈',
+        item.text,
+        ['关闭'],
+        note: result.label,
+        emotes: item.emotes,
+      );
     } else {
       if (!Accounts.main.isLogin) {
         await _login();
@@ -389,7 +467,11 @@ class _TvCommentsState extends State<TvComments> {
       final pinning = action == pin;
       if (pinning &&
           (!canPin ||
-              await _reader(pin, item.text, ['返回', '确认$pin']) != 1 ||
+              await _reader(pin, item.text, [
+                    '返回',
+                    '确认$pin',
+                  ], emotes: item.emotes) !=
+                  1 ||
               !mounted ||
               Accounts.main.mid != account)) {
         return;
@@ -397,7 +479,11 @@ class _TvCommentsState extends State<TvComments> {
       final deleting = action == '删除评论';
       if (deleting) {
         if (!owner ||
-            await _reader('删除后无法恢复', item.text, ['保留', '确认删除']) != 1 ||
+            await _reader('删除后无法恢复', item.text, [
+                  '保留',
+                  '确认删除',
+                ], emotes: item.emotes) !=
+                1 ||
             !mounted ||
             Accounts.main.mid != item.author) {
           return;
@@ -436,14 +522,19 @@ class _TvCommentsState extends State<TvComments> {
           await res.toast();
         } else if (deleting || pinning) {
           SmartDialog.showToast(deleting ? '评论已删除' : '$pin完成');
-          _reload(sort, enter: true);
+          if (deleting) {
+            discussion.deleted.value = item;
+            if (item.id == thread?.id) Navigator.pop(context);
+          } else {
+            _reload(sort, enter: true);
+          }
         } else {
           final i = items.indexWhere((e) => e.id == item.id);
-          if (i >= 0) {
-            items[i] = disliking
-                ? item.withDislike(!item.disliked)
-                : item.withLike(!item.liked);
-          }
+          final updated = disliking
+              ? item.withDislike(!item.disliked)
+              : item.withLike(!item.liked);
+          if (i >= 0) items[i] = updated;
+          if (item.id == thread?.id) root = updated;
           SmartDialog.showToast(
             disliking
                 ? (item.disliked ? '已取消点踩' : '已点踩')
@@ -463,7 +554,7 @@ class _TvCommentsState extends State<TvComments> {
         .push<void>(MaterialPageRoute(builder: (_) => const TvLogin()));
   }
 
-  Future<void> _write(TvComment? target) async {
+  Future<void> _write(TvComment? target, {bool deferKeyboard = false}) async {
     if (disabled) {
       SmartDialog.showToast('当前评论区暂不允许发言');
       return;
@@ -477,10 +568,14 @@ class _TvCommentsState extends State<TvComments> {
       if (edit) {
         final text = await showDialog<String>(
           context: context,
+          barrierColor: thread == null ? Colors.black54 : Colors.black12,
           builder: (_) => TvDraft(
+            besideThread: thread != null,
+            deferKeyboard: deferKeyboard && draft.isEmpty,
             title: title,
             initial: draft,
             insert: composer.insert,
+            emotes: composer.emotes,
             limit: 1000 - prefix.length,
           ),
         );
@@ -494,6 +589,7 @@ class _TvCommentsState extends State<TvComments> {
         '预览 · $title',
         message,
         ['继续编辑', loggedIn ? '确认发送' : '登录后发送', '取消'],
+        emotes: composer.emotes,
         note: loggedIn
             ? '将以 ${Pref.userInfoCache?.uname ?? mid} 的身份公开发布'
             : '尚未登录，登录后需再次确认',
@@ -506,6 +602,10 @@ class _TvCommentsState extends State<TvComments> {
         continue;
       }
       if (!Accounts.main.isLogin || Accounts.main.mid != mid) continue;
+      if (disabled) {
+        SmartDialog.showToast('当前评论区暂不允许发言');
+        return;
+      }
       setState(() => pending = true);
       bool success = false;
       try {
@@ -546,7 +646,7 @@ class _TvCommentsState extends State<TvComments> {
     // Moving across tabs should not clear the list or issue requests.
     if (!enter) return;
     if (thread != null && next == tabs.length - 1) {
-      _open(thread!);
+      _readFull(thread!);
     } else if (next == 0) {
       _write(thread);
     } else if (next != sort || error != null) {
@@ -561,14 +661,14 @@ class _TvCommentsState extends State<TvComments> {
   }
 
   void _right(TvComment item) {
-    if (item.pictures.isNotEmpty) {
-      showTvPictures(context, item.pictures);
-    } else if (thread == null && item.hasReplies) {
+    if (thread == null && item.opensThread) {
       openTvReply(context, discussion, item);
+    } else if (item.pictures.isNotEmpty) {
+      showTvPictures(context, item.pictures);
     } else if (!dialogue && item.dialog > 0 && item.root != 0) {
       openTvReply(context, discussion, item, root: thread, dialog: item.dialog);
     } else {
-      _open(item);
+      _readFull(item);
     }
   }
 
@@ -616,7 +716,7 @@ class _TvCommentsState extends State<TvComments> {
     } else if (key == TvKey.right) {
       _right(items[row]);
     } else if (key == TvKey.ok) {
-      _open(items[row]);
+      _reply(items[row]);
     }
   }
 
@@ -629,121 +729,151 @@ class _TvCommentsState extends State<TvComments> {
   }
 
   @override
-  Widget build(BuildContext context) => Remote(
-    onKey: _key,
-    child: TvStage(
-      child: Align(
-        alignment: Alignment.centerRight,
-        child: Container(
-          width: 562,
-          decoration: tvPanel(context),
-          padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
-          child: Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
-            children: [
-              Text(
-                thread == null
-                    ? '评论区'
-                    : dialogue
-                    ? '对话列表'
-                    : '楼中楼 · ${thread!.name}',
-                style: const TextStyle(
-                  fontSize: 23,
-                  fontWeight: FontWeight.bold,
+  Widget build(BuildContext context) {
+    final preview = loading && items.isEmpty && !dialogue && sort == 1
+        ? thread?.previews ?? const <TvComment>[]
+        : const <TvComment>[];
+    return Remote(
+      onKey: _key,
+      onHold: pending
+          ? null
+          : row >= 0
+          ? () => _actions(items[row])
+          : thread != null && (tab == 0 || tab == tabs.length - 1)
+          ? () => _actions(thread!)
+          : null,
+      child: TvStage(
+        child: Align(
+          alignment: Alignment.centerRight,
+          child: Container(
+            width: 562,
+            decoration: tvPanel(context),
+            padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  thread == null
+                      ? '评论区'
+                      : dialogue
+                      ? '对话列表'
+                      : '楼中楼 · ${thread!.name}',
+                  style: const TextStyle(
+                    fontSize: 23,
+                    fontWeight: FontWeight.bold,
+                  ),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                 ),
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-              ),
-              const SizedBox(height: 13),
-              FittedBox(
-                fit: BoxFit.scaleDown,
-                child: Row(
-                  children: [
-                    for (final (i, label) in tabs.indexed)
-                      Padding(
-                        padding: const EdgeInsets.only(right: 7),
-                        child: TvButton(
-                          label,
-                          icon: i == 0 ? Icons.edit_outlined : null,
-                          focused: row == -1 && tab == i,
-                          selected: sort == i,
-                          onTap: () => _tab(i, enter: true),
-                        ),
-                      ),
-                  ],
-                ),
-              ),
-              const SizedBox(height: 10),
-              if (thread case final parent?)
-                Padding(
-                  padding: const EdgeInsets.only(bottom: 12),
-                  child: GestureDetector(
-                    onTap: () => _open(parent),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            tvReplyText(parent),
-                            maxLines: 2,
-                            overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: soft, fontSize: 14),
+                const SizedBox(height: 13),
+                FittedBox(
+                  fit: BoxFit.scaleDown,
+                  child: Row(
+                    children: [
+                      for (final (i, label) in tabs.indexed)
+                        Padding(
+                          padding: const EdgeInsets.only(right: 7),
+                          child: TvButton(
+                            label,
+                            icon: i == 0 ? Icons.edit_outlined : null,
+                            focused: row == -1 && tab == i,
+                            selected: sort == i,
+                            onTap: () => _tab(i, enter: true),
                           ),
                         ),
-                        if (parent.pictures.isNotEmpty)
-                          GestureDetector(
-                            onTap: () =>
-                                showTvPictures(context, parent.pictures),
-                            child: SizedBox.square(
-                              dimension: 44,
-                              child: TvPicture(
-                                parent.pictures.first,
-                                thumbnail: true,
-                              ),
-                            ),
-                          ),
-                      ],
-                    ),
+                    ],
                   ),
                 ),
-              SizedBox(
-                height: 2,
-                child: pending || loading
-                    ? LinearProgressIndicator(color: tvAccent(context))
-                    : null,
-              ),
-              Expanded(
-                child: items.isEmpty
-                    ? Center(
-                        child: Text(
-                          loading ? '正在加载…' : _empty,
-                          style: const TextStyle(color: soft),
-                        ),
-                      )
-                    : ListView.builder(
-                        controller: scroll,
-                        itemExtent: extent,
-                        itemCount: items.length,
-                        itemBuilder: (_, i) => _row(i),
+                const SizedBox(height: 10),
+                if (thread case final parent?)
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 12),
+                    child: GestureDetector(
+                      onTap: () => _reply(parent),
+                      onLongPress: () => _actions(parent),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: TvEmoteText(
+                              tvReplyText(parent),
+                              emotes: parent.emotes,
+                              maxLines: 2,
+                              style: const TextStyle(color: soft, fontSize: 14),
+                            ),
+                          ),
+                          if (parent.pictures.isNotEmpty)
+                            GestureDetector(
+                              onTap: () =>
+                                  showTvPictures(context, parent.pictures),
+                              child: SizedBox.square(
+                                dimension: 44,
+                                child: TvPicture(
+                                  parent.pictures.first,
+                                  thumbnail: true,
+                                ),
+                              ),
+                            ),
+                        ],
                       ),
-              ),
-              const SizedBox(height: 10),
-              Text(
-                error ??
-                    (row < 0
-                        ? '← → 选择栏目     确认 打开     ↓ 浏览评论     返回 关闭'
-                        : '↑ ↓ 浏览    ← 栏目    确认 全文    → ${_rightHint(items[row])}    菜单 刷新'),
-                style: const TextStyle(color: soft, fontSize: 13),
-              ),
-            ],
+                    ),
+                  ),
+                SizedBox(
+                  height: 2,
+                  child: pending || loading
+                      ? LinearProgressIndicator(color: tvAccent(context))
+                      : null,
+                ),
+                Expanded(
+                  child: preview.isNotEmpty
+                      ? ListView.builder(
+                          itemExtent: extent,
+                          itemCount: preview.length,
+                          itemBuilder: (_, i) => TvCommentCard(
+                            item: preview[i],
+                            focused: false,
+                            owner:
+                                Accounts.main.isLogin &&
+                                Accounts.main.mid == preview[i].author,
+                            up: preview[i].author == discussion.upMid,
+                            time: DateFormatUtils.dateFormat(preview[i].time),
+                            onOpen: null,
+                            onPhoto: null,
+                            onThread: null,
+                          ),
+                        )
+                      : items.isEmpty
+                      ? Center(
+                          child: Text(
+                            loading ? '正在加载…' : _empty,
+                            style: const TextStyle(color: soft),
+                          ),
+                        )
+                      : ListView.builder(
+                          controller: scroll,
+                          itemExtent: extent,
+                          itemCount: items.length,
+                          itemBuilder: (_, i) => _row(i),
+                        ),
+                ),
+                const SizedBox(height: 10),
+                Text(
+                  error ??
+                      (row < 0
+                          ? '← → 选择栏目     确认 打开     ↓ 浏览评论     返回 关闭'
+                          : '确认 回复    长按 操作    → ${_rightHint(items[row])}    ← 栏目    菜单 刷新'),
+                  style: const TextStyle(color: soft, fontSize: 13),
+                ),
+              ],
+            ),
           ),
         ),
       ),
-    ),
-  );
+    );
+  }
 
   String _rightHint(TvComment item) {
+    if (thread == null && item.opensThread) return '楼中楼';
     if (item.pictures.isNotEmpty) return '查看图片';
-    if (thread == null && item.hasReplies) return '查看回复';
     if (!dialogue && item.dialog > 0 && item.root != 0) return '查看对话';
     return '全文';
   }
@@ -761,7 +891,13 @@ class _TvCommentsState extends State<TvComments> {
           ? null
           : () {
               _select(i);
-              _open(item);
+              _reply(item);
+            },
+      onHold: pending
+          ? null
+          : () {
+              _select(i);
+              _actions(item);
             },
       onPhoto: pending || item.pictures.isEmpty
           ? null

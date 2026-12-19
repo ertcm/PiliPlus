@@ -1,10 +1,157 @@
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
+import 'package:PiliPlus/pages/tv/comment_card.dart';
+import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/pages/tv/comment_logic.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  const child = TvComment(
+    id: 81,
+    root: 80,
+    author: 42,
+    name: '甲',
+    text: '回复',
+    pictures: ['https://example.org/p.png'],
+    dialog: 3,
+  );
+  const parent = TvComment(
+    id: 80,
+    root: 0,
+    author: 7,
+    name: '乙',
+    text: '原评',
+    children: 1,
+    previews: [child],
+  );
+  test('reply actions respect ownership, media, and thread position', () {
+    List<String> menu(TvComment item, int mid) => item.actions(
+      account: mid,
+      history: false,
+      inThread: item.root != 0,
+      dialogue: false,
+      upMid: 42,
+    );
+    expect(parent.opensThread, isTrue);
+    expect(child.opensThread, isFalse);
+    final self = menu(child, 42);
+    expect(self.first, '查看图片');
+    expect(self, containsAll(['检查评论可见性', '删除评论', '查看对话']));
+    expect(self, isNot(contains('举报评论')));
+    expect(self, isNot(contains('置顶评论')));
+    expect(menu(parent, 42), containsAll(['置顶评论', '进入楼中楼', '举报评论']));
+    expect(menu(parent, 7), containsAll(['检查评论可见性', '删除评论']));
+    expect(menu(parent, 7), isNot(contains('查看图片')));
+    for (final mid in [0, 7]) {
+      expect(menu(child, mid), contains('举报评论'));
+      expect(menu(child, mid), isNot(contains('删除评论')));
+      expect(menu(child, mid), isNot(contains('检查评论可见性')));
+    }
+  });
+  test('delete clears stale nested preview while keeping reaction state', () {
+    final updated = parent.withLike(true).withoutReply(child.id);
+    expect(updated.previewText, isEmpty);
+    expect(updated.hasReplies, isFalse);
+    expect(updated.likes, 1);
+    expect(updated.liked, isTrue);
+    expect(parent.previews.single.id, child.id);
+    expect(parent.children, 1);
+  });
+  testWidgets('tap replies once, holding a card only opens its menu', (
+    tester,
+  ) async {
+    var replies = 0, menus = 0;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: SizedBox(
+            width: 510,
+            height: TvCommentCard.extent,
+            child: TvCommentCard(
+              item: parent,
+              focused: true,
+              owner: false,
+              up: false,
+              time: '刚刚',
+              onOpen: () => replies++,
+              onHold: () => menus++,
+              onPhoto: null,
+              onThread: null,
+            ),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('原评'));
+    await tester.longPress(find.text('原评'));
+    expect([replies, menus], [1, 1]);
+  });
+  testWidgets('side composer keeps the original and its replies visible', (
+    tester,
+  ) async {
+    tester.view.devicePixelRatio = 1;
+    addTearDown(tester.view.resetDevicePixelRatio);
+    addTearDown(tester.view.resetPhysicalSize);
+    for (final width in [720.0, 1024.0, 1366.0]) {
+      tester.view.physicalSize = Size(width, width * 9 / 16);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: Stack(
+              fit: StackFit.expand,
+              children: [
+                const TvStage(
+                  child: Align(
+                    alignment: Alignment.centerRight,
+                    child: SizedBox(width: 562, child: Text('楼中楼')),
+                  ),
+                ),
+                TvDraft(
+                  title: '回复 @甲',
+                  initial: '',
+                  limit: 1000,
+                  besideThread: true,
+                  insert: (_, _) async => null,
+                ),
+              ],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(
+        tester.getRect(find.byType(TextField)).right,
+        lessThan(tester.getRect(find.text('楼中楼')).left),
+      );
+      expect(tester.takeException(), isNull);
+    }
+  });
+  testWidgets('auto-open thread does not cover replies with the IME until OK', (
+    tester,
+  ) async {
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Scaffold(
+          body: TvDraft(
+            title: '回复 @甲',
+            initial: '',
+            limit: 1000,
+            besideThread: true,
+            deferKeyboard: true,
+            insert: (_, _) async => null,
+          ),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isFalse);
+    expect(find.textContaining('浏览回复'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.select);
+    await tester.pumpAndSettle();
+    expect(tester.testTextInput.isVisible, isTrue);
+    expect(tester.takeException(), isNull);
+  });
   test('like toggles keep thread metadata and do not double-count', () {
     const reply = TvComment(
       id: 3,

@@ -10,6 +10,7 @@ import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
 import 'package:PiliPlus/common/widgets/scale_app.dart';
 import 'package:PiliPlus/common/widgets/scroll_behavior.dart';
 import 'package:PiliPlus/http/init.dart';
+import 'package:PiliPlus/http/tv_ipv4.dart';
 import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/router/app_pages.dart';
@@ -434,18 +435,7 @@ class _CustomHttpOverrides extends HttpOverrides {
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
     if (PlatformUtils.isTV && tvPref('tv.ipv4', false)) {
-      client.connectionFactory = (uri, proxyHost, proxyPort) async {
-        final host = proxyHost ?? uri.host;
-        final addresses = await InternetAddress.lookup(
-          host,
-          type: InternetAddressType.IPv4,
-        );
-        final matches = addresses.where(
-          (e) => e.type == InternetAddressType.IPv4,
-        );
-        if (matches.isEmpty) throw const SocketException('无可用 IPv4 地址');
-        return Socket.startConnect(matches.first, proxyPort ?? uri.port);
-      };
+      configureTvIPv4(client, context: context);
     }
     // ..maxConnectionsPerHost = 32
     /// The default value is 15 seconds.

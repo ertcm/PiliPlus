@@ -7,17 +7,21 @@ import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models_new/reply/reply.dart';
 import 'package:PiliPlus/pages/tv/comment_logic.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/pictures.dart' show tvMediaUrl;
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
+import 'package:flutter/foundation.dart' show ValueNotifier;
 
 class TvDiscussion {
   TvDiscussion({required this.oid, required this.type, this.upMid});
   final int oid, type;
   final int? upMid;
   int? lastSentId;
+  // A thread and the list under it share this discussion.
+  final deleted = ValueNotifier<TvComment?>(null);
 
   static bool display(ReplyItemModel item) =>
       item.rpid != null &&
@@ -52,6 +56,7 @@ class TvDiscussion {
     author: item.mid ?? 0,
     name: item.member?.uname ?? '用户',
     text: item.content?.message ?? '',
+    emotes: tvReplyEmotes(item.content?.emotes),
     children: item.rcount ?? item.count ?? 0,
     likes: item.like ?? 0,
     liked: item.action == 1,
@@ -65,6 +70,15 @@ class TvDiscussion {
     author: data.mid.toInt(),
     name: data.member.name,
     text: data.content.message,
+    emotes: {
+      for (final entry in data.content.emotes.entries)
+        if (entry.key.isNotEmpty)
+          entry.key: TvEmote(entry.key, [
+            entry.value.webpUrl,
+            entry.value.gifUrl,
+            entry.value.url,
+          ], large: entry.value.size.toInt() > 1),
+    },
     likes: data.like.toInt(),
     children: data.count.toInt(),
     liked: data.replyControl.action.toInt() == 1,

@@ -1,12 +1,19 @@
 import 'package:PiliPlus/http/reply.dart';
+import 'package:PiliPlus/models_new/emote/emote.dart';
+import 'package:PiliPlus/models_new/emote/package.dart';
 import 'package:PiliPlus/pages/tv/block_settings.dart';
 import 'package:PiliPlus/pages/tv/catalog.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/search_filters.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
 class TvComposer {
+  final emotes = <String, TvEmote>{};
+  final _packs = <TvEmotePack>[];
+  int _group = 0;
+  bool _loading = false;
   final Map<String, int> names = {};
   Future<String?> insert(BuildContext ctx, bool mention) async {
     try {
@@ -32,19 +39,67 @@ class TvComposer {
         names[v.title] = v.profile!;
         return '@${v.title} ';
       }
-      final packs = (await ReplyHttp.getEmoteList()).data;
-      if (!ctx.mounted) return null;
-      final values = {
-        for (final pack in packs ?? [])
-          for (final e in pack.emote ?? [])
-            if (e.text?.isNotEmpty == true) e.text as String,
-      }.toList();
-      if (values.isEmpty) {
+      if (_loading) return null;
+      if (_packs.isEmpty) {
+        _loading = true;
+        try {
+          var packs = (await ReplyHttp.getEmoteList(business: 'reply'))
+              .dataOrNull;
+          // The guest panel can return code 0 with packages: null.
+          if (ctx.mounted &&
+              !(packs?.any((pack) => pack.emote?.isNotEmpty == true) ??
+                  false)) {
+            packs = (await ReplyHttp.getEmoteList(basicPacks: true)).data;
+          }
+          if (!ctx.mounted || ModalRoute.of(ctx)?.isCurrent == false) {
+            return null;
+          }
+          for (final pack in packs ?? const <Package>[]) {
+            final items = <TvEmote>[];
+            for (final e in pack.emote ?? const <Emote>[]) {
+              final text = e.text;
+              if (text == null || text.isEmpty) continue;
+              final item = TvEmote(
+                text,
+                pack.type == 4 ? const [] : [e.webpUrl, e.gifUrl, e.url],
+                large: e.meta?.size == 2,
+              );
+              items.add(item);
+              if (item.sources.isNotEmpty) emotes.putIfAbsent(text, () => item);
+            }
+            if (items.isEmpty) continue;
+            final name = pack.name?.trim();
+            final title = name == null || name.isEmpty
+                ? (pack.type == 4 ? '颜文字' : '表情包 ${_packs.length + 1}')
+                : name;
+            _packs.add(
+              TvEmotePack(
+                title,
+                TvEmote(title, [pack.url]),
+                items,
+                textOnly: pack.type == 4,
+              ),
+            );
+          }
+        } finally {
+          _loading = false;
+        }
+      }
+      if (_packs.isEmpty) {
         SmartDialog.showToast('没有可用的表情包');
         return null;
       }
-      final i = await chooseTv(ctx, '表情', values);
-      if (i != null) return values[i];
+      if (!ctx.mounted) return null;
+      final choice = await showDialog<(int, TvEmote)>(
+        context: ctx,
+        builder: (_) => TvEmotePicker(_packs, initialPack: _group),
+      );
+      if (choice != null) {
+        _group = choice.$1;
+        final item = choice.$2;
+        if (item.sources.isNotEmpty) emotes[item.text] = item;
+        return item.text;
+      }
     } catch (_) {
       SmartDialog.showToast('加载失败，请重试');
     }

@@ -1,4 +1,5 @@
 import 'package:PiliPlus/pages/tv/comment_logic.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/pictures.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:material_ui/material_ui.dart';
@@ -12,6 +13,7 @@ class TvCommentCard extends StatelessWidget {
     required this.up,
     required this.time,
     required this.onOpen,
+    this.onHold,
     required this.onPhoto,
     required this.onThread,
   });
@@ -19,8 +21,8 @@ class TvCommentCard extends StatelessWidget {
   final TvComment item;
   final bool focused, owner, up;
   final String time;
-  final VoidCallback? onOpen, onPhoto, onThread;
-  static double get extent => 26 + 96 * TvLook.font;
+  final VoidCallback? onOpen, onPhoto, onThread, onHold;
+  static double get extent => 36 + 102 * TvLook.font;
 
   @override
   Widget build(BuildContext context) {
@@ -35,6 +37,7 @@ class TvCommentCard extends StatelessWidget {
     final count = item.children > 0 ? '${item.children} 条回复' : '查看回复';
     return GestureDetector(
       onTap: onOpen,
+      onLongPress: onHold,
       child: Container(
         padding: const EdgeInsets.symmetric(horizontal: 13, vertical: 10),
         margin: const EdgeInsets.symmetric(vertical: 4),
@@ -110,12 +113,12 @@ class TvCommentCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        Text(
+                        TvEmoteText(
                           item.text.trim().isEmpty && photos.isNotEmpty
                               ? '图片评论'
                               : item.text.trim(),
                           maxLines: 2,
-                          overflow: TextOverflow.ellipsis,
+                          emotes: item.emotes,
                           style: const TextStyle(
                             color: Colors.white,
                             fontSize: 16,
@@ -147,10 +150,10 @@ class TvCommentCard extends StatelessWidget {
                                 if (item.previewText.isNotEmpty) ...[
                                   const SizedBox(width: 10),
                                   Expanded(
-                                    child: Text(
+                                    child: TvEmoteText(
                                       item.previewText,
                                       maxLines: 1,
-                                      overflow: TextOverflow.ellipsis,
+                                      emotes: item.previews.first.emotes,
                                       style: const TextStyle(
                                         color: soft,
                                         fontSize: 13,

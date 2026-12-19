@@ -92,6 +92,124 @@ class TvBackdrop extends StatelessWidget {
   );
 }
 
+class TvRailIdentity extends StatelessWidget {
+  const TvRailIdentity({super.key, required this.face, required this.onTap});
+  final String? face;
+  final VoidCallback onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    const logo = CustomPaint(size: Size.square(35), painter: TvMarkPainter());
+    final url = face?.trim() ?? '';
+    return GestureDetector(
+      behavior: HitTestBehavior.opaque,
+      onTap: onTap,
+      child: SizedBox(
+        width: 65,
+        height: 60,
+        child: Center(
+          child: url.isEmpty
+              ? logo
+              : SizedBox.square(
+                  dimension: 38,
+                  child: ClipOval(
+                    child: Image(
+                      image: ResizeImage(
+                        TvCover.provider(url),
+                        width: 144,
+                        height: 144,
+                        policy: ResizeImagePolicy.fit,
+                      ),
+                      fit: BoxFit.cover,
+                      semanticLabel: '我的',
+                      frameBuilder: (_, child, frame, _) =>
+                          frame == null ? logo : child,
+                      errorBuilder: (_, _, _) => logo,
+                    ),
+                  ),
+                ),
+        ),
+      ),
+    );
+  }
+}
+
+class TvMarkPainter extends CustomPainter {
+  const TvMarkPainter();
+  @override
+  void paint(Canvas canvas, Size size) {
+    canvas
+      ..scale(size.width / 75)
+      ..translate(-16, -16)
+      ..drawRRect(
+        RRect.fromRectAndRadius(
+          const Rect.fromLTWH(16, 16, 75, 75),
+          const Radius.circular(20),
+        ),
+        Paint()..color = const Color(0xff101b35),
+      );
+    final stroke = Paint()
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 4.6
+      ..strokeCap = StrokeCap.round
+      ..color = const Color(0xfff3faff);
+    canvas.drawPath(
+      Path()
+        ..moveTo(41, 31)
+        ..lineTo(50, 40)
+        ..lineTo(62, 28),
+      stroke,
+    );
+    final body = Path()
+      ..fillType = PathFillType.evenOdd
+      ..moveTo(35, 37)
+      ..lineTo(69, 37)
+      ..quadraticBezierTo(80, 37, 80, 48)
+      ..lineTo(80, 57)
+      ..lineTo(72, 57)
+      ..quadraticBezierTo(65, 57, 65, 64)
+      ..lineTo(65, 65)
+      ..lineTo(64, 65)
+      ..quadraticBezierTo(57, 65, 57, 72)
+      ..lineTo(57, 76)
+      ..lineTo(35, 76)
+      ..quadraticBezierTo(24, 76, 24, 65)
+      ..lineTo(24, 48)
+      ..quadraticBezierTo(24, 37, 35, 37)
+      ..close()
+      ..moveTo(45, 48)
+      ..quadraticBezierTo(42, 46, 42, 50)
+      ..lineTo(42, 63)
+      ..quadraticBezierTo(42, 67, 45, 65)
+      ..lineTo(57, 58)
+      ..quadraticBezierTo(60, 56.5, 57, 55)
+      ..close();
+    canvas
+      ..drawPath(
+        body,
+        Paint()
+          ..shader = const LinearGradient(
+            begin: Alignment.topLeft,
+            end: Alignment.bottomRight,
+            colors: [Color(0xff70ffe3), Color(0xff38aeff)],
+          ).createShader(const Rect.fromLTRB(33, 37, 76, 78)),
+      )
+      ..drawPath(
+        Path()
+          ..moveTo(72, 64)
+          ..lineTo(72, 80)
+          ..moveTo(64, 72)
+          ..lineTo(80, 72),
+        stroke
+          ..strokeWidth = 7
+          ..color = const Color(0xffffdb65),
+      );
+  }
+
+  @override
+  bool shouldRepaint(TvMarkPainter oldDelegate) => false;
+}
+
 class TvBrand extends StatelessWidget {
   const TvBrand({super.key});
   @override
@@ -517,17 +635,19 @@ Future<int?> chooseTv(
   String title,
   List<String> options, {
   int initial = 0,
+  Widget Function(int, TextStyle)? label,
 }) {
   if (options.isEmpty) return Future.value();
   return showDialog<int>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (_) => _Choices(title, options, initial),
+    builder: (_) => _Choices(title, options, initial, label),
   );
 }
 
 class _Choices extends StatefulWidget {
-  const _Choices(this.title, this.options, this.initial);
+  const _Choices(this.title, this.options, this.initial, this.label);
+  final Widget Function(int, TextStyle)? label;
   final String title;
   final List<String> options;
   final int initial;
@@ -608,15 +728,23 @@ class _ChoicesState extends State<_Choices> {
                             : Colors.white.withValues(alpha: .06),
                         borderRadius: BorderRadius.circular(10),
                       ),
-                      child: Text(
-                        widget.options[i],
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: i == index ? ink : Colors.white,
-                          fontSize: 15,
-                        ),
-                      ),
+                      child:
+                          widget.label?.call(
+                            i,
+                            TextStyle(
+                              color: i == index ? ink : Colors.white,
+                              fontSize: 15,
+                            ),
+                          ) ??
+                          Text(
+                            widget.options[i],
+                            maxLines: 2,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: i == index ? ink : Colors.white,
+                              fontSize: 15,
+                            ),
+                          ),
                     ),
                   ),
                 ),

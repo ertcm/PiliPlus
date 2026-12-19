@@ -52,6 +52,7 @@ Future<bool> publishTvDynamic(
     context,
     account: _account,
     insert: composer.insert,
+    emotes: composer.emotes,
     login: () => _login(context),
     source: source,
     original: original,

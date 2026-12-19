@@ -20,6 +20,8 @@ import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/services/download/download_service.dart';
 import 'package:PiliPlus/services/logger.dart';
+import 'package:PiliPlus/http/tv_network_diagnostics.dart';
+import 'package:PiliPlus/services/tv_network_log.dart';
 import 'package:PiliPlus/utils/cache_manager.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -157,26 +159,59 @@ Future<void> _output(BuildContext ctx, File file, String data) async {
   if (ctx.mounted) await readOnTv(ctx, '已保存到本机', file.path);
 }
 
+const tvLogMenuValue = tvNetworkDiagnosticBuild ? '网络诊断版' : '查看与导出';
+
 Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
   final file = await LoggerUtils.getLogsPath();
   while (ctx.mounted) {
     final length = await file.length();
     if (!ctx.mounted) return;
-    final i = await chooseTv(ctx, '日志管理', [
+    final selected = await chooseTv(ctx, '日志管理', [
+      if (tvNetworkDiagnosticBuild) ...[
+        '查看网络诊断',
+        '记录网络诊断    ${TvNetworkLog.enabled ? "开" : "关"}',
+      ],
       '记录错误日志    ${Pref.enableLog ? "开" : "关"}',
       '最近错误    ${_mb(length)}',
       '导出错误摘要',
       '导出完整诊断日志（脱敏）',
       '清空日志',
     ]);
-    if (i == null || !ctx.mounted) return;
+    if (selected == null || !ctx.mounted) return;
+    if (tvNetworkDiagnosticBuild && selected == 0) {
+      final network = await TvNetworkLog.read();
+      if (!ctx.mounted) return;
+      await readOnTv(
+        ctx,
+        '网络诊断 · PiliPlusNet',
+        network.isEmpty
+            ? '暂无记录。请开启「记录网络诊断」，再打开推荐和热门。'
+            : network.reversed.take(36).join('\n\n'),
+        note: '最新在前。相同编号对应一次请求。可在「导出完整诊断日志」保存记录。',
+      );
+      continue;
+    }
+    if (tvNetworkDiagnosticBuild && selected == 1) {
+      await TvNetworkLog.setEnabled(!TvNetworkLog.enabled);
+      SmartDialog.showToast(TvNetworkLog.enabled ? '已开启网络诊断' : '已停止记录网络诊断');
+      continue;
+    }
+    final i = selected - (tvNetworkDiagnosticBuild ? 2 : 0);
     if (i == 0) {
       await GStorage.setting.put(SettingBoxKey.enableLog, !Pref.enableLog);
       SmartDialog.showToast('重启后生效');
       continue;
     }
     if (i == 4) {
-      if (await tvConfirm(ctx, '清空日志', '删除这台设备的错误记录，无法恢复。', accept: '清空')) {
+      if (await tvConfirm(
+        ctx,
+        '清空日志',
+        tvNetworkDiagnosticBuild
+            ? '删除应用内的错误记录和网络诊断，无法恢复。'
+            : '删除这台设备的错误记录，无法恢复。',
+        accept: '清空',
+      )) {
+        if (tvNetworkDiagnosticBuild) await TvNetworkLog.clear();
         SmartDialog.showToast(await LoggerUtils.clearLogs() ? '已清空' : '清空失败');
       }
       continue;
@@ -206,6 +241,9 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
     if (detailed) {
       final app = await PackageInfo.fromPlatform();
       final info = await DeviceInfoPlugin().androidInfo;
+      final network = tvNetworkDiagnosticBuild
+          ? await TvNetworkLog.read()
+          : const <String>[];
       final exo = tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false);
       body = [
         'PiliPlus TV ${app.version}+${app.buildNumber}',
@@ -215,6 +253,11 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
         if (exo)
           '渲染  ${tvPref("tv.render", 0) == 0 ? "SurfaceView" : "TextureView"}',
         '错误记录  ${lines.length}',
+        if (tvNetworkDiagnosticBuild) ...[
+          '网络诊断版 · PiliPlusNet    ${network.length} 行',
+          '',
+          ...network,
+        ],
         '',
         lines.join('\n\n'),
       ].join('\n');
@@ -223,7 +266,9 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
         !await tvConfirm(
           ctx,
           detailed ? '导出完整诊断日志' : '导出错误摘要',
-          detailed
+          detailed && tvNetworkDiagnosticBuild
+              ? '包含设备信息、错误位置和最近的首页请求诊断，包括接口路径、网络类型、HTTP 状态、业务码和脱敏错误摘要。不含完整请求、Cookie 值和响应原文。'
+              : detailed
               ? '包含设备型号、系统、播放内核、所有可解析错误的时间、类型和堆栈代码位置。已移除原始请求和异常消息。'
               : '仅导出最近 40 条异常的类型、时间和应用代码位置。',
           accept: '导出',

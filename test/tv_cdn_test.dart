@@ -1,6 +1,7 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:PiliPlus/http/tv_ipv4.dart';
 import 'package:PiliPlus/pages/tv/cdn_probe.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -17,6 +18,49 @@ void main() {
   tearDown(() async {
     probe.cancel();
     await server.close(force: true);
+  });
+
+  test('IPv4 HTTPS starts with a TLS handshake for both API and CDN', () async {
+    final listener = await ServerSocket.bind(InternetAddress.loopbackIPv4, 0);
+    addTearDown(listener.close);
+    final uri = Uri.https('localhost:${listener.port}', '/sample');
+    final starts = <int>[];
+    listener.listen((socket) async {
+      try {
+        starts.add((await socket.first).first);
+      } finally {
+        socket.destroy();
+      }
+    });
+    final client = HttpClient()..findProxy = (_) => 'DIRECT';
+    addTearDown(() => client.close(force: true));
+    configureTvIPv4(client);
+    await expectLater(
+      client.getUrl(uri).then((request) => request.close()),
+      throwsA(isA<IOException>()),
+    );
+    probe = TvCdnProbe(userAgent: agent, referer: ref, ipv4Only: true);
+    await probe.measure(uri);
+    // TLS record type 22 (handshake), never the start of a cleartext GET.
+    expect(starts, [0x16, 0x16]);
+  });
+
+  test('IPv4 HTTPS through a proxy uses CONNECT before TLS', () async {
+    final client = HttpClient()
+      ..findProxy = (_) => 'PROXY 127.0.0.1:${server.port}';
+    addTearDown(() => client.close(force: true));
+    configureTvIPv4(client);
+    final method = Completer<String>();
+    server.listen((request) async {
+      method.complete(request.method);
+      request.response.statusCode = 502;
+      await request.response.close();
+    });
+    await expectLater(
+      client.getUrl(Uri.https('example.invalid', '/sample')),
+      throwsA(isA<IOException>()),
+    );
+    expect(await method.future, 'CONNECT');
   });
 
   test('named nodes cannot silently measure an unrelated fallback', () {

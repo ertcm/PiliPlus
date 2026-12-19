@@ -143,16 +143,20 @@ abstract final class ReplyHttp {
 
   static Future<LoadingState<List<Package>?>> getEmoteList({
     String? business,
+    bool basicPacks = false,
   }) async {
     final res = await Request().get(
-      Api.myEmote,
+      basicPacks ? '/x/emote/package' : Api.myEmote,
       queryParameters: {
         'business': business ?? 'reply',
-        'web_location': '333.1245',
+        if (basicPacks) 'ids': '1,2,3,4' else 'web_location': '333.1245',
       },
     );
     if (res.data['code'] == 0) {
-      return Success(EmoteModelData.fromJson(res.data['data']).packages);
+      final data = res.data['data'];
+      return Success(
+        data == null ? null : EmoteModelData.fromJson(data).packages,
+      );
     } else {
       return Error(res.data['message']);
     }

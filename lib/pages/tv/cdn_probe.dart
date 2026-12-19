@@ -1,6 +1,8 @@
 import 'dart:async';
 import 'dart:io';
 
+import 'package:PiliPlus/http/tv_ipv4.dart';
+
 /// Only a media response counts as a speed sample. In particular a CDN can
 /// return an HTML error page with status 200, or ignore Range entirely.
 class TvCdnProbe {
@@ -71,20 +73,7 @@ class TvCdnProbe {
       ..connectionTimeout = timeout
       ..autoUncompress = false;
     if (proxy != null) client.findProxy = (_) => 'PROXY $proxy';
-    if (ipv4) {
-      // Let HttpClient keep the original host for TLS and signed URLs.
-      client.connectionFactory = (uri, proxyHost, proxyPort) async {
-        final host = proxyHost ?? uri.host;
-        final addresses = await InternetAddress.lookup(
-          host,
-          type: InternetAddressType.IPv4,
-        );
-        if (addresses.isEmpty) {
-          throw const SocketException('IPv4 lookup failed');
-        }
-        return Socket.startConnect(addresses.first, proxyPort ?? uri.port);
-      };
-    }
+    if (ipv4) configureTvIPv4(client);
     final timer = Stopwatch()..start();
     int received = 0;
     String speed() {

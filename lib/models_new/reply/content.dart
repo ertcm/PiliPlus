@@ -1,6 +1,7 @@
 import 'package:PiliPlus/models_new/reply/picture.dart';
 
 class ReplyContent {
+  Map? emotes;
   String? message;
   List<dynamic>? members;
   Map? jumpUrl;
@@ -9,6 +10,7 @@ class ReplyContent {
   double? pictureScale;
 
   ReplyContent({
+    this.emotes,
     this.message,
     this.members,
     this.jumpUrl,
@@ -18,6 +20,10 @@ class ReplyContent {
   });
 
   factory ReplyContent.fromJson(Map<String, dynamic> json) => ReplyContent(
+    emotes: switch (json['emote'] ?? json['emotes']) {
+      final Map values => values,
+      _ => null,
+    },
     message: json['message'] as String?,
     members: json['members'] as List<dynamic>?,
     jumpUrl: json['jump_url'],

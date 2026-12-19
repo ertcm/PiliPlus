@@ -2,6 +2,7 @@ import 'package:PiliPlus/common/widgets/color_palette.dart';
 import 'package:PiliPlus/pages/tv/color_wheel.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart' show ColorExtension;
 import 'package:PiliPlus/pages/tv/social.dart';
+import 'package:PiliPlus/pages/tv/pictures.dart' show tvMediaUrl;
 import 'package:PiliPlus/pages/tv/video_details.dart';
 
 import 'dart:async';
@@ -117,6 +118,7 @@ class TvHome extends StatefulWidget {
 }
 
 class _TvHomeState extends State<TvHome> {
+  late final _profileUpdates = GStorage.userInfo.watch(key: 'userInfoCache');
   Channel channel = Channel.home;
   int rail = Channel.home.index, cursor = 0, index = 0;
   _Area area = _Area.content;
@@ -1400,14 +1402,6 @@ class _TvHomeState extends State<TvHome> {
             SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(color: accent, strokeWidth: 2),
-            )
-          else if (!settings)
-            GestureDetector(
-              onTap: _refreshColumn,
-              child: const Padding(
-                padding: EdgeInsets.all(6),
-                child: Icon(Icons.refresh_rounded, color: soft, size: 19),
-              ),
             ),
           if (!_custom && search && keyword.isNotEmpty)
             Container(
@@ -1432,21 +1426,6 @@ class _TvHomeState extends State<TvHome> {
                 ),
               ),
             ),
-          const SizedBox(width: 15),
-          GestureDetector(
-            onTap: () => _selectChannel(Channel.mine.index, enter: true),
-            child: CircleAvatar(
-              radius: 14,
-              backgroundColor: accent.withValues(alpha: .15),
-              child: Icon(
-                Accounts.main.isLogin
-                    ? Icons.person
-                    : Icons.person_outline_rounded,
-                color: accent,
-                size: 18,
-              ),
-            ),
-          ),
           const SizedBox(width: 14),
           Text(
             '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',
@@ -1488,9 +1467,19 @@ class _TvHomeState extends State<TvHome> {
               height: 68,
               child: Row(
                 children: [
-                  SizedBox(
-                    width: 65,
-                    child: Icon(Icons.live_tv_rounded, size: 29, color: accent),
+                  StreamBuilder(
+                    stream: _profileUpdates,
+                    builder: (context, _) {
+                      final account = Accounts.main;
+                      final profile = Pref.userInfoCache;
+                      return TvRailIdentity(
+                        face: account.isLogin && account.mid == profile?.mid
+                            ? tvMediaUrl(profile?.face)
+                            : null,
+                        onTap: () =>
+                            _selectChannel(Channel.mine.index, enter: true),
+                      );
+                    },
                   ),
                   if (open)
                     const Flexible(

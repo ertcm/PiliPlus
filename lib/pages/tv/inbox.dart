@@ -306,11 +306,18 @@ ShelfEntry _reply(ReplyInfo info) {
     item.text,
     info: '${_date(info.ctime.toInt())}    ${item.root == 0 ? '评论' : '回复'}',
     body: item.text,
+    emotes: item.emotes,
     actions: {
       '检查评论': (ctx) async {
         final check = await discussion.check(item);
         if (ctx.mounted) {
-          await readOnTv(ctx, '发评反诈', item.text, note: check.label);
+          await readOnTv(
+            ctx,
+            '发评反诈',
+            item.text,
+            note: check.label,
+            emotes: item.emotes,
+          );
         }
       },
       if (item.root != 0) '定位到楼中楼': (ctx) => openTvReply(ctx, discussion, item),

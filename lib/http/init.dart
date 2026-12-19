@@ -6,7 +6,9 @@ import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/retry_interceptor.dart';
+import 'package:PiliPlus/http/tv_network_diagnostics.dart';
 import 'package:PiliPlus/http/user.dart';
+import 'package:PiliPlus/services/tv_network_log.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
@@ -233,8 +235,16 @@ class Request {
       );
     }
 
-    // 日志拦截器 输出请求、响应内容
-    if (kDebugMode) {
+    if (tvNetworkDiagnosticBuild && PlatformUtils.isTV) {
+      TvNetworkLog.install(
+        dio,
+        http2: _enableHttp2,
+        proxy:
+            Pref.enableSystemProxy &&
+            Pref.systemProxyHost.isNotEmpty &&
+            int.tryParse(Pref.systemProxyPort) != null,
+      );
+    } else if (kDebugMode) {
       dio.interceptors.add(
         LogInterceptor(
           request: false,
@@ -381,8 +391,15 @@ class Request {
     List<int> responseBytes,
     RequestOptions options,
     ResponseBody responseBody,
-  ) => utf8.decode(
-    responseBytesDecoder(responseBytes, responseBody.headers),
-    allowMalformed: true,
-  );
+  ) {
+    if (tvNetworkDiagnosticBuild) {
+      TvNetworkInterceptor.beforeDecode(options, responseBody);
+    }
+    final text = utf8.decode(
+      responseBytesDecoder(responseBytes, responseBody.headers),
+      allowMalformed: true,
+    );
+    if (tvNetworkDiagnosticBuild) TvNetworkInterceptor.decoded(options, text);
+    return text;
+  }
 }

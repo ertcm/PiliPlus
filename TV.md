@@ -2,7 +2,7 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
-当前源码版本为 `2.2.1+13`。更新了视频详情、播放中的弹幕设置、评论看图和遥控器选色，修复了切换焦点时的封面闪烁，调整了加载和返回动画。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
+当前源码版本为 `2.2.1+14`。修复仅使用 IPv4 时的 HTTPS 连接和 CDN 测速，支持图片表情、单击回复、长按评论操作和左上角账号头像。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
 
 首页推荐和 UP 主投稿显示可确认的「充电专属」标识。空间搜索修复加载失败，并补齐搜索结果的充电标识。自发的顶部和底部弹幕按「固定弹幕转滚动」设置处理满轨情况。默认每天首次启动时检查更新，发现新版后可选择下载。可在「其它设置 → 自动检查更新」关闭，手动检查不受影响。项目二维码与说明并排显示。按原版的 [设置分类](lib/models/common/setting_type.dart) 和播放器菜单命名。参见[上游功能逐项对照](PILIPLUS_PARITY.md)和 [blbl-up 设置与功能对照](BLBL_UP_AUDIT.md)，含电视入口、使用限制及待适配清单。
 
@@ -11,7 +11,7 @@
 支持 Android 7.0 及以上版本。将 APK 复制到电视或盒子安装，也可以用已连接设备的 ADB 安装。
 
 ```powershell
-adb install -r PiliPlus-TV-2.2.1-13.apk
+adb install -r PiliPlus-TV-2.2.1-14.apk
 adb shell am start -n com.example.piliplus.tv/com.example.piliplus.MainActivity
 ```
 
@@ -246,7 +246,7 @@ $env:FLUTTER_ROOT = Split-Path (Split-Path (Get-Command flutter).Source)
 pwsh -File lib/scripts/patch.ps1 android
 dart analyze lib test
 flutter test --no-pub test/tv_remote_test.dart test/tv_comments_test.dart test/tv_segments_test.dart test/tv_timeline_test.dart
-flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 --dart-define=pili.name=2.2.1 --dart-define=pili.code=13
+flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 --dart-define=pili.name=2.2.1 --dart-define=pili.code=14
 ```
 
 在 Windows 运行完整工程的 Flutter 测试需要可用的 C++ 编译工具链。没有桌面编译工具时，准备好依赖后可执行 `pwsh -File tool/run_tv_remote_tests.ps1`，在隔离的 Flutter 工程中使用相同的组件和测试文件验证遥控器。默认构建产物位于 `build/app/outputs/flutter-apk/app-release.apk`。没有配置 `android/key.properties` 时工程会使用本机调试密钥签名。若要分发更新，应保留同一签名并增加版本号。

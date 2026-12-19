@@ -4,6 +4,7 @@ import 'dart:io';
 import 'package:PiliPlus/grpc/url.dart';
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/constants.dart';
+import 'package:PiliPlus/http/tv_network_diagnostics.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
@@ -175,12 +176,18 @@ class AccountManager extends Interceptor {
       'site/getCoin',
     ];
     String url = err.requestOptions.uri.toString();
-    if (kDebugMode) debugPrint('🌹🌹ApiInterceptor: $url\n$err');
+    if (kDebugMode && !tvNetworkDiagnosticBuild) {
+      debugPrint('🌹🌹ApiInterceptor: $url\n$err');
+    }
     if (skipShow.any(url.contains) ||
         (url.contains('skipSegments') && err.requestOptions.method == 'GET')) {
       // skip
     } else {
-      dioError(err).then((res) => SmartDialog.showToast(res + url));
+      dioError(err).then(
+        (res) => SmartDialog.showToast(
+          tvNetworkDiagnosticBuild ? res : res + url,
+        ),
+      );
     }
   }
 
@@ -223,9 +230,16 @@ class AccountManager extends Interceptor {
   }
 
   static const _searchPaths = {
-    Api.searchByType, Api.searchAll, Api.searchTrending, Api.searchSuggest,
-    Api.searchDefault, Api.hotSearchList, Api.searchRecommend,
-    Api.searchArchive, Api.dynSearch, Api.liveSearch,
+    Api.searchByType,
+    Api.searchAll,
+    Api.searchTrending,
+    Api.searchSuggest,
+    Api.searchDefault,
+    Api.hotSearchList,
+    Api.searchRecommend,
+    Api.searchArchive,
+    Api.dynSearch,
+    Api.liveSearch,
   };
 
   static Account _findAccount(String path) {
@@ -268,6 +282,12 @@ class AccountManager extends Interceptor {
       case .badCertificate:
         return '证书有误！';
       case .badResponse:
+        if (tvNetworkDiagnosticBuild) {
+          final page = tvFeedPage(error.requestOptions);
+          if (page != null) {
+            return '$page 请求失败（HTTP ${error.response?.statusCode ?? "-"}），请查看网络诊断';
+          }
+        }
         return '服务器异常，请稍后重试！';
       case .cancel:
         return '请求已被取消，请重新请求';

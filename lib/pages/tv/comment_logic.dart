@@ -1,3 +1,5 @@
+import 'package:PiliPlus/pages/tv/emotes.dart';
+
 class TvComment {
   const TvComment({
     required this.id,
@@ -5,6 +7,7 @@ class TvComment {
     required this.author,
     required this.name,
     required this.text,
+    this.emotes = const {},
     this.avatar,
     this.time,
     this.upLiked = false,
@@ -20,6 +23,7 @@ class TvComment {
   });
   final int id, root, author, children, likes;
   final String name, text;
+  final Map<String, TvEmote> emotes;
   final String? avatar;
   final int? time;
   final bool upLiked;
@@ -27,9 +31,20 @@ class TvComment {
   final int parent, dialog;
   final List<String> pictures;
   final List<TvComment> previews;
-  TvComment withLike(bool value) => _react(value, value ? false : disliked);
-  TvComment withDislike(bool value) => _react(value ? false : liked, value);
-  TvComment _react(bool value, bool negative) => TvComment(
+  TvComment withLike(bool value) => _copy(value, value ? false : disliked);
+  TvComment withDislike(bool value) => _copy(value ? false : liked, value);
+  TvComment withoutReply(int replyId) => _copy(
+    liked,
+    disliked,
+    remaining: children > 0 ? children - 1 : 0,
+    replies: previews.where((item) => item.id != replyId).toList(),
+  );
+  TvComment _copy(
+    bool value,
+    bool negative, {
+    int? remaining,
+    List<TvComment>? replies,
+  }) => TvComment(
     avatar: avatar,
     time: time,
     upLiked: upLiked,
@@ -37,14 +52,15 @@ class TvComment {
     dialog: dialog,
     pinned: pinned,
     pictures: pictures,
-    previews: previews,
+    previews: replies ?? previews,
     disliked: negative,
     id: id,
     root: root,
     author: author,
     name: name,
     text: text,
-    children: children,
+    emotes: emotes,
+    children: remaining ?? children,
     liked: value,
     likes: value == liked
         ? likes
@@ -64,6 +80,33 @@ class TvComment {
   }
 
   String get prefix => root == 0 ? '' : ' 回复 @$name : ';
+
+  bool get opensThread => root == 0 && hasReplies;
+
+  List<String> actions({
+    required int account,
+    required bool history,
+    required bool inThread,
+    required bool dialogue,
+    required int? upMid,
+  }) {
+    final self = account > 0 && author == account;
+    return [
+      if (pictures.isNotEmpty) '查看图片',
+      '查看全文',
+      if (self) '检查评论可见性',
+      if (!history) liked ? '取消点赞' : '点赞',
+      if (!history) disliked ? '取消点踩' : '点踩',
+      if (!inThread && opensThread) '进入楼中楼',
+      if (!inThread && root == 0 && previews.isNotEmpty) '定位回复',
+      if (!dialogue && root != 0 && dialog > 0) '查看对话',
+      if (root != 0 && (history || dialogue)) '定位到楼中楼',
+      if (author > 0) '查看主页',
+      if (root == 0 && !history && !inThread && account > 0 && upMid == account)
+        pinned ? '取消置顶' : '置顶评论',
+      if (self) '删除评论' else '举报评论',
+    ];
+  }
 }
 
 bool tvGoodsComment(String text, Map? links, String goodsPrefix) {

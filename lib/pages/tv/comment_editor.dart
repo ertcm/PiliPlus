@@ -1,4 +1,6 @@
 import 'package:PiliPlus/pages/tv/widgets.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
+import 'package:flutter/services.dart' show KeyDownEvent;
 import 'package:material_ui/material_ui.dart';
 
 /// System input only produces a draft. The submit action is in a separate
@@ -10,11 +12,17 @@ class TvDraft extends StatefulWidget {
     required this.initial,
     required this.limit,
     this.insert,
+    this.emotes = const {},
     this.allowEmpty = false,
+    this.besideThread = false,
+    this.deferKeyboard = false,
     this.emptyError = '请输入评论内容',
   });
   final Future<String?> Function(BuildContext, bool)? insert;
+  final Map<String, TvEmote> emotes;
   final bool allowEmpty;
+  final bool besideThread;
+  final bool deferKeyboard;
   final String emptyError;
   final String title, initial;
   final int limit;
@@ -22,26 +30,132 @@ class TvDraft extends StatefulWidget {
   State<TvDraft> createState() => _TvDraftState();
 }
 
+// Each image takes one UTF-16 position in EditableText, so a single
+// backspace removes it. Decode the original Bilibili token before sending.
+class TvDraftController extends TextEditingController {
+  TvDraftController(String initial, this.emotes) {
+    text = encode(initial);
+  }
+  final Map<String, TvEmote> emotes;
+  final _codes = <String, String>{};
+  final _tokens = <String, String>{};
+  int _next = 0xe000;
+  String encode(String raw) {
+    final keys =
+        emotes.keys.where((k) => k.isNotEmpty && raw.contains(k)).toList()
+          ..sort((a, b) => b.length.compareTo(a.length));
+    if (keys.isEmpty) return raw;
+    return raw.replaceAllMapped(RegExp(keys.map(RegExp.escape).join('|')), (m) {
+      final token = m[0]!;
+      return _codes.putIfAbsent(token, () {
+        while (_next <= 0xf8ff &&
+            (raw.contains(String.fromCharCode(_next)) ||
+                text.contains(String.fromCharCode(_next)))) {
+          _next++;
+        }
+        if (_next > 0xf8ff) return token;
+        final code = String.fromCharCode(_next++);
+        _tokens[code] = token;
+        return code;
+      });
+    });
+  }
+
+  static final _symbols = RegExp(r'[\ue000-\uf8ff]');
+  String decode(String value) =>
+      value.replaceAllMapped(_symbols, (m) => _tokens[m[0]] ?? m[0]!);
+  @override
+  TextSpan buildTextSpan({
+    required BuildContext context,
+    TextStyle? style,
+    required bool withComposing,
+  }) {
+    if (_tokens.isEmpty || !_symbols.hasMatch(text)) {
+      return super.buildTextSpan(
+        context: context,
+        style: style,
+        withComposing: withComposing,
+      );
+    }
+    final spans = <InlineSpan>[];
+    final range = value.composing;
+    void add(int start, int end) {
+      if (start >= end) return;
+      if (withComposing &&
+          value.isComposingRangeValid &&
+          range.start < end &&
+          range.end > start) {
+        final a = range.start.clamp(start, end),
+            b = range.end.clamp(start, end);
+        spans
+          ..add(TextSpan(text: text.substring(start, a)))
+          ..add(
+            TextSpan(
+              text: text.substring(a, b),
+              style: const TextStyle(decoration: TextDecoration.underline),
+            ),
+          )
+          ..add(TextSpan(text: text.substring(b, end)));
+      } else {
+        spans.add(TextSpan(text: text.substring(start, end)));
+      }
+    }
+
+    int start = 0;
+    for (final m in _symbols.allMatches(text)) {
+      final item = emotes[_tokens[m[0]]];
+      if (item == null) continue;
+      add(start, m.start);
+      spans.add(tvEmoteSpan(item, item.large ? 38 : 24));
+      start = m.end;
+    }
+    add(start, text.length);
+    return TextSpan(style: style, children: spans);
+  }
+}
+
 class _TvDraftState extends State<TvDraft> {
-  late final input = TextEditingController(text: widget.initial);
+  late final input = TvDraftController(widget.initial, widget.emotes);
+  final editFocus = FocusNode();
+  final emoteFocus = FocusNode();
+  late bool waitingForInput = widget.deferKeyboard;
+  void _startTyping() {
+    if (!waitingForInput) return;
+    setState(() => waitingForInput = false);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) editFocus.requestFocus();
+    });
+  }
+
+  bool picking = false;
   String? error;
   @override
   void dispose() {
     input.dispose();
+    editFocus.dispose();
+    emoteFocus.dispose();
     super.dispose();
   }
 
   Future<void> _insert(bool mention) async {
+    if (picking) return;
     final selection = input.selection;
-    final added = await widget.insert!(context, mention);
-    if (!mounted || added == null) return;
+    if (!mention) setState(() => picking = true);
+    final String? result;
+    try {
+      result = await widget.insert!(context, mention);
+    } finally {
+      if (mounted && picking) setState(() => picking = false);
+    }
+    if (!mounted || result == null) return;
+    final added = mention ? result : input.encode(result);
     final start = selection.isValid ? selection.start : input.text.length;
     final value = input.text.replaceRange(
       start,
       selection.isValid ? selection.end : start,
       added,
     );
-    if (value.characters.length > widget.limit) {
+    if (input.decode(value).characters.length > widget.limit) {
       setState(() => error = '字数超限');
       return;
     }
@@ -53,7 +167,11 @@ class _TvDraftState extends State<TvDraft> {
   }
 
   void preview() {
-    final text = input.text.trim();
+    final text = input.decode(input.text).trim();
+    if (text.characters.length > widget.limit) {
+      setState(() => error = '字数超限');
+      return;
+    }
     if (text.isEmpty && !widget.allowEmpty) {
       setState(() => error = widget.emptyError);
       return;
@@ -63,39 +181,97 @@ class _TvDraftState extends State<TvDraft> {
 
   @override
   Widget build(BuildContext context) => AlertDialog(
+    alignment: widget.besideThread ? Alignment.centerLeft : Alignment.center,
     scrollable: true,
-    insetPadding: const EdgeInsets.symmetric(horizontal: 32, vertical: 8),
+    insetPadding: EdgeInsets.symmetric(
+      horizontal: widget.besideThread ? 14 : 32,
+      vertical: 8,
+    ),
     contentPadding: const EdgeInsets.all(16),
     content: SizedBox(
-      width: 490,
+      width: widget.besideThread
+          ? (MediaQuery.sizeOf(context).width * .44 - 62).clamp(220.0, 490.0)
+          : 490,
       child: Column(
         mainAxisSize: MainAxisSize.min,
         children: [
-          TextField(
-            controller: input,
-            autofocus: true,
-            textInputAction: TextInputAction.done,
-            maxLines: 1,
-            maxLength: widget.limit,
-            onSubmitted: (_) => preview(),
-            decoration: InputDecoration(
-              labelText: widget.title,
-              hintText: '完成后预览，确认后再发送',
-              errorText: error,
-              suffixIcon: IconButton(
-                tooltip: '预览',
-                onPressed: preview,
-                icon: const Icon(Icons.arrow_forward_rounded),
+          Focus(
+            autofocus: widget.deferKeyboard,
+            canRequestFocus: waitingForInput,
+            onKeyEvent: (_, event) {
+              if (waitingForInput &&
+                  event is KeyDownEvent &&
+                  tvKey(event.logicalKey) == TvKey.ok) {
+                _startTyping();
+                return KeyEventResult.handled;
+              }
+              if (widget.insert != null &&
+                  event is KeyDownEvent &&
+                  tvKey(event.logicalKey) == TvKey.down) {
+                emoteFocus.requestFocus();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: GestureDetector(
+              onTap: waitingForInput ? _startTyping : null,
+              child: IgnorePointer(
+                ignoring: waitingForInput,
+                child: TextField(
+                  focusNode: editFocus,
+                  controller: input,
+                  autofocus: !widget.deferKeyboard,
+                  readOnly: waitingForInput,
+                  canRequestFocus: !waitingForInput,
+                  textInputAction: TextInputAction.done,
+                  maxLines: 1,
+                  maxLength: widget.limit,
+                  buildCounter:
+                      (
+                        context, {
+                        required currentLength,
+                        required isFocused,
+                        required maxLength,
+                      }) => Text(
+                        '${input.decode(input.text).characters.length} / $maxLength',
+                      ),
+                  onSubmitted: (_) => preview(),
+                  decoration: InputDecoration(
+                    labelText: widget.title,
+                    floatingLabelBehavior: waitingForInput
+                        ? FloatingLabelBehavior.always
+                        : FloatingLabelBehavior.auto,
+                    hintText: waitingForInput
+                        ? '确认 输入文字    ↓ 表情    返回 浏览回复'
+                        : '完成后预览，确认后再发送',
+                    hintStyle: waitingForInput
+                        ? const TextStyle(fontSize: 13)
+                        : null,
+                    errorText: error,
+                    suffixIcon: IconButton(
+                      tooltip: '预览',
+                      onPressed: preview,
+                      icon: const Icon(Icons.arrow_forward_rounded),
+                    ),
+                  ),
+                ),
               ),
             ),
           ),
           if (widget.insert != null)
-            Row(
-              mainAxisAlignment: MainAxisAlignment.end,
+            Wrap(
+              alignment: WrapAlignment.end,
               children: [
-                TextButton(
+                TextButton.icon(
+                  focusNode: emoteFocus,
+                  icon: picking
+                      ? const SizedBox.square(
+                          dimension: 18,
+                          child: CircularProgressIndicator(strokeWidth: 2),
+                        )
+                      : const Icon(Icons.emoji_emotions_outlined),
                   onPressed: () => _insert(false),
-                  child: const Text('表情'),
+                  label: const Text('表情'),
                 ),
                 TextButton(
                   onPressed: () => _insert(true),
@@ -118,11 +294,13 @@ class TvCommentReader extends StatefulWidget {
     required this.actions,
     this.note,
     this.attachment,
+    this.emotes = const {},
   });
   final String title, content;
   final List<String> actions;
   final String? note;
   final Widget? attachment;
+  final Map<String, TvEmote> emotes;
 
   @override
   State<TvCommentReader> createState() => _TvCommentReaderState();
@@ -208,8 +386,9 @@ class _TvCommentReaderState extends State<TvCommentReader> {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     children: [
                       if (widget.content.trim().isNotEmpty)
-                        Text(
+                        TvEmoteText(
                           widget.content,
+                          emotes: widget.emotes,
                           style: const TextStyle(fontSize: 18, height: 1.65),
                         ),
                       if (widget.attachment case final attachment?)

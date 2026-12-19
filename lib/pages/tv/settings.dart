@@ -502,7 +502,11 @@ extension _Settings on _TvHomeState {
 
   List<_Option> get _extraOptions => [
     (label: '缓存管理', value: '目录与容量', action: () => tvStorage(context)),
-    (label: '日志管理', value: '查看与导出', action: () => tvLogs(context)),
+    (
+      label: '日志管理',
+      value: tvLogMenuValue,
+      action: () => tvLogs(context),
+    ),
     (label: '导入 / 导出配置', value: '本机 / 文件', action: () => tvTransfer(context)),
     (label: '设备信息', value: '版本与设备', action: () => tvDevice(context)),
     (

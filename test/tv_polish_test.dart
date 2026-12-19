@@ -4,6 +4,8 @@ import 'dart:math' as math;
 import 'package:PiliPlus/pages/tv/buffering.dart';
 import 'package:PiliPlus/pages/tv/color_wheel.dart';
 import 'package:PiliPlus/pages/tv/comment_card.dart';
+import 'package:PiliPlus/pages/tv/comment_editor.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/comment_logic.dart';
 import 'package:PiliPlus/pages/tv/danmaku_panel.dart';
 import 'package:PiliPlus/pages/tv/detail_view.dart';
@@ -69,6 +71,23 @@ void main() {
     TvCover.cached = null;
     TvLook.mode = 0;
     TvLook.font = TvLook.scale = 1;
+  });
+
+  testWidgets('the rail swaps between the mark and a cached account photo', (
+    tester,
+  ) async {
+    var taps = 0;
+    Widget rail(String? face) =>
+        app(TvRailIdentity(face: face, onTap: () => taps++));
+    await tester.pumpWidget(rail(null));
+    expect(find.byType(Image), findsNothing);
+    await tester.pumpWidget(rail(photo));
+    expect(find.byType(Image), findsOneWidget);
+    await tester.tap(find.byType(TvRailIdentity));
+    expect(taps, 1);
+    await tester.pumpWidget(rail(null));
+    expect(find.byType(Image), findsNothing);
+    expect(tester.takeException(), isNull);
   });
 
   test('detail resume tracks the chosen part and ignores other videos', () {
@@ -450,6 +469,147 @@ void main() {
     expect(find.byType(TvGallery), findsNothing);
   });
 
+  test(
+    'reply emotes keep original animated sources and ignore invalid fields',
+    () {
+      final entries = tvReplyEmotes({
+        '[doge]': {
+          'url': photo,
+          'webp_url': '//i0.hdslb.com/a.webp',
+          'gif_url': 'http://i0.hdslb.com/b.gif',
+          'meta': {'size': 2},
+        },
+        '[bad]': {'url': 'file:///test'},
+        '': {'url': photo},
+        'bad': false,
+      });
+      expect(entries.keys, ['[doge]']);
+      expect(entries.values.single.sources, [
+        'https://i0.hdslb.com/a.webp',
+        'https://i0.hdslb.com/b.gif',
+        photo,
+      ]);
+      expect(entries.values.single.large, isTrue);
+      final input = TvDraftController('[doge]你好[doge]🙂', entries);
+      expect(input.text.characters.length, 5);
+      expect(input.decode(input.text.substring(1)), '你好[doge]🙂');
+      input.dispose();
+    },
+  );
+
+  testWidgets(
+    'TV remote changes packs, enters a partial row, inserts and previews the raw emote',
+    (tester) async {
+      wide(tester);
+      TvCover.cached = (_) => MemoryImage(pixels);
+      final item = TvEmote('[doge]', [photo]);
+      final last = TvEmote('[星星]', [photo]);
+      final packs = [
+        TvEmotePack('默认', item, [item]),
+        TvEmotePack('第二包', item, [...List.filled(8, item), last]),
+      ];
+      String? result;
+      await tester.pumpWidget(
+        app(
+          Builder(
+            builder: (ctx) => TextButton(
+              onPressed: () async {
+                result = await showDialog<String>(
+                  context: ctx,
+                  builder: (_) => TvDraft(
+                    title: '评论',
+                    initial: '你好',
+                    limit: 20,
+                    emotes: {last.text: last},
+                    insert: (context, _) async {
+                      final picked = await showDialog<(int, TvEmote)>(
+                        context: context,
+                        builder: (_) => TvEmotePicker(packs),
+                      );
+                      return picked?.$2.text;
+                    },
+                  ),
+                );
+              },
+              child: const Text('开始'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('开始'));
+      await tester.pumpAndSettle();
+      await press(tester, down);
+      await press(tester, ok);
+      // The draft underneath displays a progress indicator until the
+      // picker returns. Wait for the dialog transition, not for all tickers.
+      await tester.pump(const Duration(milliseconds: 350));
+      expect(find.byType(TvEmotePicker), findsOneWidget);
+      for (final k in [left, down, right, right, down, ok]) {
+        await press(tester, k);
+      }
+      await tester.pumpAndSettle();
+      expect(find.byType(TvEmotePicker), findsNothing);
+      expect(find.byType(TvEmoteImage), findsOneWidget);
+      expect(result, isNull);
+      await tester.tap(find.text('预览'));
+      await tester.pumpAndSettle();
+      expect(result, '你好[星星]');
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'inline emotes on parent and child survive likes and larger text',
+    (tester) async {
+      wide(tester);
+      TvLook.font = 1.15;
+      TvCover.cached = (_) => MemoryImage(pixels);
+      final map = tvReplyEmotes({
+        '[赞]': {'url': photo},
+      });
+      final child = TvComment(
+        id: 2,
+        root: 1,
+        author: 9,
+        name: '用户',
+        text: '[赞]',
+        emotes: map,
+      );
+      final item = TvComment(
+        id: 1,
+        root: 0,
+        author: 1,
+        name: '作者',
+        text: '[赞][赞] ${"评论" * 30}',
+        emotes: map,
+        previews: [child],
+      );
+      await tester.pumpWidget(
+        app(
+          TvStage(
+            child: Center(
+              child: SizedBox(
+                width: 500,
+                height: TvCommentCard.extent,
+                child: TvCommentCard(
+                  item: item.withLike(true),
+                  focused: true,
+                  owner: false,
+                  up: true,
+                  time: '刚刚',
+                  onOpen: null,
+                  onPhoto: null,
+                  onThread: null,
+                ),
+              ),
+            ),
+          ),
+        ),
+      );
+      expect(find.byType(TvEmoteImage), findsNWidgets(3));
+      expect(tester.takeException(), isNull);
+    },
+  );
   testWidgets(
     'photo, child reply and pinned long comment fit all TV font sizes',
     (tester) async {

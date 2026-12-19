@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:math' as math;
 
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -18,10 +19,12 @@ class ShelfEntry {
     this.verb = '阅读',
     this.actions = const {},
     this.avatar = false,
+    this.emotes = const {},
   });
   final String title, info, body, verb;
   final String? image;
   final bool avatar;
+  final Map<String, TvEmote> emotes;
   final ShelfAction? open;
   final Map<String, ShelfAction> actions;
 }
@@ -46,11 +49,13 @@ Future<void> readOnTv(
   String title,
   String body, {
   String? note,
+  Map<String, TvEmote> emotes = const {},
 }) => showDialog<int>(
   context: context,
   builder: (_) => TvCommentReader(
     title: title,
     content: body,
+    emotes: emotes,
     note: note,
     actions: const ['返回'],
   ),
@@ -176,8 +181,12 @@ class _TvShelfState extends State<TvShelf> {
     final row = items[index];
     _run(
       row.open ??
-          (ctx) =>
-              readOnTv(ctx, row.title, row.body.isEmpty ? row.info : row.body),
+          (ctx) => readOnTv(
+            ctx,
+            row.emotes.isEmpty ? row.title : row.info,
+            row.body.isEmpty ? row.info : row.body,
+            emotes: row.emotes,
+          ),
     );
   }
 
@@ -360,11 +369,10 @@ class _TvShelfState extends State<TvShelf> {
                                                 crossAxisAlignment:
                                                     CrossAxisAlignment.start,
                                                 children: [
-                                                  Text(
+                                                  TvEmoteText(
                                                     row.title,
+                                                    emotes: row.emotes,
                                                     maxLines: 1,
-                                                    overflow:
-                                                        TextOverflow.ellipsis,
                                                     style: TextStyle(
                                                       fontSize: 17,
                                                       fontWeight:
@@ -444,7 +452,9 @@ class _TvShelfState extends State<TvShelf> {
                                   const SizedBox(height: 18),
                                 ],
                                 Text(
-                                  selected?.title ?? widget.title,
+                                  selected != null && selected.emotes.isNotEmpty
+                                      ? selected.info
+                                      : selected?.title ?? widget.title,
                                   style: const TextStyle(
                                     fontSize: 20,
                                     fontWeight: FontWeight.bold,
@@ -459,13 +469,13 @@ class _TvShelfState extends State<TvShelf> {
                                       : selected!.body.isEmpty
                                       ? 2
                                       : 3,
-                                  child: Text(
+                                  child: TvEmoteText(
                                     selected == null
                                         ? summary ?? widget.empty
                                         : selected.body.isEmpty
                                         ? selected.info
                                         : selected.body,
-                                    overflow: TextOverflow.fade,
+                                    emotes: selected?.emotes ?? const {},
                                     style: TextStyle(
                                       color: TvLook.hint,
                                       height: 1.45,

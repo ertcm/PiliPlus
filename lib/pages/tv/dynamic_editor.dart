@@ -1,4 +1,5 @@
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -48,6 +49,7 @@ Future<TvDynDraft?> tvComposeDraft(
   required Future<void> Function() login,
   required List<String> replyLabels,
   Future<String?> Function(BuildContext, bool)? insert,
+  Map<String, TvEmote> emotes = const {},
   String? source,
   String? original,
 }) async {
@@ -64,6 +66,7 @@ Future<TvDynDraft?> tvComposeDraft(
           title: repost ? '转发动态 · 添加附言' : title,
           initial: text,
           insert: insert,
+          emotes: emotes,
           limit: 1000,
           allowEmpty: repost,
           emptyError: '请输入动态内容',
@@ -91,6 +94,7 @@ Future<TvDynDraft?> tvComposeDraft(
       builder: (_) => TvCommentReader(
         title: '预览 · $title',
         content: preview,
+        emotes: emotes,
         actions: options,
         note: user == null
             ? '尚未登录，登录后需要再次确认'
