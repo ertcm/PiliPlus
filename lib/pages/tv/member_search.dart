@@ -14,6 +14,7 @@ typedef TvMemberSearchHit = ({
   int duration,
   String? badge,
   String? author,
+  int? published,
   String? description,
 });
 
@@ -76,6 +77,7 @@ class TvMemberSearch {
                       ? '课堂'
                       : null,
                   author: archive.author.name,
+                  published: archive.pubdate.toInt(),
                   description: archive.desc,
                 ),
           ],
@@ -109,6 +111,7 @@ class TvMemberSearch {
                 duration: video.duration,
                 badge: video.badge,
                 author: video.owner.name,
+                published: video.pubdate,
                 description: video.desc,
               ),
       ],

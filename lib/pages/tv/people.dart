@@ -77,6 +77,7 @@ ShelfEntry _video(
   int? cid,
   String? summary,
   String? badge,
+  int? published,
   int? duration,
   String? desc,
 }) => tvVideoShelfEntry(
@@ -87,6 +88,7 @@ ShelfEntry _video(
     cid: cid,
     duration: duration,
     badge: badge,
+    published: published,
   ),
   info: summary,
   body: desc,
@@ -114,6 +116,7 @@ ShelfEntry tvVideoShelfEntry(TvItem item, {String? info, String? body}) {
       if ((item.duration ?? 0) > 0)
         DurationUtils.formatDuration(item.duration!),
       ?(info ?? item.by),
+      ?tvPublishedDate(item.published),
     ].join('    ·    '),
     image: item.cover,
     body: body ?? '',
@@ -227,6 +230,7 @@ Future<void> openTvMember(
                   duration: hit.duration,
                   desc: hit.description,
                   summary: hit.author,
+                  published: hit.published,
                   badge: hit.badge,
                 ),
             ],
@@ -260,7 +264,10 @@ Future<void> openTvMember(
                       v.cover,
                       cid: v.cid,
                       duration: v.duration,
-                      summary: v.publishTimeText,
+                      summary: [
+                        ?(v.owner.name ?? name),
+                        ?v.publishTimeText,
+                      ].join('    ·    '),
                       badge: v.badges?.any((b) => b.text == '充电专属') == true
                           ? '充电专属'
                           : null,
@@ -291,6 +298,7 @@ Future<void> openTvMember(
                   duration: v.duration,
                   desc: v.desc,
                   summary: v.owner.name,
+                  published: v.pubdate,
                   badge: v.badge,
                 ),
           ],
@@ -452,6 +460,7 @@ Future<void> openTvSubscriptions(BuildContext context) => openShelf(
                               cid: v.ugc?.firstCid,
                               duration: v.duration,
                               summary: v.upper?.name,
+                              published: v.pubtime,
                             ),
                       ], more: data.hasMore == true);
                     }
@@ -468,6 +477,8 @@ Future<void> openTvSubscriptions(BuildContext context) => openShelf(
                             v.bvid!,
                             v.cover,
                             duration: v.duration,
+                            summary: data.info?.upper?.name ?? f.upper?.name,
+                            published: v.pubtime,
                           ),
                     ], more: page * 24 < (data.info?.mediaCount ?? 0));
                   },

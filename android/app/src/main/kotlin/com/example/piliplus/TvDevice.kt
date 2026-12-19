@@ -2,6 +2,10 @@ package com.example.piliplus
 
 import android.app.Activity
 import android.app.ActivityManager
+import android.app.Notification
+import android.app.NotificationChannel
+import android.app.NotificationManager
+import android.content.ClipData
 import android.content.Intent
 import android.content.pm.PackageInfo
 import android.content.pm.PackageManager
@@ -20,11 +24,47 @@ import kotlin.math.floor
 @Suppress("DEPRECATION")
 internal class TvDevice(private val activity: Activity) {
     private val worker = Executors.newSingleThreadExecutor()
-    fun close() = worker.shutdownNow()
+    private val notifications = activity.getSystemService(NotificationManager::class.java)
+    private val updateId = 24014
+    private var progress: Notification.Builder? = null
+    private fun clearProgress() {
+        progress = null
+        runCatching { notifications.cancel(updateId) }
+    }
+    fun close() {
+        clearProgress()
+        worker.shutdownNow()
+    }
+
+    private fun reportProgress(message: String, percent: Int?) {
+        val channelId = "tv_updates"
+        val builder = progress ?: run {
+            val builder = if (Build.VERSION.SDK_INT >= 26) {
+                notifications.createNotificationChannel(NotificationChannel(
+                    channelId, "版本更新", NotificationManager.IMPORTANCE_LOW))
+                Notification.Builder(activity, channelId)
+            } else Notification.Builder(activity)
+            builder.setSmallIcon(android.R.drawable.stat_sys_download)
+                .setContentTitle("PiliPlus TV · 版本更新")
+                .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
+                .setCategory(Notification.CATEGORY_PROGRESS)
+            progress = builder
+            builder
+        }
+        notifications.notify(updateId, builder.setContentText(message)
+            .setProgress(100, percent ?: 0, percent == null).build())
+    }
 
     fun bind(channel: MethodChannel) {
         channel.setMethodCallHandler { call, result ->
             when(call.method) {
+                "updateProgress" -> {
+                    // TV firmware may disable notifications. Keep the in-app download usable.
+                    val message = call.argument<String>("message")
+                    if (message == null) clearProgress()
+                    else runCatching { reportProgress(message, call.argument<Int>("percent")) }
+                    result.success(null)
+                }
                 "networkDiagnostic" -> {
                     // Only receive the bounded, redacted summary from the TV diagnostic build.
                     val line = (call.arguments as? String)?.take(1000)
@@ -46,7 +86,8 @@ internal class TvDevice(private val activity: Activity) {
                     }
                 }
                 "checkPackage", "installPackage" -> worker.execute {
-                    val file = File(activity.cacheDir, "tv-updates/next.apk")
+                    val staged = call.method == "checkPackage" && call.argument<Boolean>("staged") == true
+                    val file = File(activity.cacheDir, if (staged) "tv-updates/incoming.apk" else "tv-updates/next.apk")
                     val data = runCatching { inspect(file) }
                     activity.runOnUiThread {
                         data.fold({ details ->
@@ -55,15 +96,20 @@ internal class TvDevice(private val activity: Activity) {
                                 result.error("CHANGED","安装包已更改，请重新检查",null)
                             } else {
                                 try {
-                                    if (Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
+                                    val choose = call.argument<Boolean>("chooser") == true
+                                    // Always let the manual action show the system picker. Android
+                                    // enforces the install permission when installation is requested.
+                                    if (!choose && Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
                                         activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
                                             Uri.parse("package:" + activity.packageName)))
                                         result.success("请在系统授权后返回，再次选择安装")
                                     } else {
                                         val uri = FileProvider.getUriForFile(activity, activity.packageName+".tvupdates",file)
-                                        activity.startActivity(Intent(Intent.ACTION_VIEW)
+                                        val install = Intent(Intent.ACTION_VIEW)
                                             .setDataAndType(uri,"application/vnd.android.package-archive")
-                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION))
+                                            .apply { clipData = ClipData.newRawUri("PiliPlus TV", uri) }
+                                            .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                        activity.startActivity(if (choose) Intent.createChooser(install,"选择安装器") else install)
                                         result.success("请在系统安装界面确认")
                                     }
                                 } catch (_: Exception) { result.error("INSTALL","系统无法启动安装程序",null) }

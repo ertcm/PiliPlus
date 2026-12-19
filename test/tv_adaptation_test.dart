@@ -213,6 +213,12 @@ void main() {
       'sha256': 'a' * 64,
     };
     expect(TvRelease.from(valid, source, name).apk, source.resolve('tv.apk'));
+    expect(TvRelease.from(valid, source, name).size, isNull);
+    expect(
+      TvRelease.from({...valid, 'size': 73975839}, source, name).size,
+      73975839,
+    );
+    expect(TvRelease.from({...valid, 'size': -1}, source, name).size, isNull);
     for (final change in [
       {'apk': 'http://example.invalid/a.apk'},
       {'package': 'phone'},

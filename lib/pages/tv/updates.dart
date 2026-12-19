@@ -1,5 +1,8 @@
 import 'dart:async';
 
+import 'package:PiliPlus/pages/tv/update_page.dart';
+import 'package:PiliPlus/utils/permission_handler.dart';
+
 import 'package:PiliPlus/pages/tv/social.dart' show tvQrDialog;
 import 'package:url_launcher/url_launcher.dart';
 
@@ -70,8 +73,9 @@ Future<void> tvProject(BuildContext ctx) => tvGuard(() async {
       if (await launchUrl(
         Uri.parse(tvProjectUrl),
         mode: LaunchMode.externalApplication,
-      ))
+      )) {
         return;
+      }
     } catch (_) {}
     if (!ctx.mounted) return;
     SmartDialog.showToast('无法打开浏览器，请扫码查看');
@@ -80,6 +84,12 @@ Future<void> tvProject(BuildContext ctx) => tvGuard(() async {
 });
 
 bool _checking = false;
+
+// Never inherit an optional media/debug certificate override for APKs or feeds.
+HttpClient _updateClient(int seconds) => HttpClient()
+  ..badCertificateCallback = null
+  ..connectionTimeout = Duration(seconds: seconds);
+
 Future<TvRelease> _fetchRelease(
   HttpClient client,
   Uri uri,
@@ -114,7 +124,7 @@ Future<void> tvAutoUpdate(BuildContext ctx) async {
       tvPref('tv.autoUpdate', true) &&
       source == tvUpdateSource(tvPref('tv.updateFeed', ''));
   if (!ready() || !tvCheckDue(now, tvPref(key, 0))) return;
-  final client = HttpClient()..connectionTimeout = const Duration(seconds: 10);
+  final client = _updateClient(10);
   try {
     final app = await PackageInfo.fromPlatform();
     final release = await _fetchRelease(
@@ -139,7 +149,6 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
   if (_checking) return;
   _checking = true;
   HttpClient? client;
-  File? partial;
   try {
     final app = await PackageInfo.fromPlatform();
     if (!ctx.mounted) return;
@@ -203,82 +212,57 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
       return;
     }
     if (!ctx.mounted) return;
-    Stream<List<int>>? source;
     TvRelease? info;
+    Stream<List<int>> Function()? local;
     if (i == 0) {
-      final uri = Uri.parse(location);
-      client = HttpClient()
-        ..badCertificateCallback = null
-        ..connectionTimeout = const Duration(seconds: 12);
+      client = _updateClient(12);
       if (pending == null) SmartDialog.showToast('正在检查更新');
-      final release = info =
-          pending ?? await _fetchRelease(client, uri, app.packageName);
+      info =
+          pending ??
+          await _fetchRelease(client, Uri.parse(location), app.packageName);
       if (!ctx.mounted) return;
-      if (release.code <= current) {
+      if (info.code <= current) {
         SmartDialog.showToast('当前已是最新版本    ${app.version}+$current');
         return;
       }
-      if (!await tvConfirm(
-        ctx,
-        '发现新版本    ${release.name}+${release.code}',
-        '${release.notes}\n\n下载来源    ${release.apk.host}',
-        accept: '下载安装包',
-      )) {
-        return;
-      }
-      SmartDialog.showToast('下载中，完成后会再次确认安装');
-      source = (await _get(
-        client,
-        release.apk,
-      )).timeout(const Duration(seconds: 35));
     } else if (i == 1) {
       final files = await FilePicker.pickFiles(
         type: .custom,
         allowedExtensions: const ['apk'],
       );
       if (files.isEmpty) return;
-      source = files.first.readAsByteStream();
+      local = () => files.first.readAsByteStream();
     }
-    if (source != null) {
-      await dir.create(recursive: true);
-      partial = File('${dir.path}/next.part');
-      var total = 0;
-      final output = partial.openWrite();
-      try {
-        await output.addStream(
-          source.map((chunk) {
-            total += chunk.length;
-            if (total > 512 * 1024 * 1024) throw const FormatException('安装包过大');
-            return chunk;
-          }),
-        );
-      } finally {
-        await output.close();
-      }
-      await partial.rename(finalFile.path);
-      partial = null;
-    }
-    final details = await _device.invokeMapMethod<String, dynamic>(
-      'checkPackage',
+    if (!ctx.mounted) return;
+    final release = info;
+    await showDialog<void>(
+      context: ctx,
+      barrierDismissible: false,
+      builder: (_) => TvUpdatePage(
+        title: release == null
+            ? '检查安装包'
+            : '发现新版本    ${release.name}+${release.code}',
+        notes: release == null
+            ? ''
+            : '${release.notes}\n\n下载来源    ${release.apk.host}\n校验通过后自动打开系统安装器。',
+        online: release != null,
+        abort: () => client?.close(force: true),
+        prepare: (progress, cancelled) => _prepareUpdate(
+          client,
+          dir,
+          finalFile,
+          release,
+          local,
+          progress,
+          cancelled,
+        ),
+        install: (sha, chooser) =>
+            _device.invokeMethod<String>('installPackage', {
+              'sha256': sha,
+              'chooser': chooser,
+            }),
+      ),
     );
-    if (details == null || !ctx.mounted) return;
-    if (info != null &&
-        (details['code'] != info.code || details['sha256'] != info.sha)) {
-      await finalFile.delete();
-      throw const FormatException('文件校验未通过，已取消更新');
-    }
-    if (!await tvConfirm(
-      ctx,
-      '安装电视版更新',
-      '${app.version}+$current   →   ${details["version"]}+${details["code"]}\n\n已核对包名与签名。系统会继续确认安装。',
-      accept: '安装',
-    )) {
-      return;
-    }
-    final text = await _device.invokeMethod<String>('installPackage', {
-      'sha256': details['sha256'],
-    });
-    if (text != null) SmartDialog.showToast(text);
   } on PlatformException catch (e) {
     SmartDialog.showToast(e.message ?? '无法检查安装包');
   } on FormatException catch (e) {
@@ -288,9 +272,114 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
   } finally {
     client?.close(force: true);
     _checking = false;
-    if (partial != null && partial.existsSync()) {
+  }
+}
+
+Future<void> _notifyUpdate(TvDownloadProgress? p) async {
+  try {
+    await _device.invokeMethod<void>('updateProgress', {
+      'percent': p?.percent,
+      'message': p?.message,
+    });
+  } catch (_) {
+    // A TV without system notifications can still use the download page.
+  }
+}
+
+Future<TvVerifiedApk> _prepareUpdate(
+  HttpClient? client,
+  Directory dir,
+  File target,
+  TvRelease? release,
+  Stream<List<int>> Function()? local,
+  ValueChanged<TvDownloadProgress> progress,
+  bool Function() cancelled,
+) async {
+  void checkActive() {
+    if (cancelled()) throw const FormatException('已取消');
+  }
+
+  var notify = false;
+  void report(TvDownloadProgress p) {
+    progress(p);
+    if (notify) unawaited(_notifyUpdate(p));
+  }
+
+  File? staged;
+  try {
+    if (release != null || local != null) {
+      await dir.create(recursive: true);
+      checkActive();
+      Stream<List<int>> source;
+      var length = -1;
+      if (release != null) {
+        try {
+          notify = (await Permission.notification.request()).isGranted;
+        } catch (_) {}
+        checkActive();
+        report(const TvDownloadProgress(0, 0));
+        final response = await _get(client!, release.apk);
+        length = response.contentLength > 0
+            ? response.contentLength
+            : release.size ?? -1;
+        source = response.timeout(const Duration(seconds: 35));
+      } else {
+        source = local!();
+      }
+      checkActive();
+      const limit = 512 * 1024 * 1024;
+      if (length > limit) throw const FormatException('安装包过大');
+      staged = File('${dir.path}/incoming.apk');
+      final output = staged.openWrite();
+      var received = 0;
+      final clock = Stopwatch()..start();
+      if (release != null) report(TvDownloadProgress(0, length));
       try {
-        await partial.delete();
+        await output.addStream(
+          source.map((chunk) {
+            checkActive();
+            received += chunk.length;
+            if (received > limit) throw const FormatException('安装包过大');
+            if (release != null &&
+                (clock.elapsedMilliseconds >= 400 || received == length)) {
+              clock.reset();
+              report(TvDownloadProgress(received, length));
+            }
+            return chunk;
+          }),
+        );
+      } finally {
+        await output.close();
+      }
+      checkActive();
+      if (received == 0 || (length > 0 && length != received)) {
+        throw const FormatException('安装包下载不完整');
+      }
+      report(TvDownloadProgress(received, length, verifying: true));
+    }
+    final details = await _device.invokeMapMethod<String, dynamic>(
+      'checkPackage',
+      {'staged': staged != null},
+    );
+    checkActive();
+    if (details == null ||
+        (release != null &&
+            (details['code'] != release.code ||
+                details['sha256'] != release.sha))) {
+      throw const FormatException('文件校验未通过，已取消更新');
+    }
+    // Never replace a previously verified APK with a partial or invalid file.
+    if (staged != null) await staged.rename(target.path);
+    return (
+      version: '${details["version"]}+${details["code"]}',
+      path: target.path,
+      sha: details['sha256'] as String,
+    );
+  } finally {
+    if (notify) await _notifyUpdate(null);
+    if (staged != null && staged.existsSync()) {
+      try {
+        await staged.delete();
       } catch (_) {}
     }
   }

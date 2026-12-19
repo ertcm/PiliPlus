@@ -1,9 +1,169 @@
+import 'dart:async';
+
+import 'package:PiliPlus/pages/tv/update_page.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  testWidgets('narrow bylines preserve the date beside a long author', (
+    tester,
+  ) async {
+    final stamp = DateTime(2026, 2, 3, 23, 1).millisecondsSinceEpoch ~/ 1000;
+    expect(tvPublishedDate(null), isNull);
+    expect(tvPublishedDate(0), isNull);
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Center(
+          child: SizedBox(
+            width: 130,
+            child: TvByline('a very long name for a creator', stamp),
+          ),
+        ),
+      ),
+    );
+    expect(find.text('2026-02-03'), findsOneWidget);
+    expect(
+      tester.getTopRight(find.text('2026-02-03')).dx,
+      lessThanOrEqualTo(465),
+    );
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets(
+    'update progress, verified file, failed default install and manual chooser',
+    (tester) async {
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      final file = Completer<TvVerifiedApk>();
+      final attempts = <bool>[];
+      late ValueChanged<TvDownloadProgress> report;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TvUpdatePage(
+            title: '更新',
+            notes: '新版本',
+            online: true,
+            abort: () {},
+            prepare: (progress, cancelled) {
+              report = progress;
+              return file.future;
+            },
+            install: (sha, chooser) async {
+              expect(sha, 'verified');
+              attempts.add(chooser);
+              if (!chooser) {
+                throw PlatformException(code: 'INSTALL', message: '启动失败');
+              }
+              return '已打开';
+            },
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      report(const TvDownloadProgress(1048576, 0));
+      await tester.pump();
+      expect(find.text('已下载 1.0 MB'), findsOneWidget);
+      report(const TvDownloadProgress(1048576, 4194304));
+      await tester.pump();
+      expect(
+        tester
+            .widget<LinearProgressIndicator>(
+              find.byType(LinearProgressIndicator),
+            )
+            .value,
+        .25,
+      );
+      report(const TvDownloadProgress(4194304, 4194304, verifying: true));
+      await tester.pump();
+      expect(find.text('正在校验安装包'), findsOneWidget);
+      expect(attempts, isEmpty);
+      file.complete((
+        path: '/cache/tv-updates/next.apk',
+        version: '2+15',
+        sha: 'verified',
+      ));
+      await tester.pumpAndSettle();
+      expect(attempts, [false]);
+      expect(find.text('/cache/tv-updates/next.apk'), findsOneWidget);
+      expect(find.textContaining('启动失败'), findsOneWidget);
+      await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      await tester.pumpAndSettle();
+      expect(attempts, [false, true]);
+      expect(find.text('已打开'), findsOneWidget);
+    },
+  );
+
+  testWidgets('cancelling an active update prevents a late installer launch', (
+    tester,
+  ) async {
+    final file = Completer<TvVerifiedApk>();
+    late bool Function() cancelled;
+    var aborted = false, installed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Builder(
+          builder: (context) => TextButton(
+            onPressed: () => showDialog<void>(
+              context: context,
+              builder: (_) => TvUpdatePage(
+                title: '更新',
+                notes: '',
+                online: true,
+                abort: () {
+                  aborted = true;
+                },
+                prepare: (_, check) {
+                  cancelled = check;
+                  return file.future;
+                },
+                install: (_, chooser) async {
+                  installed = true;
+                  return null;
+                },
+              ),
+            ),
+            child: const Text('打开'),
+          ),
+        ),
+      ),
+    );
+    await tester.tap(find.text('打开'));
+    await tester.pumpAndSettle();
+    await tester.tap(find.text('下载安装包'));
+    await tester.pump();
+    await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+    expect(aborted, isTrue);
+    expect(cancelled(), isTrue);
+    file.complete((path: '/x', version: '1', sha: 'test'));
+    await tester.pumpAndSettle();
+    expect(installed, isFalse);
+    expect(find.byType(TvUpdatePage), findsNothing);
+  });
+
+  testWidgets('rejected packages never expose an installer', (tester) async {
+    var installed = false;
+    await tester.pumpWidget(
+      MaterialApp(
+        home: TvUpdatePage(
+          title: '检查',
+          notes: '',
+          online: false,
+          abort: () {},
+          prepare: (_, check) async => throw const FormatException('签名不一致'),
+          install: (_, chooser) async {
+            installed = true;
+            return null;
+          },
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    expect(installed, isFalse);
+    expect(find.text('签名不一致'), findsOneWidget);
+    expect(find.text('安装（选择安装器）'), findsNothing);
+  });
   testWidgets(
     'held seek advances without OS repeats and stops on up or reversal',
     (tester) async {
@@ -51,18 +211,22 @@ void main() {
   );
 
   test('featured layout leaves enough room for complete text lines', () {
-    for (final size in [const Size(1024, 576), const Size(1092, 504)]) {
-      for (final columns in [3, 4, 5]) {
-        final width = (size.width - 107 - 16 - 17 * (columns - 1)) / columns;
-        final fit = tvShowcaseFit(size.height - 68, width);
-        final text = fit.lines == 0
-            ? 0
-            : 9 + fit.lines * 19 + (fit.author ? 21 : 0);
-        expect(
-          68 + fit.height + 56 + width * 9 / 16 + text,
-          lessThanOrEqualTo(size.height),
-        );
-        if (columns == 4) expect(fit.lines, greaterThan(0));
+    final before = TvLook.font;
+    addTearDown(() => TvLook.font = before);
+    for (final font in [.85, 1.0, 1.15]) {
+      TvLook.font = font;
+      for (final size in [const Size(1024, 576), const Size(1092, 504)]) {
+        for (final columns in [3, 4, 5]) {
+          final width = (size.width - 107 - 16 - 17 * (columns - 1)) / columns;
+          final fit = tvShowcaseFit(size.height - 68, width);
+          expect(fit.lines, greaterThanOrEqualTo(1));
+          final text = 14 + (fit.lines * 19 + 16) * font;
+          expect(
+            68 + fit.height + 56 + width * 9 / 16 + text,
+            lessThanOrEqualTo(size.height),
+          );
+          if (columns == 4) expect(fit.lines, greaterThan(0));
+        }
       }
     }
   });

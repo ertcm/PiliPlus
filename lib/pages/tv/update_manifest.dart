@@ -30,7 +30,15 @@ bool tvSecureUpdate(Uri? uri) =>
     !uri.hasFragment;
 
 class TvRelease {
-  const TvRelease(this.name, this.code, this.apk, this.sha, this.notes);
+  const TvRelease(
+    this.name,
+    this.code,
+    this.apk,
+    this.sha,
+    this.notes, {
+    this.size,
+  });
+  final int? size;
   final String name, sha, notes;
   final int code;
   final Uri apk;
@@ -54,6 +62,10 @@ class TvRelease {
       uri,
       sha,
       (data['notes'] ?? '').toString(),
+      size: switch (data['size']) {
+        final int n when n > 0 && n <= 512 * 1024 * 1024 => n,
+        _ => null,
+      },
     );
   }
 }

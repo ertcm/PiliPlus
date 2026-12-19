@@ -183,6 +183,7 @@ class TvItem {
     this.title, {
     this.cover,
     this.by,
+    this.published,
     this.mid,
     this.badge,
     this.views,
@@ -207,6 +208,7 @@ class TvItem {
   });
   final RcmdVideoItemAppModel? feedback;
   final String title;
+  final int? published;
   final String? cover, by, badge, views, bvid, keyword, redirect;
   final int? cid, progress, duration, room, season, ep, folder;
   final int? mid, aid, profile, article;
@@ -248,6 +250,7 @@ class TvItem {
       cover: v.cover,
       feedback: v is RcmdVideoItemAppModel ? v : null,
       by: v.owner.name,
+      published: v.pubdate,
       mid: v.owner.mid,
       bvid: v.bvid,
       cid: v.cid,
@@ -594,9 +597,12 @@ class TvFeed {
                     : tvDynamicText(d).replaceAll('\n', ' '),
                 cover: tvDynamicCover(d),
                 by: d.modules.moduleAuthor?.name,
+                published: d.modules.moduleAuthor?.pubTs,
                 post: d,
                 mid: d.modules.moduleAuthor?.mid,
-                badge: d.modules.moduleAuthor?.pubTime,
+                badge: d.modules.moduleAuthor?.pubTs == null
+                    ? d.modules.moduleAuthor?.pubTime
+                    : null,
               ),
           ];
         }
@@ -607,6 +613,7 @@ class TvFeed {
                 v.title ?? '',
                 cover: v.cover,
                 by: d.modules.moduleAuthor?.name,
+                published: d.modules.moduleAuthor?.pubTs,
                 mid: d.modules.moduleAuthor?.mid,
                 bvid: v.bvid,
                 duration: DurationUtils.parseDuration(v.durationText),
@@ -630,6 +637,7 @@ class TvFeed {
                 TvItem(
                   v.title ?? '',
                   by: v.upper?.name,
+                  published: v.pubtime,
                   mid: v.upper?.mid,
                   favResource: v.id != null && v.type != null
                       ? '${v.id}:${v.type}'
@@ -720,7 +728,7 @@ class TvFeed {
                   cid: v.history.cid,
                   duration: v.duration,
                   progress: v.playbackProgress,
-                  ep: v.history.epid,
+                  ep: (v.history.epid ?? 0) > 0 ? v.history.epid : null,
                   badge: v.progress == -1 ? '已看完' : null,
                 ),
           ];
@@ -740,6 +748,7 @@ class TvFeed {
               TvItem(
                 v.title ?? '',
                 by: v.owner?.name,
+                published: v.pubdate,
                 mid: v.owner?.mid,
                 aid: v.aid,
                 cover: v.pic,
@@ -840,6 +849,7 @@ class TvFeed {
                 TvItem(
                   v.subTitle ?? '专栏',
                   article: v.id,
+                  published: v.pubTime,
                   mid: v.mid,
                   cover: tvArticleCover(v.imageUrls),
                   by: '${NumUtils.numFormat(v.view ?? 0)} 阅读    ${v.reply ?? 0} 评论',
@@ -884,6 +894,7 @@ class TvFeed {
                   season: v.seasonId,
                   series: type == TvSearchTab.bangumi ? '追番' : '追剧',
                   by: v.styles ?? v.areas,
+                  published: v.pubtime,
                   badge: v.seasonTypeName,
                 ),
           ];
@@ -898,6 +909,7 @@ class TvFeed {
               bvid: keyword,
               cid: info.cid,
               by: info.owner?.name,
+              published: info.pubdate,
               mid: info.owner?.mid,
               duration: info.duration,
             ),

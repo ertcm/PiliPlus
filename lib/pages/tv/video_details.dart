@@ -532,6 +532,7 @@ class _VideoDetailsState extends State<_VideoDetails> {
             cover: video.cover,
             note: [
               ?video.by,
+              ?tvPublishedDate(video.published),
               if (video.views != null) '${video.views} 播放',
             ].join('  ·  '),
             duration: _duration(video.duration),

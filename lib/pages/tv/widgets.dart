@@ -29,24 +29,76 @@ abstract final class TvLook {
       : surface;
 }
 
-/// Allow for the section heading, grid padding and the 16:9 cover. Reveal
-/// metadata only when the whole line fits below the first row of covers.
-({double height, int lines, bool author}) tvShowcaseFit(
+/// Reserve the first title line and the byline before sizing the banner.
+({double height, int lines}) tvShowcaseFit(
   double viewport,
   double cardWidth,
 ) {
   final available = viewport - 56 - cardWidth * 9 / 16;
-  final height = math.min(viewport * .50, available - 43).clamp(188.0, 336.0);
-  final room = available - height;
+  final minimum = 18 + 36 * TvLook.font;
+  final height = math
+      .min(viewport * .50, available - minimum)
+      .clamp(114.0, 336.0);
   return (
     height: height,
-    lines: room >= 55
-        ? 2
-        : room >= 34
-        ? 1
-        : 0,
-    author: room >= 76,
+    lines: available - height >= minimum + 20 * TvLook.font ? 2 : 1,
   );
+}
+
+String? tvPublishedDate(int? seconds) {
+  if (seconds == null || seconds <= 0 || seconds > 253402300799) return null;
+  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  return date.toIso8601String().substring(0, 10);
+}
+
+class TvByline extends StatelessWidget {
+  const TvByline(
+    this.author,
+    this.published, {
+    super.key,
+    this.featured = false,
+  });
+  final String? author;
+  final int? published;
+  final bool featured;
+
+  @override
+  Widget build(BuildContext context) {
+    final style = TextStyle(
+      fontSize: featured ? 14 : 12.5,
+      height: 1.22,
+      color: featured ? Colors.white70 : TvLook.hint,
+    );
+    final name = author?.trim() ?? '';
+    return LayoutBuilder(
+      builder: (_, bounds) => Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (name.isNotEmpty)
+            Flexible(
+              child: Text(
+                name,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: style,
+              ),
+            ),
+          if (tvPublishedDate(published) case final date?) ...[
+            if (name.isNotEmpty) const SizedBox(width: 8),
+            ConstrainedBox(
+              constraints: BoxConstraints(
+                maxWidth: bounds.maxWidth * (name.isEmpty ? 1 : .56),
+              ),
+              child: FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(date, style: style, maxLines: 1),
+              ),
+            ),
+          ],
+        ],
+      ),
+    );
+  }
 }
 
 Color tvLabelAccent(BuildContext context) {

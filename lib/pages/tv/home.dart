@@ -1613,7 +1613,9 @@ class _TvHomeState extends State<TvHome> {
         final count = featured;
         final width =
             (constraints.maxWidth - 16 - (columns - 1) * 17) / columns;
-        rowExtent = words ? 59 : (posters ? width * 1.32 : width * 9 / 16) + 83;
+        rowExtent = words
+            ? 59
+            : (posters ? width * 1.32 : width * 9 / 16) + 29 + 54 * TvLook.font;
         final fit = tvShowcaseFit(constraints.maxHeight, width);
         final height = fit.height;
         gridStart = count == 0 ? 0 : height + 49;
@@ -1759,9 +1761,7 @@ class _TvHomeState extends State<TvHome> {
                             previous: i == feed.previousStart,
                             focused: focused,
                             portrait: posters,
-                            lines: onFeature && cell < columns ? fit.lines : 2,
-                            showAuthor:
-                                !onFeature || cell >= columns || fit.author,
+                            lines: count > 0 && cell < columns ? fit.lines : 2,
                           ),
                   );
                 },
@@ -1855,13 +1855,11 @@ class _Card extends StatelessWidget {
     required this.focused,
     required this.portrait,
     required this.lines,
-    required this.showAuthor,
   });
   final TvItem item;
   final bool previous;
   final bool focused, portrait;
   final int lines;
-  final bool showAuthor;
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
@@ -2015,13 +2013,7 @@ class _Card extends StatelessWidget {
             ),
           ),
         const SizedBox(height: 5),
-        if (showAuthor && item.by != null)
-          Text(
-            item.by!,
-            maxLines: 1,
-            overflow: TextOverflow.ellipsis,
-            style: TextStyle(fontSize: 12.5, color: TvLook.hint),
-          ),
+        _WorkByline(key: ValueKey(item.identity), item: item),
       ],
     );
   }

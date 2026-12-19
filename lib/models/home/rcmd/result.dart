@@ -21,6 +21,9 @@ class RcmdVideoItemAppModel extends BaseRcmdVideoItemModel {
     duration = json['player_args']?['duration'] ?? 0;
     //duration = json['cover_right_text'];
     title = json['title'];
+    pubdate = parseIntOrNull(
+      (json['pubdate'] ?? json['args']?['pubdate'])?.toString(),
+    );
     goto = json['card_goto'];
     owner = RcmdOwner.fromJson(json, goto);
     rcmdReason = json['rcmd_reason'];
