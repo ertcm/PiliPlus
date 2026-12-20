@@ -1,10 +1,10 @@
 # PiliPlus TV
 
-[![Android TV](https://img.shields.io/badge/Android_TV-7.0%2B-3DDC84)](TV.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE)
+[![Android TV](https://img.shields.io/badge/Android_TV-7.0%2B-3DDC84)](TV.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE) [![抵制 Anthropic](https://img.shields.io/badge/BOYCOTT-Anthropic-B42318?style=flat-square)](#boycott-anthropic)
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
 
-**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.2.1-17/PiliPlus-TV-2.2.1-17.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/b2161d0e6ba4191d2a18e973c97c1ae177c31c1f/PiliPlus-TV-2.2.1-17.apk) · [发布说明 2.2.1+17](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-17) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.2.1-18/PiliPlus-TV-2.2.1-18.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/ee5c6aa0cb711de95f44603dcbeff5c0b3a9c545/PiliPlus-TV-2.2.1-18.apk) · [发布说明 2.2.1+18](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-18) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
 
 首次安装请使用上方 APK。默认每天首次启动时检查更新，可在「设置 → 其它设置 → 自动检查更新」关闭。确认后才会下载。更新页显示进度，允许通知后也能在通知栏查看。校验通过后显示安装包路径，可用「安装（选择安装器）」手动选择安装器。已安装的用户可在「设置 → 其它设置 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
 
@@ -20,10 +20,10 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 | --- | --- |
 | 浏览与搜索 | 侧栏上下移动只改变高亮，确认进入栏目，再次确认当前栏目或短按菜单键刷新。长按菜单键打开快捷操作。搜索页提供屏幕键盘、联想和热搜，可把特定类型的搜索结果固定到自定义页。 |
 | 视频详情 | 在「遥控器设置 → 首页封面点击行为」选择「直接播放」或「进入详情页」。长按卡片也可选择「查看详情」，浏览简介、UP 主页、视频 TAG、评论、分 P、合集和相关推荐。 |
-| 播放 | 确认暂停或继续，左右短按调整进度，长按逐档加速，松开跳转。按下选择控制栏按钮，菜单键打开更多设置。左下角的在线人数和右上角的时钟可以独立开关。 |
-| 弹幕与互动 | 长按控制栏的「弹幕」调节行高、显示区域、字号和不透明度。支持常驻进度条、弹幕热度图、评论与回复、评论图片放大、发评反诈和空降助手。 |
+| 播放 | 确认暂停或继续，左右短按调整进度，长按逐档加速，松开跳转。按下选择控制栏按钮，菜单键打开右侧播放设置，上下选择、确认进入、返回上一级。左下角的在线人数和右上角的时钟可以独立开关。 |
+| 弹幕与互动 | 点播和直播默认使用 Android 原生弹幕，可在「设置 → 弹幕设置 → 弹幕引擎」切换为 Canvas 兼容模式。长按控制栏的「弹幕」调节行高、显示区域、字号和不透明度。支持常驻进度条、弹幕热度图、评论与回复、评论图片放大、发评反诈和空降助手。 |
 | 个性化 | 支持动态取色、19 种预设主题色、遥控器色球、字体缩放、栏目排序、遥控器快捷键和控制栏按钮排序。 |
-| 播放内核 | 默认 Media3 ExoPlayer，可切换到 mpv。遇到 AVC 花屏或切集闪退，可尝试「音视频设置 → 播放器内核 → mpv · 兼容软解」。可查看解码器和设备报告的 HDR 能力。 |
+| 播放内核 | 默认 Media3 ExoPlayer，可切换到 mpv。遇到 AVC 花屏或切集闪退，可尝试「音视频设置 → 播放器内核 → mpv · 兼容软解」。播放中可分别调整「视频编码」与「解码器」。前者列出当前画质的片源格式，后者可切换硬件优先、兼容硬解或软解。ExoPlayer 还可指定当前格式的设备解码器，初始化失败时允许自动回退，实际使用的解码器见「播放信息」。 |
 
 <details>
 <summary>查看更多实机截图</summary>
@@ -53,7 +53,7 @@ cd PiliPlus
 
 - 基于 [bggRGjQaUbCoE/PiliPlus 的 7929ad2](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 开发，沿用其 Flutter 工程、账号体系、内容接口和播放逻辑。感谢 [PiliPala](https://github.com/guozhigq/pilipala)、[PiliPalaX](https://github.com/orz12/PiliPalaX) 及历代贡献者。
 - 本分支合并并适配了 **BLBL 下游项目 [MyMaskKing/blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)** 的部分功能和源码逻辑，包括三栏搜索、遥控器焦点、影视角标识别、高赞弹幕标识和播放设置。相关逻辑按 PiliPlus 的 Flutter 与 Android 架构移植，具体对应关系见[逐项对照](BLBL_UP_AUDIT.md)。感谢 BLBL 原作者和 blbl-up 维护者。
-- 弹幕使用 [canvas_danmaku](third_party/canvas_danmaku/README.md) 的电视端修改版，保留上游 PR #20 的满轨处理。感谢 Predidit 和 PiliPlus 分支的贡献者，组件继续采用 [MIT 许可](third_party/canvas_danmaku/LICENSE)。
+- 滚动和固定弹幕由 [Android 原生引擎](android/app/src/main/kotlin/com/example/piliplus/TvDanmaku.kt) 绘制，设计参考了 blbl-up 和 [MyBili](https://github.com/chenyyoung/bilibili-MyTVB)。高级弹幕和兼容模式使用 [canvas_danmaku](third_party/canvas_danmaku/README.md) 的电视端修改版，保留上游 PR #20 的满轨处理。感谢 Predidit 和 PiliPlus 分支的贡献者，组件继续采用 [MIT 许可](third_party/canvas_danmaku/LICENSE)。
 - 感谢 [media-kit](https://github.com/media-kit/media-kit) 和 [AndroidX Media3](https://github.com/androidx/media) 提供播放能力。
 
 ## 反馈与许可
@@ -61,3 +61,18 @@ cd PiliPlus
 反馈电视版问题时，请注明分支、版本、电视或盒子型号、Android 版本、播放器内核和复现步骤。请勿公开账号凭据、登录二维码或未经脱敏的日志。电视版问题请在本 Fork 讨论，避免打扰上游维护者。
 
 本项目与哔哩哔哩及上述项目的官方团队无隶属关系。电视版沿用 PiliPlus 的 [GNU GPL v3.0](LICENSE)。原作者的版权声明和贡献历史保留，第三方组件遵循各自的许可。截图中的视频、封面及商标归各自权利人所有。
+
+## 抵制 Anthropic <a id="boycott-anthropic"></a>
+
+本分支公开谴责 Anthropic，抵制其产品与服务。我们反对未经作者许可将创作者的劳动成果用于商业模型训练或评测，要求 Anthropic 尊重作者对作品用途的选择，公开数据来源并提供有效的退出机制。
+
+这一立场仅代表本分支维护者。PiliPlus 上游、blbl-up 及其他贡献者各自独立。
+
+### 独立作品授权
+
+以下由本分支独立创作、可单独使用的文件采用 [MIT + NO CLAUDE 1.0（MITNC）](LICENSE-MITNC)，许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
+
+- 独立工具包括 [弹幕运动分析](tool/tv_danmaku_motion.py)、[帧时间统计](tool/tv_frame_stats.dart)、[本地模拟服务](tool/tv_block_fixture.py) 和 [APK 校验](tool/verify_tv_apk.ps1)。
+- 原创宣传素材包括 [电视版介绍](docs/promo/README.md) 和 [宣传横幅](docs/promo/tv.svg)。
+
+此项授权仅覆盖上述文件。应用源码和 APK 仍遵循 GPL-3.0，第三方代码、截图中的内容及商标不在此授权范围内。独立文件再分发时请随附完整的 LICENSE-MITNC。

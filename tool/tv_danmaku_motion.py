@@ -1,3 +1,5 @@
+# Copyright (c) 2026 ertcm
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
 """Measure one visible moving comment in a short Android screen recording.
 
 Requires numpy, ffmpeg and ffprobe. Select a distinctive line with a sharp

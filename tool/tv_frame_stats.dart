@@ -1,3 +1,5 @@
+// Copyright (c) 2026 ertcm
+// SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
 // Summarize one or more TVFrameBench runs, ignoring unrelated logcat lines.
 // Run with the Dart SDK. No Flutter engine or third-party packages are needed.
 import 'dart:convert';

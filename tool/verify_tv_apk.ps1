@@ -1,3 +1,5 @@
+# Copyright (c) 2026 ertcm
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
 # Check the merged, signed universal TV package. Dependencies can silently
 # introduce device requirements that aren't visible in our source manifest.
 [CmdletBinding()]

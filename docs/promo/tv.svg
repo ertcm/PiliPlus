@@ -1,0 +1,16 @@
+<!-- Copyright (c) 2026 ertcm | SPDX-License-Identifier: LicenseRef-MITNC-1.0 | ../../LICENSE-MITNC -->
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="480" viewBox="0 0 1200 480" role="img" aria-labelledby="title">
+<title id="title">PiliPlus TV · 用遥控器，选好下一集</title>
+<rect width="1200" height="480" rx="32" fill="#231b19"/>
+<g font-family="Arial, Microsoft YaHei, sans-serif" fill="#fff4e9">
+<text x="78" y="111" font-size="23" letter-spacing="6" fill="#e1b99f">ANDROID TV</text>
+<text x="72" y="223" font-size="92" font-weight="700">PiliPlus TV</text>
+<text x="78" y="311" font-size="42" font-weight="bold">用遥控器，选好下一集</text>
+<text x="80" y="397" font-size="25" fill="#e1b99f">原生弹幕　 /　 播放中切换解码器</text>
+</g>
+<g transform="translate(736 90)" fill="none" stroke="#e1b99f" stroke-width="10">
+<rect width="380" height="258" rx="24"/><path d="M55 298l37-40m233 40-37-40"/>
+<path d="M156 76v106l90-53z" fill="#e1b99f" stroke-linejoin="round"/>
+</g>
+<g transform="translate(1000 221) rotate(16)"><rect width="95" height="193" rx="42" fill="#e1b99f"/><circle cx="47" cy="54" r="32" fill="#231b19"/><circle cx="47" cy="54" r="13" fill="#e1b99f"/><path stroke="#231b19" stroke-width="9" stroke-linecap="round" d="M29 115h36m-36 22h36"/></g>
+</svg>

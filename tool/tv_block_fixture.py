@@ -1,3 +1,5 @@
+# Copyright (c) 2026 ertcm
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
 """Local-only integration fixture. Run with adb reverse tcp:18764 tcp:18764.
 
 Set the TV server to http://127.0.0.1:18764 and restore the default after

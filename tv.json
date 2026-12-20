@@ -1,9 +1,9 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 17,
-  "size": 74835799,
+  "versionCode": 18,
+  "size": 74879979,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/b2161d0e6ba4191d2a18e973c97c1ae177c31c1f/PiliPlus-TV-2.2.1-17.apk",
-  "sha256": "026559dcba22cf5b224c99784e8d3124eba8209ac411f60dc529621a09339834",
-  "notes": "修复来回切换侧栏栏目时重复加载的问题，保留上次的标签、列表、焦点和滚动位置。再次确认当前栏目或短按菜单键刷新。直播刷新时保留原列表，失败时仍可继续浏览。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/ee5c6aa0cb711de95f44603dcbeff5c0b3a9c545/PiliPlus-TV-2.2.1-18.apk",
+  "sha256": "00b3db9f40fa653519f7cf5be57582a444af84cee82d2b86a36a5fc88690e27d",
+  "notes": "新增 Android 原生弹幕，取消弹幕对播放控件的避让。播放设置改为右侧单列，支持播放中切换视频编码和解码器、调整字幕与音频平衡。空降助手保留原有操作。"
 }
