@@ -1,9 +1,9 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 15,
-  "size": 74011627,
+  "versionCode": 16,
+  "size": 74819343,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/d08dfd9b97e284d7bdf68c87c756eda31cff16f8/PiliPlus-TV-2.2.1-15.apk",
-  "sha256": "804362d5761546f00d7a6d25ba7f0aa75623b3badc4ffb2367e7524f5927d192",
-  "notes": "首页精选和首行视频显示作者与发布日期，热门、排行榜、搜索、动态、收藏等列表补充发布时间。新版更新页支持下载进度、通知栏进度、取消和重试。下载校验通过后显示安装包路径，自动打开安装器，也可手动选择安装器。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/93b66c008776e2e7d91717a7107d6e768c9f40e3/PiliPlus-TV-2.2.1-16.apk",
+  "sha256": "3bd3aed44aaf7cb5334b48d23f50d954dc64bf54529bb04c2645ddee69a03690",
+  "notes": "侧栏移动焦点不再刷新，首页封面可选直接播放或进入详情。默认 ExoPlayer，新增 mpv 兼容软解。优化弹幕、长视频快进和暂停重载，修正楼中楼回复逻辑。改进播放队列、离线缓存和更新下载，修复部分电视的竖屏兼容要求。"
 }
