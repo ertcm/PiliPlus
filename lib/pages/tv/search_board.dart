@@ -9,6 +9,14 @@ class TvSearchPosition {
   static const keys = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ1234567890';
   int column = 0, key = 0, middle = 0, hot = 0;
   String query = '';
+  Future<List<String>>? _discover, _trending;
+  (String, Future<List<String>>)? _suggestion;
+
+  void invalidate() {
+    _discover = _trending = null;
+    _suggestion = null;
+  }
+
   int get cursor => column == 0
       ? key
       : column == 1
@@ -166,6 +174,10 @@ class TvSearchBoardState extends State<TvSearchBoard> {
   void didUpdateWidget(TvSearchBoard oldWidget) {
     super.didUpdateWidget(oldWidget);
     if (oldWidget.position != widget.position) {
+      loading = true;
+      discover = [];
+      trending = [];
+      _load();
       _suggest();
       _reveal();
     }
@@ -190,6 +202,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
 
   void refresh() {
     if (loading) return;
+    p.invalidate();
     setState(() {
       loading = true;
       _suggest(keep: true);
@@ -200,7 +213,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
   int _request = 0;
   Future<void> _readDiscover(int id) async {
     try {
-      final result = await widget.discover();
+      final result = await (p._discover ??= widget.discover());
       if (mounted && id == _request) discover = result;
     } catch (_) {
       // A failed refresh keeps the last usable list.
@@ -217,7 +230,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
     _discoverBusy = true;
     unawaited(_readDiscover(id));
     try {
-      final result = await widget.trending();
+      final result = await (p._trending ??= widget.trending());
       if (mounted && id == _request) trending = result;
     } catch (_) {
     } finally {
@@ -238,7 +251,10 @@ class TvSearchBoardState extends State<TvSearchBoard> {
     debounce = Timer(const Duration(milliseconds: 260), () async {
       bool current() => mounted && revision == id && term == p.query;
       try {
-        final result = await widget.suggest(term);
+        if (p._suggestion?.$1 != term) {
+          p._suggestion = (term, widget.suggest(term));
+        }
+        final result = await p._suggestion!.$2;
         if (current()) suggest = result;
       } catch (_) {
       } finally {
@@ -314,10 +330,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
         i == matches.words.length) {
       _clear(null);
     } else if (col == 2 && trending.isEmpty) {
-      if (!loading) {
-        setState(() => loading = true);
-        _load();
-      }
+      refresh();
     } else {
       final words = matches?.words ?? trending;
       if (i < 0 || i >= words.length) {

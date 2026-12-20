@@ -566,8 +566,18 @@ extension _Settings on _TvHomeState {
       (v) => v.title,
       (v) => GStorage.setting.put(SettingBoxKey.followOrderType, v.index),
     ),
-    _switch('搜索建议', Pref.searchSuggestion, SettingBoxKey.searchSuggestion),
-    _switch('搜索发现', Pref.enableSearchRcmd, SettingBoxKey.enableSearchRcmd),
+    _switch(
+      '搜索建议',
+      Pref.searchSuggestion,
+      SettingBoxKey.searchSuggestion,
+      onChanged: (_) => searchPos.invalidate(),
+    ),
+    _switch(
+      '搜索发现',
+      Pref.enableSearchRcmd,
+      SettingBoxKey.enableSearchRcmd,
+      onChanged: (_) => searchPos.invalidate(),
+    ),
     _switch(
       '记录搜索历史',
       Pref.recordSearchHistory,

@@ -6,12 +6,23 @@ extension _TvHistory on _TvHomeState {
   // focus between side-rail items does not mark history as dirty.
   void _historyChanged(TvHistoryChange event) {
     if (!mounted ||
-        feed.channel != Channel.mine ||
-        feed.historyOwner.mid != event.uid ||
-        !feed.historyOwner.isLogin ||
-        !identical(feed.historyOwner, Accounts.heartbeat) ||
+        Accounts.heartbeat.mid != event.uid ||
+        !Accounts.heartbeat.isLogin ||
         Pref.historyPause ||
         TvPrivacy.current.anonymousHistory) {
+      return;
+    }
+    _railPages.removeWhere((_, page) {
+      final saved = page.feed;
+      if (saved.channel != Channel.mine ||
+          !identical(saved.historyOwner, Accounts.heartbeat)) {
+        return false;
+      }
+      if (saved.tab == 1) saved.applyLaterProgress(event);
+      return saved.tab == 0;
+    });
+    if (feed.channel != Channel.mine ||
+        !identical(feed.historyOwner, Accounts.heartbeat)) {
       return;
     }
     if (feed.tab == 1) {

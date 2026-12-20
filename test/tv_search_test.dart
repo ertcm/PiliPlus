@@ -217,6 +217,50 @@ void main() {
   );
 
   testWidgets(
+    'remounting search reuses pending and completed requests until refresh',
+    (tester) async {
+      final p = TvSearchPosition()..query = 'TV';
+      final board = GlobalKey<TvSearchBoardState>();
+      final pending = Completer<List<String>>();
+      int hot = 0, discover = 0, suggestions = 0;
+      Widget page() => MaterialApp(
+        home: Scaffold(
+          body: TvStage(
+            child: TvSearchBoard(
+              key: board,
+              position: p,
+              active: true,
+              search: (_) {},
+              input: () {},
+              history: () => [],
+              clear: (_) async {},
+              exit: () {},
+              suggest: (word) async => ['$word-${++suggestions}'],
+              trending: () =>
+                  ++hot == 1 ? pending.future : Future.value(['新热搜']),
+              discover: () async => ['发现${++discover}'],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(page());
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpWidget(const SizedBox.shrink());
+      await tester.pumpWidget(page());
+      await tester.pump(const Duration(milliseconds: 300));
+      pending.complete(['原热搜']);
+      await tester.pumpAndSettle();
+      expect((hot, discover, suggestions), (1, 1, 1));
+      expect(find.text('原热搜'), findsWidgets);
+      board.currentState!.refresh();
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect((hot, discover, suggestions), (2, 2, 2));
+      expect(find.text('新热搜'), findsWidgets);
+    },
+  );
+
+  testWidgets(
     'a refreshed hot list keeps the focus visible without another key',
     (tester) async {
       final p = TvSearchPosition()

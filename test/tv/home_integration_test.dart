@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/http/api.dart';
@@ -33,6 +34,7 @@ import 'package:path/path.dart' as path;
 
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
+  Completer<void>? liveGate;
   late Directory scratch;
   final calls = <String>[];
   String title(int i) => '第 $i 项 在遥控器上查看较长的推荐标题以及作者和发布日期';
@@ -59,12 +61,35 @@ void main() {
     Request.dio.interceptors.insert(
       0,
       InterceptorsWrapper(
-        onRequest: (options, handler) {
+        onRequest: (options, handler) async {
           calls.add(options.path);
+          if (options.path == Api.liveFeedIndex && liveGate != null) {
+            await liveGate!.future;
+          }
           if (options.path == Api.mediaList) {
             queries.add(options.queryParameters);
           }
           final data = switch (options.path) {
+            Api.liveFeedIndex => {
+              'code': 0,
+              'data': {
+                'has_more': 0,
+                'card_list': [
+                  for (int i = 1; i <= 32; i++)
+                    {
+                      'card_type': 'small_card_v1',
+                      'card_data': {
+                        'small_card_v1': {
+                          'roomid': 1000 + i,
+                          'uid': 2000 + i,
+                          'title': 'room-$i',
+                          'uname': 'host-$i',
+                        },
+                      },
+                    },
+                ],
+              },
+            },
             Api.recommendListWeb => {
               'code': 0,
               'data': {
@@ -789,6 +814,148 @@ void main() {
       expect(GStorage.setting.containsKey(position), isFalse);
       expect(GStorage.setting.containsKey('tv.queue.another'), isTrue);
       expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'returning to live restores the grid until OK on live or menu refreshes it',
+    (tester) async {
+      await tester.runAsync(
+        () => GStorage.setting.put('tv.start', Channel.home.index),
+      );
+      addTearDown(
+        () => GStorage.setting.put('tv.start', Channel.settings.index),
+      );
+      const left = LogicalKeyboardKey.arrowLeft;
+      const down = LogicalKeyboardKey.arrowDown;
+      const up = LogicalKeyboardKey.arrowUp;
+      const ok = LogicalKeyboardKey.enter;
+      const menu = LogicalKeyboardKey.contextMenu;
+      Future<void> keys(List<LogicalKeyboardKey> events) async {
+        for (final key in events) {
+          await press(tester, key);
+        }
+      }
+
+      int count(String path) => calls.where((v) => v == path).length;
+      double offset() => tester
+          .state<ScrollableState>(
+            find
+                .descendant(
+                  of: find.byType(CustomScrollView),
+                  matching: find.byType(Scrollable),
+                )
+                .first,
+          )
+          .position
+          .pixels;
+
+      calls.clear();
+      await mount(tester, const TvHome());
+      expect(count(Api.recommendListWeb), 1);
+      await keys([left, down, down, down]);
+      expect(count(Api.liveFeedIndex), 0);
+      await keys([ok]);
+      expect(count(Api.liveFeedIndex), 1);
+      expect(find.text('room-1'), findsWidgets);
+      await keys([down, down, down]);
+      final saved = offset();
+      expect(saved, greaterThan(0));
+      await keys([left, up, up, up, ok]);
+      expect(count(Api.recommendListWeb), 1);
+      expect(offset(), 0);
+      await keys([left, down, down, down, ok]);
+      expect(count(Api.liveFeedIndex), 1);
+      expect(offset(), saved);
+      await keys([left]);
+      final grid = tester.element(find.byType(CustomScrollView));
+      final refresh = liveGate = Completer<void>();
+      addTearDown(() {
+        if (!refresh.isCompleted) refresh.complete();
+        liveGate = null;
+      });
+      for (final key in [ok, menu]) {
+        await tester.sendKeyEvent(key);
+        await tester.pump(const Duration(milliseconds: 300));
+        await tester.pump();
+        expect(offset(), saved);
+        expect(tester.element(find.byType(CustomScrollView)), same(grid));
+      }
+      expect(count(Api.liveFeedIndex), 2);
+      refresh.complete();
+      liveGate = null;
+      await tester.pumpAndSettle();
+      expect(tester.element(find.byType(CustomScrollView)), same(grid));
+      expect(offset(), 0);
+      await keys([left, up, up, up, ok, left, down, down, down, menu]);
+      expect(count(Api.liveFeedIndex), 3);
+      expect(count(Api.recommendListWeb), 1);
+      final background = liveGate = Completer<void>();
+      await tester.sendKeyEvent(menu);
+      await tester.pump(const Duration(milliseconds: 250));
+      await tester.pump();
+      expect(count(Api.liveFeedIndex), 4);
+      for (final key in [up, up, up, ok]) {
+        await tester.sendKeyEvent(key);
+        await tester.pump(const Duration(milliseconds: 250));
+      }
+      background.complete();
+      liveGate = null;
+      await tester.pumpAndSettle();
+      expect(count(Api.recommendListWeb), 1);
+      await keys([left, down, down, down, ok]);
+      expect(find.text('room-1'), findsWidgets);
+      expect(count(Api.liveFeedIndex), 4);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'a pending live request survives switching away and back',
+    (tester) async {
+      await tester.runAsync(
+        () => GStorage.setting.put('tv.start', Channel.home.index),
+      );
+      final gate = liveGate = Completer<void>();
+      addTearDown(() {
+        if (!gate.isCompleted) gate.complete();
+        liveGate = null;
+        return GStorage.setting.put('tv.start', Channel.settings.index);
+      });
+      const left = LogicalKeyboardKey.arrowLeft;
+      const down = LogicalKeyboardKey.arrowDown;
+      const up = LogicalKeyboardKey.arrowUp;
+      const ok = LogicalKeyboardKey.enter;
+      const menu = LogicalKeyboardKey.contextMenu;
+      calls.clear();
+      await mount(tester, const TvHome());
+      for (final key in [
+        left,
+        down,
+        down,
+        down,
+        menu,
+        up,
+        up,
+        up,
+        ok,
+        left,
+        down,
+        down,
+        down,
+        ok,
+      ]) {
+        await tester.sendKeyEvent(key);
+        await tester.pump(const Duration(milliseconds: 250));
+        await tester.pump();
+      }
+      expect(calls.where((v) => v == Api.liveFeedIndex), hasLength(1));
+      expect(calls.where((v) => v == Api.recommendListWeb), hasLength(1));
+      gate.complete();
+      await tester.pumpAndSettle();
+      expect(find.text('room-1'), findsWidgets);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
