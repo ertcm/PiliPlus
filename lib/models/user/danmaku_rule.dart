@@ -15,20 +15,29 @@ class RuleFilter {
         count ?? dmFilterString.length + dmRegExp.length + dmUid.length;
   }
 
+  static String cacheKey(int owner) => 'tv.dmShield.$owner';
+
+  static RegExp? parsePattern(String raw, {bool wrapped = true}) {
+    final source = wrapped ? _regExp.matchAsPrefix(raw)?.group(1) ?? raw : raw;
+    if (source.isEmpty) return null;
+    try {
+      return RegExp(source, caseSensitive: false);
+    } on FormatException {
+      return null;
+    }
+  }
+
   RuleFilter.fromRuleTypeEntries(List<List<SimpleRule>> rules) {
-    dmFilterString = rules[0].map((e) => e.filter).toList();
-
-    dmRegExp = rules[1]
-        .map(
-          (e) => RegExp(
-            _regExp.matchAsPrefix(e.filter)?.group(1) ?? e.filter,
-            caseSensitive: false,
-          ),
-        )
+    dmFilterString = rules[0]
+        .map((e) => e.filter)
+        .where((s) => s.isNotEmpty)
+        .toSet()
         .toList();
-
-    dmUid = rules[2].map((e) => e.filter).toSet();
-
+    dmRegExp = rules[1]
+        .map((e) => parsePattern(e.filter))
+        .whereType<RegExp>()
+        .toList();
+    dmUid = rules[2].map((e) => e.filter).where((s) => s.isNotEmpty).toSet();
     count = dmFilterString.length + dmRegExp.length + dmUid.length;
   }
 

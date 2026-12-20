@@ -1,6 +1,5 @@
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
 
 class SegmentItemModel {
   String? cid;
@@ -74,15 +73,48 @@ class SegmentItemModel {
         votes: int.tryParse(json['votes'].toString()),
       );
 
-  static List<SegmentItemModel>? fromCache(dynamic segments) {
-    if (segments == null) return null;
-    try {
-      return (segments as List?)
-          ?.map((e) => SegmentItemModel.fromNormalizedJson(e))
-          .toList();
-    } catch (_) {
-      if (kDebugMode) rethrow;
+  /// Network times are seconds. Downloaded marks already use milliseconds.
+  /// Decode each row in isolation so one obsolete row can't disable all skips.
+  static List<SegmentItemModel> decodeList(
+    List rows, {
+    int? cid,
+    bool cached = false,
+  }) {
+    final result = <SegmentItemModel>[];
+    final seen = <String>{};
+    for (final row in rows) {
+      if (row is! Map) continue;
+      if (cid != null &&
+          row['cid'] != null &&
+          row['cid'].toString() != cid.toString()) {
+        continue;
+      }
+      try {
+        final map = row is Map<String, dynamic>
+            ? row
+            : Map<String, dynamic>.from(row);
+        final item = cached
+            ? SegmentItemModel.fromNormalizedJson(map)
+            : SegmentItemModel.fromJson(map);
+        if (item.segment.length != 2 ||
+            item.segment.first < 0 ||
+            item.segment.last < item.segment.first) {
+          continue;
+        }
+        if (!SegmentType.values.any((type) => type.name == item.category)) {
+          continue;
+        }
+        item.uuid = item.uuid.trim();
+        // Built-in episode clips don't have a community identifier.
+        if (item.uuid.isNotEmpty && !seen.add(item.uuid)) continue;
+        result.add(item);
+      } catch (_) {
+        // Invalid or truncated row. Other marks can still be used.
+      }
     }
-    return null;
+    return result;
   }
+
+  static List<SegmentItemModel>? fromCache(dynamic rows) =>
+      rows is List ? decodeList(rows, cached: true) : null;
 }

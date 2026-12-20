@@ -195,6 +195,13 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   }
 
   void positionListener(Duration position) {
+    if (PlatformUtils.isTV &&
+        (!isShowing ||
+            plPlayerController?.cid != videoDetailController.cid.value ||
+            position == Duration.zero &&
+                plPlayerController?.acceptZero != true)) {
+      return;
+    }
     videoDetailController.playedTime = position;
     if (PlatformUtils.isTV) {
       final source = videoDetailController;
@@ -216,6 +223,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final isResume = state == .resumed;
     final ctr = videoDetailController.plPlayerController..visible = isResume;
     if (isResume) {
+      if (PlatformUtils.isTV) _tvPlayerKey.currentState?.resumeCompletion();
       if (!ctr.showDanmaku) {
         introController.startTimer();
         ctr.showDanmaku = true;
@@ -263,52 +271,58 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     if (status.isCompleted) {
       if (PlatformUtils.isTV &&
           !shutdownTimerService.isWaiting &&
-          _tvPlayerKey.currentState?.handleCompletion() == true) {
+          _tvPlayerKey.currentState?.handleCompletion(_finishPlayback) ==
+              true) {
         return;
       }
-      try {
-        if (videoDetailController
-                .steinEdgeInfo
-                ?.edges
-                ?.questions
-                ?.firstOrNull
-                ?.choices
-                ?.isNotEmpty ==
-            true) {
-          videoDetailController.showSteinEdgeInfo.value = true;
-          return;
-        }
-      } catch (_) {}
+      _finishPlayback();
+    }
+  }
 
-      bool exitFlag = true;
-
-      /// 顺序播放 列表循环
-      if (shutdownTimerService.isWaiting) {
-        shutdownTimerService.handleWaiting();
-      } else {
-        switch (plPlayerController!.playRepeat) {
-          case PlayRepeat.singleCycle:
-            exitFlag = false;
-            plPlayerController!.play(repeat: true);
-          case PlayRepeat.listOrder:
-          case PlayRepeat.listCycle:
-          case PlayRepeat.autoPlayRelated:
-            exitFlag = !introController.nextPlay();
-          case PlayRepeat.pause:
-        }
+  void _finishPlayback() {
+    if (!mounted || (PlatformUtils.isTV && !isShowing)) return;
+    try {
+      if (videoDetailController
+              .steinEdgeInfo
+              ?.edges
+              ?.questions
+              ?.firstOrNull
+              ?.choices
+              ?.isNotEmpty ==
+          true) {
+        videoDetailController.showSteinEdgeInfo.value = true;
+        return;
       }
+    } catch (_) {}
 
-      if (exitFlag) {
-        if (autoExitFullscreen) {
-          plPlayerController!.triggerFullScreen(status: false);
-          if (plPlayerController!.controlsLock.value) {
-            plPlayerController!.onLockControl(false);
-          }
-        } else {
-          if (plPlayerController!.controlsLock.value &&
-              (!Platform.isAndroid || !AndroidHelper.isPipMode)) {
-            plPlayerController!.onLockControl(false);
-          }
+    bool exitFlag = true;
+
+    /// 顺序播放 列表循环
+    if (shutdownTimerService.isWaiting) {
+      shutdownTimerService.handleWaiting();
+    } else {
+      switch (plPlayerController!.playRepeat) {
+        case PlayRepeat.singleCycle:
+          exitFlag = false;
+          plPlayerController!.play(repeat: true);
+        case PlayRepeat.listOrder:
+        case PlayRepeat.listCycle:
+        case PlayRepeat.autoPlayRelated:
+          exitFlag = !introController.nextPlay();
+        case PlayRepeat.pause:
+      }
+    }
+
+    if (exitFlag) {
+      if (autoExitFullscreen) {
+        plPlayerController!.triggerFullScreen(status: false);
+        if (plPlayerController!.controlsLock.value) {
+          plPlayerController!.onLockControl(false);
+        }
+      } else {
+        if (plPlayerController!.controlsLock.value &&
+            (!Platform.isAndroid || !AndroidHelper.isPipMode)) {
+          plPlayerController!.onLockControl(false);
         }
       }
     }
@@ -399,7 +413,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
   void didPushNext() {
     super.didPushNext();
     isShowing = false;
-
+    if (PlatformUtils.isTV) videoDetailController.coverTvPlayer();
     removeObserverMobile(this);
 
     if (Platform.isAndroid && !videoDetailController.setSystemBrightness) {
@@ -419,9 +433,11 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     if (plPlayerController != null) {
       if (PlatformUtils.isTV &&
           plPlayerController!.cid == videoDetailController.cid.value) {
-        videoDetailController.playedTime =
-            plPlayerController!.videoPlayerController?.state.position ??
-            videoDetailController.playedTime;
+        final pos = plPlayerController!.videoPlayerController?.state.position;
+        if (pos != null &&
+            (pos != Duration.zero || plPlayerController!.acceptZero)) {
+          videoDetailController.playedTime = pos;
+        }
       }
       videoDetailController.makeHeartBeat();
       plPlayerController!
@@ -441,7 +457,7 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     }
 
     isShowing = true;
-
+    videoDetailController.tvCovered = false;
     addObserverMobile(this);
 
     plPlayerController?.isLive = false;
@@ -480,15 +496,24 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
     final source = _coveredSource;
     _coveredSource = null;
     if (source != null &&
+        (videoDetailController.isFileSource ||
+            videoDetailController.videoUrl != null) &&
         identical(source, plPlayerController?.dataSource) &&
         plPlayerController?.videoPlayerController != null &&
         videoDetailController.autoPlay) {
       videoDetailController
         ..videoState.value = true
-        ..initSkip();
+        ..initSkip()
+        ..ensurePlayInfo();
       if (videoDetailController.playerStatus?.isPlaying == true) {
         plPlayerController!.play();
       }
+      return;
+    }
+    if (PlatformUtils.isTV &&
+        !videoDetailController.isFileSource &&
+        videoDetailController.videoUrl == null) {
+      if (videoDetailController.autoPlay) videoDetailController.queryVideoUrl();
       return;
     }
     if (videoDetailController.autoPlay) {

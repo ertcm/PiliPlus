@@ -39,6 +39,7 @@ abstract final class SponsorBlock {
     Map<String, dynamic>? queryParameters,
     Object? data,
     bool post = false,
+    CancelToken? cancelToken,
   }) async {
     try {
       final res = await _client.request<dynamic>(
@@ -46,6 +47,7 @@ abstract final class SponsorBlock {
         queryParameters: queryParameters,
         data: data,
         options: Options(method: post ? 'POST' : 'GET'),
+        cancelToken: cancelToken,
       );
       if (res.data case final String text) {
         final trimmed = text.trim();
@@ -88,9 +90,11 @@ abstract final class SponsorBlock {
   static Future<LoadingState<List<SegmentItemModel>>> getSkipSegments({
     required String bvid,
     required int cid,
+    CancelToken? cancelToken,
   }) async {
     final res = await _request(
       _api(SponsorBlockApi.skipSegments),
+      cancelToken: cancelToken,
       queryParameters: {
         'videoID': bvid,
         'cid': cid,
@@ -99,21 +103,8 @@ abstract final class SponsorBlock {
 
     if (res.statusCode == 200) {
       if (res.data case final List list) {
-        final items = <SegmentItemModel>[];
-        for (final row in list) {
-          if (row is! Map<String, dynamic>) continue;
-          if (row['cid'] != null && row['cid'].toString() != cid.toString()) {
-            continue;
-          }
-          try {
-            final item = SegmentItemModel.fromJson(row);
-            if (item.segment.length == 2 && item.segment.first >= 0) {
-              items.add(item);
-            }
-          } catch (_) {
-            // A malformed community entry must not discard other valid marks.
-          }
-        }
+        final items = SegmentItemModel.decodeList(list, cid: cid);
+        if (list.isNotEmpty && items.isEmpty) return const Error('未收到本分集的有效片段');
         return Success(items);
       }
     }
@@ -153,7 +144,7 @@ abstract final class SponsorBlock {
       _api(SponsorBlockApi.uptimeStatus),
     );
     if (res.statusCode == 200 &&
-        num.tryParse(res.data.toString().trim()) != null) {
+        (num.tryParse(res.data.toString().trim())?.isFinite ?? false)) {
       return const Success(null);
     }
     return getErrMsg(res);
@@ -214,16 +205,17 @@ abstract final class SponsorBlock {
       // Some compatible servers acknowledge each submission with just its UUID.
       if (list.length != segments.length) return const Error('返回数量不符，请刷新片段后核对');
       final saved = <SegmentItemModel>[];
+      final ids = <String>{};
       for (final (i, source) in segments.indexed) {
         final row = list[i];
         final uuid = row is Map ? row['UUID'] : row;
-        if (uuid is! String || uuid.isEmpty) {
-          return const Error('缺少片段编号，请刷新片段后核对');
+        if (uuid is! String || uuid.trim().isEmpty || !ids.add(uuid.trim())) {
+          return const Error('片段编号缺失或重复，请刷新片段后核对');
         }
         saved.add(
           SegmentItemModel(
             cid: cid.toString(),
-            uuid: uuid,
+            uuid: uuid.trim(),
             category: source.category.name,
             actionType: source.actionType.name,
             segment: [
@@ -262,8 +254,9 @@ abstract final class SponsorBlock {
 
     if (res.statusCode == 200) {
       if (res.data case final Map<String, dynamic> data) {
-        if (data['ytbID'] case String ytbId) {
-          return Success(ytbId);
+        if (data['ytbID'] case String ytbId
+            when RegExp(r'^[a-zA-Z0-9_-]{11}$').hasMatch(ytbId.trim())) {
+          return Success(ytbId.trim());
         }
       }
     }
@@ -290,8 +283,8 @@ abstract final class SponsorBlock {
 
     if (res.statusCode == 200) {
       if (res.data case final Map<String, dynamic> data) {
-        if (data['UUID'] case String uuid) {
-          return Success(uuid);
+        if (data['UUID'] case String uuid when uuid.trim().isNotEmpty) {
+          return Success(uuid.trim());
         }
       }
     }

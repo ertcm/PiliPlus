@@ -47,32 +47,53 @@ extension _TvNetwork on _TvHomeState {
           : '',
       validate: (s) {
         if (s.isEmpty) return null;
-        final parts = s.split(':');
-        final port = int.tryParse(parts.last) ?? 0;
-        return parts.length == 2 &&
-                port > 0 &&
-                port <= 65535 &&
-                RegExp(r'^[a-zA-Z0-9._-]+$').hasMatch(parts.first)
-            ? null
-            : '请输入主机和端口，如 192.168.1.100:8080';
+        return tvParseProxy(s) != null ? null : '请输入主机和端口，如 192.168.1.100:8080';
       },
     );
     if (raw == null || !mounted) return;
-    if (raw.isNotEmpty &&
-        !await tvConfirm(
-          context,
-          '启用代理',
-          '重启后网络请求将经过 $raw。请仅使用可信代理。',
-          accept: '保存',
-        )) {
-      return;
+    final target = tvParseProxy(raw);
+    bool media = false;
+    if (raw.isNotEmpty) {
+      if (target == null) return;
+      final choice = await showDialog<int>(
+        context: context,
+        builder: (_) => TvCommentReader(
+          title: '选择代理范围',
+          content:
+              '重启后生效。请只使用可信代理。\n\n接口和测速将经过 ${target.host}:${target.port}。\n选择「同时代理播放」还会代理在线视频和直播，使用 ExoPlayer。关闭后恢复原内核偏好。',
+          actions: const ['取消', '仅接口和测速', '同时代理播放'],
+        ),
+      );
+      if (!mounted || choice == null || choice == 0) return;
+      if (!await tvAllowLocalEndpoint(context, target.host) || !mounted) return;
+      media = choice == 2;
     }
     await GStorage.setting.putAll({
-      SettingBoxKey.enableSystemProxy: raw.isNotEmpty,
-      SettingBoxKey.systemProxyHost: raw.split(':').first,
-      SettingBoxKey.systemProxyPort: raw.split(':').last,
+      SettingBoxKey.enableSystemProxy: target != null,
+      SettingBoxKey.systemProxyHost: target?.host ?? '',
+      SettingBoxKey.systemProxyPort: target?.port.toString() ?? '',
+      'tv.proxyMedia': media,
     });
-    if (mounted) _refreshOptions();
+    if (mounted) {
+      _refreshOptions();
+      if (tvActiveNetwork != tvConfiguredNetwork) {
+        SmartDialog.showToast('请重启应用使网络设置生效');
+      }
+    }
+  }
+
+  String get _proxyLabel {
+    final config = tvConfiguredNetwork;
+    final pending =
+        config.proxy != tvActiveNetwork.proxy ||
+        config.media != tvActiveNetwork.media;
+    final target = config.proxy;
+    final label = target == null
+        ? Pref.enableSystemProxy
+              ? '地址无效，请重新设置'
+              : '已关闭'
+        : '${target.host}:${target.port} · ${config.media ? '含播放' : '接口和测速'}';
+    return pending ? '$label · 重启生效' : label;
   }
 
   List<_Option> get _networkOptions => [
@@ -104,7 +125,12 @@ extension _TvNetwork on _TvHomeState {
             !await tvConfirm(
               context,
               'CDN 测速',
-              '依次下载同一视频的片段，每个节点最多取 2 MB 测速。返回时停止。测速结果仅代表当前网络和样本。',
+              '依次下载同一视频的片段，每个节点最多取 2 MB 测速。返回时停止。测速结果仅代表当前网络和样本。'
+                  '${tvActiveNetwork.proxy == null
+                      ? ''
+                      : tvActiveNetwork.media
+                      ? '\n测速与播放均经过应用代理。'
+                      : '\n测速经过应用代理，播放未使用此代理。'}',
               accept: '开始测速',
             )) {
           return;
@@ -154,11 +180,17 @@ extension _TvNetwork on _TvHomeState {
     ),
     (
       label: '系统代理',
-      value: Pref.enableSystemProxy
-          ? '${Pref.systemProxyHost}:${Pref.systemProxyPort}'
-          : '已关闭',
+      value: _proxyLabel,
       action: _proxy,
     ),
+    if (tvRequiresLocalNetworkPermission)
+      (
+        label: '局域网访问权限',
+        value: '本地代理或自建服务',
+        action: () async {
+          await tvAllowLocalEndpoint(context, null);
+        },
+      ),
     _limit('缓冲大小', SettingBoxKey.bufferSize, Pref.bufferSize, 'MB', 1, 256),
     _limit('缓冲时长', SettingBoxKey.bufferSec, Pref.bufferSec, '秒', 1, 300),
   ];
@@ -326,7 +358,7 @@ class _CdnPanelState extends State<_CdnPanel> {
   static const extent = 51.0;
   final scroll = ScrollController();
   int cursor = VideoUtils.cdnService.index;
-  final results = <CDNService, String>{};
+  final results = <CDNService, TvCdnSample>{};
   TvCdnProbe? probe;
   String? sampleStatus = '正在获取测速样本…';
   CDNService? current;
@@ -350,13 +382,12 @@ class _CdnPanelState extends State<_CdnPanel> {
 
   Future<void> _run({CDNService? only}) async {
     if (probe != null) return;
+    final proxy = tvActiveNetwork.proxy;
     final engine = probe = TvCdnProbe(
       userAgent: BrowserUa.pc,
       referer: '${HttpString.baseUrl}/',
-      ipv4Only: tvPref('tv.ipv4', false),
-      proxy: Pref.enableSystemProxy
-          ? '${Pref.systemProxyHost}:${Pref.systemProxyPort}'
-          : null,
+      ipv4Only: tvActiveNetwork.ipv4,
+      proxy: proxy == null ? null : '${proxy.host}:${proxy.port}',
     );
     setState(() {
       sampleStatus = '正在获取测速样本…';
@@ -371,22 +402,25 @@ class _CdnPanelState extends State<_CdnPanel> {
       for (final node in only == null ? CDNService.values : [only]) {
         if (!mounted) return;
         setState(() => current = node);
-        String status;
+        TvCdnSample status;
         try {
           final target = tvCdnTarget(
             VideoUtils.getCdnUrl(urls, defaultCDNService: node),
             node.host,
           );
-          status = target == null ? '样本不支持' : await engine.measure(target);
+          status = target == null
+              ? const TvCdnSample.error('样本不支持')
+              : await engine.sample(target);
         } catch (error) {
-          status = TvCdnProbe.describe(error);
+          status = TvCdnSample.error(TvCdnProbe.describe(error));
         }
         if (!mounted) return;
         setState(() => results[node] = status);
       }
     } catch (error) {
       if (!mounted) return;
-      sampleStatus = TvVerification.current?.playback == true
+      sampleStatus =
+          TvVerification.forPlayback(CdnSelectDialog.sampleCid) != null
           ? '样本需要验证，请返回网络设置完成风控验证'
           : error is TimeoutException
           ? '获取样本超时，按菜单键重试'
@@ -398,12 +432,44 @@ class _CdnPanelState extends State<_CdnPanel> {
     }
   }
 
+  bool _confirming = false;
+  Future<void> _selectNode(CDNService node) async {
+    if (_confirming) return;
+    final result = results[node];
+    if (node != VideoUtils.cdnService && result != null && !result.usable) {
+      _confirming = true;
+      try {
+        final confirmed = await tvConfirm(
+          context,
+          '仍使用这个节点？',
+          '${node.desc}\n${result.label}\n本次未测到速度，使用后部分视频可能无法播放。可先按菜单键重测。',
+          accept: '仍然使用',
+        );
+        if (!confirmed || !mounted) return;
+      } finally {
+        _confirming = false;
+      }
+    }
+    if (mounted) Navigator.pop(context, node);
+  }
+
+  void _findFastest() {
+    final best = TvCdnSample.fastest(results);
+    if (best == null) {
+      SmartDialog.showToast(probe == null ? '本次没有测到可用速度' : '暂未测到速度，请稍候');
+      return;
+    }
+    setState(() => cursor = best.index);
+    revealRow(scroll, cursor, extent);
+  }
+
   void _key(TvKey key) {
+    if (_confirming) return;
     switch (key) {
       case TvKey.back:
         Navigator.pop(context);
       case TvKey.ok:
-        Navigator.pop(context, CDNService.values[cursor]);
+        _selectNode(CDNService.values[cursor]);
       case TvKey.up || TvKey.down || TvKey.left || TvKey.right:
         final step = switch (key) {
           TvKey.up => -1,
@@ -425,8 +491,11 @@ class _CdnPanelState extends State<_CdnPanel> {
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
+    final fastest = TvCdnSample.fastest(results);
+    final measured = results.values.where((s) => s.usable).length;
     return Remote(
       onKey: _key,
+      onHold: _findFastest,
       child: TvStage(
         child: Align(
           alignment: Alignment.centerRight,
@@ -457,7 +526,9 @@ class _CdnPanelState extends State<_CdnPanel> {
                 Text(
                   sampleStatus ??
                       (current == null
-                          ? '测速完成，按菜单键重测选中节点'
+                          ? fastest == null
+                                ? '本次未测到速度，按菜单键重测选中节点'
+                                : '测到速度 $measured 项 · 最快 ${fastest.desc}  ${results[fastest]!.label}'
                           : '正在测速 · ${current!.desc}'),
                   style: const TextStyle(fontSize: 14, color: soft),
                   maxLines: 1,
@@ -474,12 +545,13 @@ class _CdnPanelState extends State<_CdnPanel> {
                       final selected = cursor == i;
                       final text = node == current
                           ? '测速中…'
-                          : results[node] ??
+                          : results[node]?.label ??
                                 (sampleStatus != null && probe == null
                                     ? '未测速'
                                     : '等待');
                       return GestureDetector(
-                        onTap: () => Navigator.pop(context, node),
+                        onTap: () => _selectNode(node),
+                        onLongPress: _findFastest,
                         child: Container(
                           margin: const EdgeInsets.symmetric(vertical: 3),
                           padding: const EdgeInsets.symmetric(horizontal: 13),
@@ -518,7 +590,7 @@ class _CdnPanelState extends State<_CdnPanel> {
                                   fontSize: 14,
                                   color: selected
                                       ? ink
-                                      : text.contains('B/s')
+                                      : results[node]?.usable == true
                                       ? accent
                                       : soft,
                                 ),
@@ -532,7 +604,7 @@ class _CdnPanelState extends State<_CdnPanel> {
                 ),
                 const SizedBox(height: 10),
                 const Text(
-                  '↑ ↓ 选择     ← → 翻页     确认 应用     返回 停止并关闭',
+                  '↑↓ 选择   ←→ 翻页   确认 应用   长按确认 定位最快   菜单 重测',
                   style: TextStyle(fontSize: 13, color: soft),
                 ),
               ],

@@ -1,97 +1,60 @@
 part of 'package:PiliPlus/pages/live_room/controller.dart';
 
 mixin _LiveTraceMixin on GetxController, _LiveDataMixin {
-  Timer? _liveTraceTimer;
-  LiveTraceReq? _liveTraceReq;
-  LiveTraceResp? _liveTraceResp;
-  int get _liveTraceInterval =>
-      _liveTraceResp?.interval ?? LiveTraceResp.kInterval;
+  final _trace = LiveTraceSession();
+  bool _traceWanted = false;
 
-  Future<void> _initLiveTraceIfNeeded() async {
-    if (isClosed || !isLoaded.value || !heartbeat.isLogin) return;
-    try {
-      // id
-      final ruid = this.ruid!;
-      final roomInfo = roomInfoH5.rawValue?.roomInfo;
-      if (roomInfo == null) {
-        Utils.reportError('liveTrace: null roomInfo');
-        return;
-      }
-      final parentAreaId = roomInfo.parentAreaId!;
-      final areaId = roomInfo.areaId!;
-
-      // liveBuvid
-      final cookies = await heartbeat.cookieJar.loadForRequest(
-        Uri.parse(HttpString.baseUrl),
-      );
-      final liveBuvid = cookies
-          .firstWhereOrNull((cookie) => cookie.name == 'LIVE_BUVID')
-          ?.value;
-      if (isClosed) return;
-      if (liveBuvid == null) {
-        Utils.reportError('liveTrace: null liveBuvid');
-        return;
-      }
-
-      _liveTraceReq = LiveTraceReq(
-        parentAreaId: parentAreaId,
-        areaId: areaId,
-        roomId: roomId,
-        liveBuvid: liveBuvid,
-        ruid: ruid,
-      );
-      _startLiveTraceTimer();
-    } catch (_) {
-      if (kDebugMode) rethrow;
-    }
-  }
+  bool get _canTrace =>
+      _visibleRoom &&
+      _traceWanted &&
+      heartbeat.isLogin &&
+      identical(heartbeat, Accounts.heartbeat) &&
+      !Pref.historyPause;
 
   void _startLiveTraceTimer() {
-    if (_liveTraceReq == null || isClosed || _liveTraceTimer != null) {
-      return;
-    }
-    _liveTraceReq!.seqId = 0; // reset
-    _onLiveTrace();
-    _liveTraceTimer = Timer.periodic(
-      Duration(seconds: _liveTraceInterval),
-      _onLiveTrace,
+    _traceWanted = true;
+    _startTraceIfReady();
+  }
+
+  void _startTraceIfReady() {
+    if (!isLoaded.value || !_canTrace) return;
+    final id = roomId, owner = ruid;
+    final info = roomInfoH5.rawValue?.roomInfo;
+    final parent = info?.parentAreaId, area = info?.areaId;
+    if (owner == null || parent == null || area == null) return;
+    _trace.start(
+      allowed: () => _canTrace && roomId == id,
+      prepare: () async {
+        final cookies = await heartbeat.cookieJar.loadForRequest(
+          Uri.parse(HttpString.baseUrl),
+        );
+        final buvid = cookies
+            .firstWhereOrNull((c) => c.name == 'LIVE_BUVID')
+            ?.value;
+        if (buvid == null || buvid.isEmpty) return null;
+        return LiveTraceReq(
+          parentAreaId: parent,
+          areaId: area,
+          roomId: id,
+          liveBuvid: buvid,
+          ruid: owner,
+        );
+      },
+      send: (req, previous) async {
+        final state = previous == null
+            ? await LiveHttp.liveTraceE(traceReq: req, heartbeat: heartbeat)
+            : await LiveHttp.liveTraceX(
+                traceReq: req,
+                traceResp: previous,
+                heartbeat: heartbeat,
+              );
+        return state.dataOrNull;
+      },
     );
   }
 
   void _stopLiveTraceTimer() {
-    _liveTraceTimer?.cancel();
-    _liveTraceTimer = null;
-  }
-
-  Future<void> _onLiveTrace([_]) async {
-    if (kDebugMode) logger.i('liveTraceReq: $_liveTraceReq');
-    final res = _liveTraceReq!.seqId == 0
-        ? await LiveHttp.liveTraceE(
-            traceReq: _liveTraceReq!,
-            heartbeat: heartbeat,
-          )
-        : await LiveHttp.liveTraceX(
-            traceReq: _liveTraceReq!,
-            traceResp: _liveTraceResp!,
-            heartbeat: heartbeat,
-          );
-    if (isClosed) return;
-    if (res case Success(:final response)) {
-      if (kDebugMode) logger.i('liveTraceResp: $response');
-      // update interval
-      final newInterval = response.interval;
-      if (_liveTraceInterval != newInterval) {
-        _liveTraceTimer?.cancel();
-        _liveTraceTimer = Timer.periodic(
-          Duration(seconds: newInterval),
-          _onLiveTrace,
-        );
-      }
-
-      _liveTraceResp = response;
-    } else {
-      Utils.reportError('live trace error: $res');
-      _stopLiveTraceTimer();
-    }
+    _traceWanted = false;
+    _trace.stop();
   }
 }

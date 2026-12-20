@@ -139,7 +139,7 @@ extension _PlayerDanmaku on TvPlayerState {
 
     var dirty = false;
     _hide();
-    panelOpen = true;
+    _panelWidth = TvDanmakuPanel.panelWidth;
     try {
       await showDialog<void>(
         context: context,
@@ -169,7 +169,7 @@ extension _PlayerDanmaku on TvPlayerState {
         );
       }
     } finally {
-      panelOpen = false;
+      _panelWidth = null;
       if (mounted) _hide();
     }
   }

@@ -9,7 +9,6 @@ import 'package:PiliPlus/models_new/video/video_detail/staff.dart';
 import 'package:PiliPlus/models_new/video/video_detail/stat.dart';
 import 'package:PiliPlus/models_new/video/video_detail/ugc_season.dart';
 import 'package:PiliPlus/utils/parse_string.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
 
 class VideoDetailData {
   String? bvid;
@@ -44,22 +43,24 @@ class VideoDetailData {
   bool get hasSeasonOrParts => hasSeason || hasParts;
 
   SeasonInfo? seasonInfo(int index) {
-    if (ugcSeason != null) {
-      try {
-        return SeasonInfo(
-          index: index,
-          id: ugcSeason!.id!,
-          title: ugcSeason!.title!,
-          cover: ugcSeason!.cover!,
-          mid: owner!.mid!,
-          uname: owner!.name!,
-        );
-      } catch (_) {
-        if (kDebugMode) rethrow;
-      }
+    final collection = ugcSeason;
+    final id = collection?.id;
+    final name = collection?.title?.trim();
+    if (collection == null ||
+        id == null ||
+        id <= 0 ||
+        name == null ||
+        name.isEmpty) {
+      return null;
     }
-
-    return null;
+    return SeasonInfo(
+      index: index,
+      id: id,
+      title: name,
+      cover: collection.cover ?? pic ?? '',
+      mid: owner?.mid ?? collection.mid ?? 0,
+      uname: owner?.name ?? '',
+    );
   }
 
   VideoDetailData({

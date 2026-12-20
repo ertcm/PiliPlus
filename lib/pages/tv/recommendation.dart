@@ -1,9 +1,17 @@
 part of 'home.dart';
 
 extension _RecommendOptions on _TvHomeState {
-  _Option _keywordRule({required bool zone}) {
-    final title = zone ? '分区关键词过滤' : '标题关键词过滤';
-    final raw = zone ? Pref.banWordForZone : Pref.banWordForRecommend;
+  _Option _keywordRule({required bool zone, bool dynamics = false}) {
+    final title = dynamics
+        ? '动态关键词过滤'
+        : zone
+        ? '分区关键词过滤'
+        : '标题关键词过滤';
+    final raw = dynamics
+        ? Pref.banWordForDyn
+        : zone
+        ? Pref.banWordForZone
+        : Pref.banWordForRecommend;
     return (
       label: title,
       value: raw.isEmpty ? '未设置' : raw,
@@ -19,12 +27,17 @@ extension _RecommendOptions on _TvHomeState {
         if (!mounted || value == null || value == raw) return;
         final pattern = RegExp(value, caseSensitive: false);
         GStorage.setting.put(
-          zone
+          dynamics
+              ? SettingBoxKey.banWordForDyn
+              : zone
               ? SettingBoxKey.banWordForZone
               : SettingBoxKey.banWordForRecommend,
           value,
         );
-        if (zone) {
+        if (dynamics) {
+          DynamicsDataModel.banWordForDyn = pattern;
+          DynamicsDataModel.enableFilter = value.isNotEmpty;
+        } else if (zone) {
           VideoHttp.zoneRegExp = pattern;
           VideoHttp.enableFilter = value.isNotEmpty;
         } else {

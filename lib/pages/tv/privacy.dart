@@ -69,9 +69,7 @@ extension _TvPrivacySettings on _TvHomeState {
     try {
       await Accounts.set(role, target);
       if (role == AccountType.heartbeat) {
-        try {
-          await RequestUtils.syncHistoryStatus();
-        } catch (_) {
+        if (!await RequestUtils.syncHistoryStatus()) {
           if (mounted) SmartDialog.showToast('账号已切换，暂时无法同步观看记录暂停状态');
           return;
         }

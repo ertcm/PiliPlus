@@ -1,6 +1,8 @@
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/sponsor_block.dart';
+import 'package:PiliPlus/pages/tv/local_network.dart';
 import 'package:PiliPlus/pages/tv/segment_logic.dart';
+import 'package:PiliPlus/pages/tv/text_input.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -9,95 +11,7 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
-Future<String?> tvInput(
-  BuildContext context,
-  String title, {
-  String initial = '',
-  String? hint,
-  String? Function(String text)? validate,
-  TextInputType keyboard = TextInputType.text,
-  int? maxLength,
-}) {
-  return showDialog<String>(
-    context: context,
-    builder: (ctx) => _Input(
-      title: title,
-      initial: initial,
-      hint: hint,
-      keyboard: keyboard,
-      validate: validate,
-      maxLength: maxLength,
-    ),
-  );
-}
-
-class _Input extends StatefulWidget {
-  const _Input({
-    required this.title,
-    required this.initial,
-    this.hint,
-    this.validate,
-    required this.keyboard,
-    this.maxLength,
-  });
-  final String title, initial;
-  final String? hint;
-  final String? Function(String text)? validate;
-  final TextInputType keyboard;
-  final int? maxLength;
-  @override
-  State<_Input> createState() => _InputState();
-}
-
-class _InputState extends State<_Input> {
-  late final input = TextEditingController(text: widget.initial)
-    ..selection = TextSelection(
-      baseOffset: 0,
-      extentOffset: widget.initial.length,
-    );
-  String? error;
-  @override
-  void dispose() {
-    input.dispose();
-    super.dispose();
-  }
-
-  void submit() {
-    final text = input.text.trim();
-    final problem = widget.validate?.call(text);
-    if (problem != null) {
-      setState(() => error = problem);
-    } else {
-      Navigator.pop(context, text);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    title: Text(widget.title),
-    content: SizedBox(
-      width: 420,
-      child: TextField(
-        autofocus: true,
-        controller: input,
-        maxLength: widget.maxLength,
-        textInputAction: TextInputAction.done,
-        keyboardType: widget.keyboard,
-        autocorrect: false,
-        enableSuggestions: false,
-        onSubmitted: (_) => submit(),
-        decoration: InputDecoration(
-          hintText: widget.hint,
-          errorText: error,
-          suffixIcon: IconButton(
-            onPressed: submit,
-            icon: const Icon(Icons.done),
-          ),
-        ),
-      ),
-    ),
-  );
-}
+export 'package:PiliPlus/pages/tv/text_input.dart';
 
 Future<void> showBlockStats(BuildContext context) async {
   final result = SponsorBlock.userInfo(const [
@@ -209,6 +123,11 @@ Future<void> editBlockServer(BuildContext context) async {
   ]);
   if (i == null || !context.mounted) return;
   if (i == 0) {
+    final host = Uri.tryParse(Pref.blockServer)?.host;
+    if (host != null &&
+        (!await tvAllowLocalEndpoint(context, host) || !context.mounted)) {
+      return;
+    }
     final status = await SponsorBlock.uptimeStatus();
     SmartDialog.showToast(status.isSuccess ? '空降助手服务器在线' : '状态查询失败 · $status');
     return;
@@ -229,6 +148,11 @@ Future<void> editBlockServer(BuildContext context) async {
   if (server == Pref.blockServer) return;
   if (await chooseTv(context, '视频标识和空降贡献将发送到所选服务器', ['取消', '使用 $server']) !=
       1) {
+    return;
+  }
+  if (!context.mounted ||
+      !await tvAllowLocalEndpoint(context, Uri.parse(server).host) ||
+      !context.mounted) {
     return;
   }
   await GStorage.setting.put(SettingBoxKey.blockServer, server);

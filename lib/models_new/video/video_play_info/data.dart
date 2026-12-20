@@ -16,15 +16,15 @@ class PlayInfoData {
   });
 
   factory PlayInfoData.fromJson(Map<String, dynamic> json) => PlayInfoData(
-    lastPlayCid: json['last_play_cid'] as int?,
-    subtitle: json['subtitle'] == null
-        ? null
-        : SubtitleInfo.fromJson(json['subtitle'] as Map<String, dynamic>),
-    viewPoints: (json['view_points'] as List?)
-        ?.map((e) => ViewPoint.fromJson(e))
-        .toList(),
-    interaction: json["interaction"] == null
-        ? null
-        : Interaction.fromJson(json["interaction"]),
+    lastPlayCid: int.tryParse(json['last_play_cid'].toString()),
+    subtitle: switch (json['subtitle']) {
+      final Map<String, dynamic> data => SubtitleInfo.fromJson(data),
+      _ => null,
+    },
+    viewPoints: ViewPoint.chapters(json['view_points']),
+    interaction: switch (json['interaction']) {
+      final Map<String, dynamic> data => Interaction.fromJson(data),
+      _ => null,
+    },
   );
 }

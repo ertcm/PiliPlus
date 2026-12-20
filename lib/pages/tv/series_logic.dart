@@ -28,9 +28,14 @@ class TvSeriesStatus {
   final int status;
 
   static TvSeriesStatus? fromMap(Map data) {
-    final followed = safeToInt(data['follow']);
+    int? flag(Object? value) {
+      if (value is num && (!value.isFinite || value % 1 != 0)) return null;
+      return safeToInt(value);
+    }
+
+    final followed = flag(data['follow']);
     if (followed != 0 && followed != 1) return null;
-    final state = safeToInt(data['follow_status']) ?? 0;
+    final state = flag(data['follow_status']) ?? 0;
     return TvSeriesStatus(
       followed == 1,
       followed == 1 && state >= 1 && state <= 3 ? state : 0,

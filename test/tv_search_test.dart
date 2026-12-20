@@ -46,8 +46,9 @@ void main() {
         p.move(TvKey.right, 4, 30);
       }
       expect((p.column, p.key), (1, 5));
-      p.move(TvKey.down, 4, 30);
-      p.move(TvKey.right, 4, 30);
+      p
+        ..move(TvKey.down, 4, 30)
+        ..move(TvKey.right, 4, 30);
       expect(p.column, 2);
       p.move(TvKey.left, 4, 30);
       expect(p.cursor, 1);
@@ -60,11 +61,13 @@ void main() {
     },
   );
   test('keyboard skips empty suggestions and clamps shrinking results', () {
-    final p = TvSearchPosition()..key = 35;
-    p.move(TvKey.right, 0, 30);
+    final p = TvSearchPosition()
+      ..key = 35
+      ..move(TvKey.right, 0, 30);
     expect(p.column, 2);
-    p.move(TvKey.down, 0, 30);
-    p.move(TvKey.left, 0, 30);
+    p
+      ..move(TvKey.down, 0, 30)
+      ..move(TvKey.left, 0, 30);
     expect(p.key, 35);
     p.move(TvKey.down, 0, 30);
     expect(p.key, 36);
@@ -133,6 +136,178 @@ void main() {
     },
   );
 
+  testWidgets(
+    'page keys use the visible rows and a long press edits only non-history terms',
+    (tester) async {
+      final p = TvSearchPosition()..column = 2;
+      final board = GlobalKey<TvSearchBoardState>();
+      final edited = <String>[], results = <String>[], history = <String?>[];
+      const term = '一条很长但不应该只能看到前半段的搜索建议';
+      final previous = TvLook.font;
+      TvLook.font = 1.15;
+      addTearDown(() => TvLook.font = previous);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TvStage(
+              child: TvSearchBoard(
+                key: board,
+                position: p,
+                active: true,
+                search: results.add,
+                edit: edited.add,
+                input: () => fail('blank keyboard'),
+                history: () => ['我的历史'],
+                clear: (v) async {
+                  history.add(v);
+                },
+                exit: () {},
+                suggest: (_) async => [],
+                discover: () async => [term],
+                trending: () async => List.generate(31, (i) => '第$i条热搜 $term'),
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      final list = tester.getRect(find.byType(ListView).last);
+      final page =
+          (tester
+                      .widget<ListView>(find.byType(ListView).last)
+                      .controller!
+                      .position
+                      .viewportDimension /
+                  45)
+              .floor();
+      final state = board.currentState!..key(TvKey.next);
+      await tester.pumpAndSettle();
+      expect(p.hot, page);
+      final visible = '第$page条热搜 $term';
+      expect(find.text(visible), findsNWidgets(2));
+      final row = tester.getRect(
+        find.descendant(
+          of: find.byType(ListView).last,
+          matching: find.text(visible),
+        ),
+      );
+      expect(row.top, greaterThanOrEqualTo(list.top));
+      expect(row.bottom, lessThanOrEqualTo(list.bottom));
+      state.hold();
+      expect(edited, [visible]);
+      expect(p.query, isEmpty);
+      state
+        ..key(TvKey.left)
+        ..hold();
+      expect(history, ['我的历史']);
+      state
+        ..key(TvKey.down)
+        ..hold();
+      expect(edited, [visible, term]);
+      state
+        ..key(TvKey.right)
+        ..key(TvKey.previous);
+      expect(p.hot, 0);
+      state
+        ..key(TvKey.next)
+        ..key(TvKey.play);
+      expect(results, [visible]);
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'a refreshed hot list keeps the focus visible without another key',
+    (tester) async {
+      final p = TvSearchPosition()
+        ..column = 2
+        ..hot = 16;
+      final board = GlobalKey<TvSearchBoardState>();
+      var size = 30;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Scaffold(
+            body: TvStage(
+              child: TvSearchBoard(
+                key: board,
+                position: p,
+                active: true,
+                search: (_) {},
+                input: () {},
+                history: () => [],
+                clear: (_) async {},
+                exit: () {},
+                suggest: (_) async => [],
+                trending: () async => List.generate(size, (i) => '词$i'),
+                discover: () async => [],
+              ),
+            ),
+          ),
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(p.hot, 16);
+      size = 2;
+      board.currentState!.refresh();
+      await tester.pumpAndSettle();
+      expect((p.column, p.hot), (2, 1));
+    },
+  );
+
+  testWidgets(
+    'late rankings and failed suggestions cannot move focus to an unrelated key',
+    (tester) async {
+      final hot = Completer<List<String>>();
+      final p = TvSearchPosition()
+        ..column = 2
+        ..query = '热词'
+        ..hot = 14;
+      final board = GlobalKey<TvSearchBoardState>();
+      final results = <String>[];
+      Widget page() => MaterialApp(
+        home: Scaffold(
+          body: TvStage(
+            child: TvSearchBoard(
+              key: board,
+              position: p,
+              active: true,
+              search: results.add,
+              input: () {},
+              history: () => [],
+              clear: (_) async {},
+              exit: () {},
+              suggest: (s) async => throw StateError('unavailable'),
+              trending: () => hot.future,
+              discover: () async => [],
+            ),
+          ),
+        ),
+      );
+      await tester.pumpWidget(page());
+      await tester.pump(const Duration(milliseconds: 300));
+      board.currentState!.key(TvKey.ok);
+      expect((p.column, p.hot), (2, 14));
+      expect(results, isEmpty);
+      hot.complete(List.generate(30, (i) => '热词 $i'));
+      await tester.pumpAndSettle();
+      expect((p.column, p.hot), (2, 14));
+      board.currentState!.key(TvKey.ok);
+      expect(results, ['热词 14']);
+      await tester.pumpWidget(const SizedBox.shrink());
+      p
+        ..column = 1
+        ..middle = 5;
+      await tester.pumpWidget(page());
+      await tester.pump();
+      board.currentState!.key(TvKey.ok);
+      expect(p.query, '热词 14');
+      await tester.pump(const Duration(milliseconds: 300));
+      await tester.pumpAndSettle();
+      expect((p.column, p.key), (0, -3));
+      expect(results, ['热词 14']);
+    },
+  );
+
   testWidgets('a stale suggestion must not replace the current TV query', (
     tester,
   ) async {
@@ -196,6 +371,13 @@ void main() {
   test('series management refuses missing or invalid follow state', () {
     expect(TvSeriesStatus.fromMap({}), isNull);
     expect(TvSeriesStatus.fromMap({'follow': 2}), isNull);
+    for (final flag in [0.2, 1.9, double.nan, double.infinity]) {
+      expect(TvSeriesStatus.fromMap({'follow': flag}), isNull);
+      expect(
+        TvSeriesStatus.fromMap({'follow': 1, 'follow_status': flag})!.status,
+        0,
+      );
+    }
     final state = TvSeriesStatus.fromMap({'follow': 0, 'follow_status': 2})!;
     expect(state.status, 0);
     expect(state.actions, [TvSeriesChange.follow]);
@@ -287,6 +469,18 @@ void main() {
       expect(parts.last.text, '尾');
     },
   );
+  test('table columns and fallback pictures survive HTML conversion', () {
+    final blocks = tvArticleHtml(
+      '<table><tr><td>甲</td><td>乙</td></tr></table>'
+      '<img data-src="data:invalid" src="//i0.hdslb.com/fallback.jpg">'
+      '<ul><li>第一条</li></ul>',
+    );
+    expect(blocks[0].text, '甲    乙');
+    expect(blocks[1].image, 'https://i0.hdslb.com/fallback.jpg');
+    expect(blocks.last.text, '•  第一条');
+    expect(tvArticleImage('https://bad@i0.hdslb.com/a.png'), isNull);
+  });
+
   test('embedded players and scripts are skipped by the TV reader', () {
     final parts = tvArticleHtml(
       '<style>body{}</style><script>ignored</script><iframe>ignored</iframe><p>内容</p>',

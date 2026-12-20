@@ -86,7 +86,9 @@ class LocalIntroController extends CommonIntroController {
       final playCtr = videoDetailCtr.plPlayerController;
       if (playCtr.playRepeat == .listCycle) {
         if (list.length == 1) {
-          if (playCtr.videoPlayerController case final ctr?) {
+          if (PlatformUtils.isTV) {
+            playCtr.play(repeat: true);
+          } else if (playCtr.videoPlayerController case final ctr?) {
             ctr.seek(Duration.zero).whenComplete(ctr.play);
           }
         } else {
@@ -125,6 +127,10 @@ class LocalIntroController extends CommonIntroController {
       ..value.title = entry.showTitle
       ..refresh();
     this.index.value = index;
+    if (PlatformUtils.isTV) {
+      final changed = videoDetailCtr.args['onLocalEpisode'];
+      if (changed is void Function(BiliDownloadEntryInfo)) changed(entry);
+    }
     if (PlatformUtils.isMobile) {
       onVideoDetailChange(entry);
     }

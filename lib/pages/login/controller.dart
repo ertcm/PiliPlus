@@ -194,24 +194,24 @@ class LoginPageController extends GetxController
     if (succeeded && !isClosed) onSuccess();
   }
 
-  static String validateCookie(String cookie) {
-    return cookie
-        .split(';')
-        .where((e) {
-          try {
-            Cookie.fromSetCookieValue(e.trim());
-          } catch (_) {
-            return false;
-          }
-          return true;
-        })
-        .join(';');
-  }
+  static String validateCookie(String cookie) =>
+      BiliCookieJar.parseHeader(cookie).entries
+          .map((e) => '${e.key}=${e.value}')
+          .join('; ');
 
   // cookie登录
   Future<void> loginByCookie() async {
     if (cookieTextController.text.isEmpty) {
       SmartDialog.showToast('cookie不能为空');
+      return;
+    }
+    final values = BiliCookieJar.parseHeader(cookieTextController.text);
+    final uid = int.tryParse(values['DedeUserID'] ?? '');
+    if (uid == null ||
+        uid <= 0 ||
+        (values['bili_jct'] ?? '').isEmpty ||
+        (values['SESSDATA'] ?? '').isEmpty) {
+      SmartDialog.showToast('Cookie 不完整，需要 DedeUserID、bili_jct 和 SESSDATA');
       return;
     }
     try {
@@ -221,30 +221,30 @@ class LoginPageController extends GetxController
           headers: {
             "cookie": validateCookie(cookieTextController.text),
           },
-          extra: {'account': AnonymousAccount()},
+          extra: {'account': const NoAccount()},
         ),
       );
+      if (isClosed) return;
       if (result.data['code'] == 0) {
+        final returnedUid = result.data['data']?['mid'];
+        if (returnedUid != null && returnedUid.toString() != uid.toString()) {
+          SmartDialog.showToast('Cookie 与账号不匹配，请重新输入');
+          return;
+        }
         try {
           final account = LoginAccount(
-            BiliCookieJar.fromJson(
-              Map.fromEntries(
-                cookieTextController.text.split(';').map((item) {
-                  final list = item.split('=');
-                  return MapEntry(list.first.trim(), list.skip(1).join('='));
-                }),
-              ),
-            ),
+            BiliCookieJar.fromJson(values),
             null,
             null,
           );
-          await account.onChange();
+          await account.saveLogin();
           if (PlatformUtils.isTV) {
             await _saveTvLogin(account);
           } else if (!Accounts.main.isLogin) {
             await switchAccountDialog(Get.context!);
           }
-          SmartDialog.showToast('登录成功');
+          if (isClosed) return;
+          if (!PlatformUtils.isTV) SmartDialog.showToast('登录成功');
           Get.back();
         } catch (e) {
           SmartDialog.showToast("登录失败，请检查 Cookie 是否有效");
@@ -680,13 +680,15 @@ class LoginPageController extends GetxController
   // Adding a second account should not overwrite an existing role assignment.
   // A renewed login replaces only roles already assigned to the same user.
   static Future<void> _saveTvLogin(LoginAccount account) async {
-    if (!Accounts.accountMode.any((a) => a.isLogin)) {
+    if (!Accounts.accountMode.any((a) => a.isLogin || a == account)) {
       await useTvAccount(account);
       return;
     }
-    final roles = AccountType.values.where(
-      (role) => Accounts.accountMode[role.index] == account,
-    ).toSet();
+    final roles = AccountType.values
+        .where(
+          (role) => Accounts.accountMode[role.index] == account,
+        )
+        .toSet();
     if (!Accounts.main.isLogin) roles.add(AccountType.main);
     for (final role in roles) {
       if (Accounts.accountMode[role.index] == account) {
@@ -718,7 +720,7 @@ class LoginPageController extends GetxController
       tokenInfo['access_token'],
       tokenInfo['refresh_token'],
     );
-    await Future.wait([?account.onChange(), AnonymousAccount().delete()]);
+    await Future.wait([account.saveLogin(), AnonymousAccount().delete()]);
     if (PlatformUtils.isTV) {
       await _saveTvLogin(account);
       return;

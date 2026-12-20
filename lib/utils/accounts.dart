@@ -13,9 +13,17 @@ abstract final class Accounts {
     AccountType.values.length,
     AnonymousAccount(),
   );
-  static bool get isMainVip => Pref.userInfoCache?.vipStatus == 1;
+  static bool get isMainVip =>
+      main.isLogin &&
+      Pref.userInfoCache?.mid == main.mid &&
+      Pref.userInfoCache?.vipStatus == 1;
   static bool get isVideoVip => main == video ? isMainVip : true;
   static Account get main => accountMode[AccountType.main.index];
+  // LoginAccount equality follows the UID. A renewed login with the very
+  // same UID must still invalidate unconfirmed actions and outstanding reads.
+  static final _sessions = Expando<Object>();
+  static Object get mainSession => _sessions[main] ??= Object();
+  static Object get videoSession => _sessions[video] ??= Object();
   static Account get video => accountMode[AccountType.video.index];
   static Account get heartbeat => get(AccountType.heartbeat);
   static Account get history {
@@ -29,16 +37,14 @@ abstract final class Accounts {
   }
   // static set main(Account account) => set(AccountType.main, account);
 
-  static Future<void> init() async {
-    account = await Hive.openBox(
-      'account',
-      compactionStrategy: (int entries, int deletedEntries) {
-        return deletedEntries > 2;
-      },
-    );
-  }
+  static Future<Box<LoginAccount>> openAccountBox() =>
+      Hive.openBox<LoginAccount>(
+        'account',
+        compactionStrategy: (entries, deletedEntries) => deletedEntries > 2,
+      );
 
   static Future<void> refresh() {
+    accountMode.fillRange(0, accountMode.length, AnonymousAccount());
     for (final a in account.values) {
       for (final t in a.type) {
         accountMode[t.index] = a;
@@ -52,18 +58,26 @@ abstract final class Accounts {
   }
 
   static Future<void> clear() async {
-    await account.clear();
+    final clearing = clearSaved();
     for (int i = 0; i < AccountType.values.length; i++) {
       accountMode[i] = AnonymousAccount();
     }
+    await clearing;
     await AnonymousAccount().delete();
     Request.buvidActive(AnonymousAccount());
+  }
+
+  static Future<void> clearSaved() async {
+    for (final saved in account.values) {
+      saved.retire();
+    }
+    await account.clear();
   }
 
   static Future<void> deleteAll(Set<Account> accounts) async {
     final isLoginMain = Accounts.main.isLogin;
     for (int i = 0; i < AccountType.values.length; i++) {
-      if (accounts.contains(accountMode[i])) {
+      if (accounts.any((a) => identical(a, accountMode[i]))) {
         accountMode[i] = AnonymousAccount();
       }
     }
@@ -74,10 +88,16 @@ abstract final class Accounts {
   }
 
   static Future<void> set(AccountType key, Account account) async {
+    if (account is LoginAccount && account.retired) throw StateError('登录状态已变更');
     final oldAccount = accountMode[key.index]..type.remove(key);
     accountMode[key.index] = account..type.add(key);
-    await Future.wait([?account.onChange(), ?oldAccount.onChange()]);
+    await Future.wait([
+      ?account.onChange(),
+      if (!identical(oldAccount, account)) ?oldAccount.onChange(),
+    ]);
+    if (!identical(accountMode[key.index], account)) return;
     if (!account.activated) await Request.buvidActive(account);
+    if (!identical(accountMode[key.index], account)) return;
     switch (key) {
       case AccountType.main:
         await (account.isLogin
@@ -104,6 +124,9 @@ abstract final class Accounts {
     final res = json.map(
       (key, value) => MapEntry(key, LoginAccount.fromJson(value)),
     );
+    for (final key in res.keys) {
+      Accounts.account.get(key)?.retire();
+    }
     await Accounts.account.putAll(res);
     await Accounts.refresh();
     MineController.anonymity.value = !Accounts.heartbeat.isLogin;

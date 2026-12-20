@@ -53,13 +53,10 @@ abstract final class DynamicsHttp {
           type: type,
           tempBannedList: tempBannedList,
         );
-        if (data.loadNext == true) {
-          return await followDynamic(
-            type: type,
-            offset: data.offset,
-            hostMid: hostMid,
-            tempBannedList: tempBannedList,
-          );
+        if (data.offset?.isNotEmpty != true || data.offset == offset) {
+          data
+            ..hasMore = false
+            ..loadNext = false;
         }
         return Success(data);
       } catch (e, s) {

@@ -14,6 +14,13 @@ class EpisodeItem extends BaseEpisodeItem {
   String? showTitle;
   int? play;
 
+  String get episodeLabel {
+    for (final text in [showTitle, longTitle, title]) {
+      if (text != null && text.trim().isNotEmpty) return text.trim();
+    }
+    return '正片';
+  }
+
   EpisodeItem({
     super.aid,
     super.badge,

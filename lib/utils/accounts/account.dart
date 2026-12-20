@@ -49,7 +49,7 @@ sealed class Account {
 @HiveType(typeId: 9)
 class LoginAccount extends Account {
   @override
-  final bool isLogin = true;
+  bool get isLogin => !retired;
   @override
   @HiveField(0)
   final DefaultCookieJar cookieJar;
@@ -92,21 +92,55 @@ class LoginAccount extends Account {
   late final Map<String, String> grpcHeaders = GrpcHeaders.newHeaders(this);
 
   @override
-  late final String csrf =
-      cookieJar.domainCookies['bilibili.com']!['/']!['bili_jct']!.cookie.value;
+  String get csrf => retired
+      ? ''
+      : cookieJar
+                .domainCookies['bilibili.com']?['/']?['bili_jct']
+                ?.cookie
+                .value ??
+            '';
 
-  bool _hasDelete = false;
+  bool _retired = false;
+  bool get retired => _retired;
+
+  /// In-flight requests hold an instance, not just a UID. Retire it before
+  /// yielding so a late response cannot restore a session or replace a renewal.
+  void retire() => _retired = true;
 
   @override
   Future<void> delete() {
-    _hasDelete = true;
-    return Future.wait([cookieJar.deleteAll(), _box.delete(_midStr)]);
+    final id = _midStr;
+    retire();
+    return Future.wait([
+      if (identical(_box.get(id), this)) _box.delete(id),
+      cookieJar.deleteAll(),
+    ]);
   }
 
   @override
   Future<void>? onChange() {
-    if (_hasDelete) return null;
+    if (retired) return null;
+    final current = _box.get(_midStr);
+    if (current != null && !identical(current, this)) return null;
     return _box.put(_midStr, this);
+  }
+
+  /// Only an explicit login can replace an existing session for the same UID.
+  Future<void> saveLogin() async {
+    if (retired || mid <= 0 || csrf.isEmpty) throw StateError('登录信息不完整');
+    final old = _box.get(_midStr);
+    if (old != null && !identical(old, this)) {
+      type.addAll(old.type);
+      old.retire();
+    }
+    try {
+      await _box.put(_midStr, this);
+    } catch (_) {
+      if (old != null && identical(_box.get(_midStr), old)) {
+        old._retired = false;
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -268,6 +302,21 @@ extension BiliCookieJar on DefaultCookieJar {
     })['/']!['buvid3'] ??= SerializableCookie(
       Cookie('buvid3', IdUtils.genBuvid3())..setBiliDomain(),
     );
+  }
+
+  static Map<String, String> parseHeader(String header) {
+    final values = <String, String>{};
+    for (final raw in header.split(';')) {
+      final field = raw.trim();
+      if (field.isEmpty || field.contains(RegExp(r'[\r\n]'))) continue;
+      try {
+        final cookie = Cookie.fromSetCookieValue(field);
+        if (cookie.name.isNotEmpty) values[cookie.name] = cookie.value;
+      } on FormatException {
+        continue;
+      }
+    }
+    return values;
   }
 
   static DefaultCookieJar fromJson(Map json) =>

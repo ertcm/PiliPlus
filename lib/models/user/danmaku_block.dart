@@ -12,7 +12,14 @@ class DanmakuBlockDataModel {
     rule2 = <SimpleRule>[];
     if (json['rule'] case List list) {
       for (final e in list) {
-        SimpleRule item = SimpleRule.fromJson(e);
+        if (e is! Map<String, dynamic> ||
+            e['id'] is! int ||
+            e['type'] is! int ||
+            e['filter'] is! String ||
+            e['filter'] == '') {
+          continue;
+        }
+        final item = SimpleRule.fromJson(e);
         switch (item.type) {
           case 0:
             rule.add(item);
@@ -23,9 +30,11 @@ class DanmakuBlockDataModel {
         }
       }
     }
-    toast = json['toast'] == '' ? null : json['toast'];
-    valid = json['valid'];
-    ver = json['ver'];
+    if (json['toast'] case final String message when message.isNotEmpty) {
+      toast = message;
+    }
+    valid = int.tryParse(json['valid'].toString());
+    ver = int.tryParse(json['ver'].toString());
   }
 }
 

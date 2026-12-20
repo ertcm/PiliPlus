@@ -6,6 +6,8 @@ import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/tv_preferences.dart';
 
 import 'package:PiliPlus/http/sponsor_block.dart';
+import 'package:PiliPlus/http/loading_state.dart' as result;
+import 'package:PiliPlus/pages/sponsor_block/segment_playback.dart';
 import 'package:PiliPlus/models/common/sponsor_block/action_type.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
@@ -18,6 +20,7 @@ import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
 class TvSegments extends StatefulWidget {
+  static const double panelWidth = 454;
   const TvSegments({
     super.key,
     required this.source,
@@ -45,8 +48,15 @@ class _TvSegmentsState extends State<TvSegments> {
   late final id = (source.bvid, source.cid.value);
   late final duration = player.durationInMilliseconds;
   late final drafts = widget.drafts;
+  late final _account = Accounts.main;
+  late final int owner = _account.mid;
   bool get same =>
-      mounted && !source.isClosed && (source.bvid, source.cid.value) == id;
+      mounted &&
+      !source.isClosed &&
+      identical(_account, Accounts.main) &&
+      (source.bvid, source.cid.value) == id &&
+      player.cid == id.$2 &&
+      !source.tvCovered;
   bool get community =>
       source.isBlock && player.enableSponsorBlock && !source.isFileSource;
   int get position => player.positionInMilliseconds.clamp(0, duration);
@@ -57,15 +67,33 @@ class _TvSegmentsState extends State<TvSegments> {
   late final Timer poll;
   static const extent = 48.0;
 
-  late final _draftKey = 'tv.drafts.${Accounts.main.mid}.${id.$1}.${id.$2}';
+  late final _draftKey = 'tv.drafts.$owner.${id.$1}.${id.$2}';
+  final _previewMute = SegmentMute();
+  AppLifecycleListener? _lifecycle;
+  Timer? _saveDelay;
+  void _changed() {
+    if (!_remember || TvPrivacy.active) return;
+    _saveDelay?.cancel();
+    _saveDelay = Timer(const Duration(milliseconds: 250), _persist);
+  }
+
   late final _remember = !TvPrivacy.active;
   void _persist() {
-    if (!_remember || TvPrivacy.active) return;
-    if (drafts.isEmpty) {
-      GStorage.setting.delete(_draftKey);
-    } else {
-      GStorage.setting.put(_draftKey, [for (final item in drafts) item.record]);
+    _saveDelay?.cancel();
+    if (!_remember ||
+        TvPrivacy.active ||
+        !identical(_account, Accounts.main) ||
+        !GStorage.setting.isOpen) {
+      return;
     }
+    (drafts.isEmpty
+            ? GStorage.setting.delete(_draftKey)
+            : GStorage.setting.put(_draftKey, [
+                for (final item in drafts) item.record,
+              ]))
+        .catchError((Object _) {
+          if (mounted) SmartDialog.showToast('草稿未能写入本机，请检查存储空间');
+        });
   }
 
   Future<void> _syncVideo() => _perform(() async {
@@ -77,11 +105,14 @@ class _TvSegmentsState extends State<TvSegments> {
     );
     if (input == null || !same || duration <= 0) return;
     final ytb = tvYoutubeId(input)!;
-    final existing = (await SponsorBlock.getPortVideo(
-      bvid: id.$1,
-      cid: id.$2,
-    )).dataOrNull;
-    if (!mounted || !same) return;
+    final server = Pref.blockServer;
+    final lookup = await SponsorBlock.getPortVideo(bvid: id.$1, cid: id.$2);
+    if (!mounted || !same || server != Pref.blockServer) return;
+    if (!lookup.isSuccess && !(lookup is result.Error && lookup.code == 404)) {
+      SmartDialog.showToast('无法核对当前绑定，请稍后重试');
+      return;
+    }
+    final existing = lookup.dataOrNull;
     if (existing == ytb) {
       SmartDialog.showToast('已绑定该视频');
       return;
@@ -93,7 +124,9 @@ class _TvSegmentsState extends State<TvSegments> {
           accept: '确认绑定',
           note: Uri.tryParse(Pref.blockServer)?.host,
         ) ||
-        !same) {
+        !same ||
+        !community ||
+        server != Pref.blockServer) {
       return;
     }
     if (await tvResult(
@@ -113,6 +146,16 @@ class _TvSegmentsState extends State<TvSegments> {
   void initState() {
     super.initState();
     source.editingSegments = true;
+    _lifecycle = AppLifecycleListener(
+      onStateChange: (state) {
+        if (state == AppLifecycleState.paused ||
+            state == AppLifecycleState.hidden ||
+            state == AppLifecycleState.detached) {
+          if (preview) cancelPreview = true;
+          _persist();
+        }
+      },
+    );
     if (_remember && drafts.isEmpty) {
       final rows = GStorage.setting.get(_draftKey);
       if (rows is List) {
@@ -124,6 +167,7 @@ class _TvSegmentsState extends State<TvSegments> {
         final draft = SegmentDraft(position);
         drafts.add(draft);
         edit = draft;
+        _changed();
       } else {
         // Focus the review action, but always require explicit confirmation.
         index = 1;
@@ -146,6 +190,8 @@ class _TvSegmentsState extends State<TvSegments> {
   @override
   void dispose() {
     poll.cancel();
+    _lifecycle?.dispose();
+    _previewMute.release();
     _persist();
     source.editingSegments = false;
     scroll.dispose();
@@ -203,7 +249,14 @@ class _TvSegmentsState extends State<TvSegments> {
           _mark(d, first, target);
         }
       case TvKey.toggle || TvKey.pause || TvKey.play:
-        if (edit != null) _play();
+        if (edit != null) {
+          final playing = player.videoPlayerController?.state.playing == true;
+          if (key == TvKey.toggle ||
+              (key == TvKey.pause && playing) ||
+              (key == TvKey.play && !playing)) {
+            _play();
+          }
+        }
       default:
         break;
     }
@@ -211,7 +264,7 @@ class _TvSegmentsState extends State<TvSegments> {
 
   Future<void> _seek(int at) async {
     await player.pause();
-    if (same) {
+    if (same && duration > 0) {
       await player.seekTo(Duration(milliseconds: at.clamp(0, duration - 1)));
     }
   }
@@ -226,6 +279,7 @@ class _TvSegmentsState extends State<TvSegments> {
 
   void _mark(SegmentDraft d, bool first, int at) {
     setState(() => d.mark(first, at, duration));
+    _changed();
     _seek(first ? d.start : d.end);
   }
 
@@ -268,7 +322,10 @@ class _TvSegmentsState extends State<TvSegments> {
     final i = await chooseTv(context, '分类', [
       for (final c in SegmentType.values) c.title,
     ], initial: d.category.index);
-    if (same && i != null) setState(() => d.classify(SegmentType.values[i]));
+    if (same && i != null) {
+      setState(() => d.classify(SegmentType.values[i]));
+      _changed();
+    }
   }
 
   Future<void> _behavior(SegmentDraft d) async {
@@ -276,7 +333,10 @@ class _TvSegmentsState extends State<TvSegments> {
     final i = await chooseTv(context, '行为类别', [
       for (final a in allowed) a.title,
     ], initial: allowed.indexOf(d.action));
-    if (same && i != null) setState(() => d.action = allowed[i]);
+    if (same && i != null) {
+      setState(() => d.action = allowed[i]);
+      _changed();
+    }
   }
 
   Future<void> _preview(SegmentDraft d) async {
@@ -287,16 +347,19 @@ class _TvSegmentsState extends State<TvSegments> {
     }
     final media = player.videoPlayerController;
     if (media == null || d.full) return;
-    final original = position, volume = media.state.volume;
+    final original = position;
     final start = d.start, end = d.range.$2;
     final before = (start - 2000).clamp(0, duration);
-    final stop = (end + 2400).clamp(0, duration - 200);
-    bool crossed = false, muted = false;
+    final stop = (end + 2400).clamp(
+      0,
+      duration > 200 ? duration - 200 : duration,
+    );
+    bool crossed = false;
     cancelPreview = false;
     setState(() => preview = true);
     try {
       await _seek(before);
-      if (!mounted || !same) return;
+      if (!mounted || !same || cancelPreview) return;
       await player.play();
       final watch = Stopwatch()..start();
       while (same && !cancelPreview && watch.elapsed.inSeconds < 16) {
@@ -310,22 +373,25 @@ class _TvSegmentsState extends State<TvSegments> {
             await player.seekTo(Duration(milliseconds: end));
             continue;
           } else if (d.action == ActionType.mute) {
-            muted = true;
-            await media.setVolume(0);
+            await _previewMute.mute(media);
           }
         }
-        if (muted && now >= end) {
-          await media.setVolume(volume);
-          muted = false;
+        if (_previewMute.active && now >= end) {
+          await _previewMute.release();
         }
         if (now >= stop) break;
       }
+    } catch (_) {
+      if (same) SmartDialog.showToast('预览中断，请重试');
     } finally {
-      if (muted && player.videoPlayerController == media) {
-        await media.setVolume(volume);
+      try {
+        await _previewMute.release();
+        if (same && player.videoPlayerController == media) {
+          await _seek(original);
+        }
+      } finally {
+        if (mounted) setState(() => preview = false);
       }
-      if (same) await _seek(original);
-      if (mounted) setState(() => preview = false);
     }
   }
 
@@ -416,7 +482,8 @@ class _TvSegmentsState extends State<TvSegments> {
 
   Future<void> _detail(SegmentModel s) async {
     final (a, b) = s.segment;
-    final jump = b > 0, skip = b > a;
+    final jump = s.action != ActionType.full,
+        skip = b > a && s.action == ActionType.skip;
     final options = [
       if (jump) '跳至此片段',
       if (skip) '跳过此片段',
@@ -424,7 +491,7 @@ class _TvSegmentsState extends State<TvSegments> {
     ];
     final i = await chooseTv(
       context,
-      '${s.segmentType.title} · ${s.skipType.label}',
+      '${s.segmentType.title} · ${s.action.title} · ${s.skipType.label}',
       options,
     );
     if (!mounted || i == null || !same) return;
@@ -525,7 +592,8 @@ class _TvSegmentsState extends State<TvSegments> {
           '保存到草稿',
           d.full || d.point
               ? d.span
-              : '${((d.end - d.start) / 1000).toStringAsFixed(2)} 秒',
+              : d.invalid(duration) ??
+                    '${((d.end - d.start) / 1000).toStringAsFixed(2)} 秒',
           () => _save(d),
         ),
         _line(Icons.delete_outline, '移除草稿', '', () => _remove(d)),
@@ -537,6 +605,7 @@ class _TvSegmentsState extends State<TvSegments> {
         _line(Icons.add_rounded, '添加片段', markTime(position), () {
           final draft = SegmentDraft(position);
           drafts.add(draft);
+          _changed();
           _page(draft);
         }),
         if (drafts.isNotEmpty) ...[
@@ -549,7 +618,7 @@ class _TvSegmentsState extends State<TvSegments> {
           for (final (i, item) in drafts.indexed)
             _line(
               Icons.edit_outlined,
-              '草稿 ${i + 1} · ${item.category.shortTitle}',
+              '草稿 ${i + 1} · ${item.category.shortTitle} · ${item.action.title}',
               item.span,
               () => _page(item),
               item.category.color,
@@ -569,8 +638,10 @@ class _TvSegmentsState extends State<TvSegments> {
       for (final s in items)
         _line(
           Icons.bookmark,
-          s.segmentType.shortTitle,
-          s.segment.$2 == 0
+          s.canMute
+              ? '${s.segmentType.shortTitle} · 静音'
+              : s.segmentType.shortTitle,
+          s.action == ActionType.full
               ? '整个视频'
               : s.segment.$1 == s.segment.$2
               ? markTime(s.segment.$1)
@@ -613,7 +684,7 @@ class _TvSegmentsState extends State<TvSegments> {
                 alignment: Alignment.centerRight,
                 child: Container(
                   decoration: tvPanel(context),
-                  width: 454,
+                  width: TvSegments.panelWidth,
                   padding: const EdgeInsets.fromLTRB(22, 21, 22, 17),
                   child: Column(
                     crossAxisAlignment: CrossAxisAlignment.stretch,
@@ -641,7 +712,7 @@ class _TvSegmentsState extends State<TvSegments> {
                         const LinearProgressIndicator()
                       else
                         LinearProgressIndicator(
-                          value: position / duration,
+                          value: duration > 0 ? position / duration : null,
                           color: accent,
                           backgroundColor: Colors.white12,
                         ),

@@ -15,6 +15,7 @@ import 'dart:io';
 import 'dart:math' as math;
 
 import 'package:PiliPlus/pages/tv/block_settings.dart';
+import 'package:PiliPlus/pages/tv/exit_history.dart';
 import 'package:PiliPlus/pages/tv/shelf.dart';
 import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
@@ -43,13 +44,11 @@ Future<void> tvStorage(BuildContext ctx) => tvGuard(() async {
   while (ctx.mounted) {
     await service.waitForInitialization;
     final size = CacheManager.manager.getTotalLength();
-    final used = service.downloadList
-        .followedBy(service.waitDownloadQueue)
-        .toSet()
-        .fold<int>(0, (n, v) => n + v.downloadedBytes);
+    final used = await service.bytesOnDisk();
     if (!ctx.mounted) return;
     final i = await chooseTv(ctx, '缓存管理', [
-      '缓存目录   ${_mb(used)}',
+      '缓存目录   ${_mb(used)}'
+          '${downloadPath != (Pref.downloadPath ?? defaultDownloadRoot) ? ' · 原目录不可用，暂用备用目录' : ''}',
       '最大图片缓存大小   ${_mb(Pref.maxCacheSize)}',
       '清除图片缓存   ${_mb(size)}',
       '查看目录和用量',
@@ -61,23 +60,43 @@ Future<void> tvStorage(BuildContext ctx) => tvGuard(() async {
         SmartDialog.showToast('请先完成或移除缓存任务');
         continue;
       }
-      final ext = await getExternalStorageDirectories();
+      List<Directory>? ext;
+      try {
+        ext = await getExternalStorageDirectories();
+      } catch (_) {
+        // Keep internal storage available without an external volume provider.
+      }
       if (!ctx.mounted) return;
       final paths = {
+        defaultDownloadRoot,
         defDownloadPath,
         for (final dir in ext ?? <Directory>[])
           p.join(dir.path, 'PiliPlusTV', 'download'),
       }.toList();
       final option = await chooseTv(ctx, '缓存目录', [
-        '默认目录',
-        ...paths.skip(1),
+        '默认目录    $defaultDownloadRoot',
+        for (final path in paths.skip(1))
+          path == defDownloadPath ? '应用内部目录    $path' : path,
         '选择其他目录',
       ]);
       if (option == null || !ctx.mounted) continue;
-      final next = option == paths.length
-          ? (await FilePicker.pickDirectory())?.toFilePath()
-          : paths[option];
-      if (next == null || next == downloadPath || !ctx.mounted) continue;
+      String? next;
+      if (option == paths.length) {
+        final uri = await FilePicker.pickDirectory();
+        if (uri == null || !ctx.mounted) continue;
+        if (uri.hasScheme && !uri.isScheme('file')) {
+          SmartDialog.showToast('该目录无法直接写入，请选择应用目录或其它本地目录');
+          continue;
+        }
+        next = uri.toFilePath();
+      } else {
+        next = paths[option];
+      }
+      if (!ctx.mounted ||
+          next == downloadPath &&
+              (Pref.downloadPath ?? defaultDownloadRoot) == next) {
+        continue;
+      }
       if (!await tvConfirm(
         ctx,
         '更改缓存目录',
@@ -90,11 +109,11 @@ Future<void> tvStorage(BuildContext ctx) => tvGuard(() async {
           service.curDownload.value != null) {
         continue;
       }
-      final dir = Directory(next);
-      await dir.create(recursive: true);
-      final probe = await dir.createTemp('.pili-check');
-      await probe.delete();
-      if (next == defDownloadPath) {
+      if (!await canUseDownloadRoot(next, create: true)) {
+        SmartDialog.showToast('目录不可用或没有写入权限，已保留原目录');
+        continue;
+      }
+      if (next == defaultDownloadRoot) {
         await GStorage.setting.delete(SettingBoxKey.downloadPath);
       } else {
         await GStorage.setting.put(SettingBoxKey.downloadPath, next);
@@ -162,6 +181,7 @@ Future<void> _output(BuildContext ctx, File file, String data) async {
 const tvLogMenuValue = tvNetworkDiagnosticBuild ? '网络诊断版' : '查看与导出';
 
 Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
+  var focus = 0;
   final file = await LoggerUtils.getLogsPath();
   while (ctx.mounted) {
     final length = await file.length();
@@ -173,11 +193,13 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
       ],
       '记录错误日志    ${Pref.enableLog ? "开" : "关"}',
       '最近错误    ${_mb(length)}',
+      '系统记录的异常退出',
       '导出错误摘要',
       '导出完整诊断日志（脱敏）',
-      '清空日志',
-    ]);
+      '清空应用日志',
+    ], initial: focus);
     if (selected == null || !ctx.mounted) return;
+    focus = selected;
     if (tvNetworkDiagnosticBuild && selected == 0) {
       final network = await TvNetworkLog.read();
       if (!ctx.mounted) return;
@@ -202,13 +224,19 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
       SmartDialog.showToast('重启后生效');
       continue;
     }
-    if (i == 4) {
+    if (i == 2) {
+      final history = await tvExitHistory();
+      if (!ctx.mounted) return;
+      await readOnTv(ctx, '系统记录的异常退出', history, note: tvExitNote);
+      continue;
+    }
+    if (i == 5) {
       if (await tvConfirm(
         ctx,
-        '清空日志',
+        '清空应用日志',
         tvNetworkDiagnosticBuild
-            ? '删除应用内的错误记录和网络诊断，无法恢复。'
-            : '删除这台设备的错误记录，无法恢复。',
+            ? '删除应用内错误记录和网络诊断，无法恢复。系统退出记录会保留。'
+            : '删除应用内错误记录，无法恢复。系统退出记录会保留。',
         accept: '清空',
       )) {
         if (tvNetworkDiagnosticBuild) await TvNetworkLog.clear();
@@ -216,7 +244,7 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
       }
       continue;
     }
-    final detailed = i == 3;
+    final detailed = i == 4;
     final lines = <String>[];
     final chunks = file
         .openRead(detailed ? 0 : math.max(0, length - 512 * 1024))
@@ -244,15 +272,19 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
       final network = tvNetworkDiagnosticBuild
           ? await TvNetworkLog.read()
           : const <String>[];
-      final exo = tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false);
+      final exo = tvUsesExo;
       body = [
         'PiliPlus TV ${app.version}+${app.buildNumber}',
         '${info.manufacturer}  ${info.model}   Android ${info.version.release} (API ${info.version.sdkInt})',
+        '主板  ${info.board}   硬件平台  ${info.hardware}',
         'ABI  ${info.supportedAbis.join(" / ")}',
-        '播放内核  ${exo ? "ExoPlayer" : "mpv"}',
-        if (exo)
-          '渲染  ${tvPref("tv.render", 0) == 0 ? "SurfaceView" : "TextureView"}',
-        '错误记录  ${lines.length}',
+        '当前内核设置  ${tvMpv.engineLabel}',
+        if (exo) '渲染偏好  $tvRenderName',
+        '应用错误记录  ${lines.length}',
+        '系统记录的异常退出',
+        tvExitNote,
+        await tvExitHistory(),
+        '',
         if (tvNetworkDiagnosticBuild) ...[
           '网络诊断版 · PiliPlusNet    ${network.length} 行',
           '',
@@ -267,9 +299,9 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
           ctx,
           detailed ? '导出完整诊断日志' : '导出错误摘要',
           detailed && tvNetworkDiagnosticBuild
-              ? '包含设备信息、错误位置和最近的首页请求诊断，包括接口路径、网络类型、HTTP 状态、业务码和脱敏错误摘要。不含完整请求、Cookie 值和响应原文。'
+              ? '包含设备信息、错误位置、系统退出时间、类别和已记录的内核，以及最近的首页请求诊断。不含 Cookie 值、请求参数和响应原文。'
               : detailed
-              ? '包含设备型号、系统、播放内核、所有可解析错误的时间、类型和堆栈代码位置。已移除原始请求和异常消息。'
+              ? '包含设备型号、主板、系统、当前内核、系统退出时间、类别和已记录的内核、应用错误时间、类型及代码位置。已移除原始请求和异常消息。'
               : '仅导出最近 40 条异常的类型、时间和应用代码位置。',
           accept: '导出',
         )) {
@@ -401,6 +433,6 @@ Future<void> tvDevice(BuildContext ctx) => tvGuard(() async {
   await readOnTv(
     ctx,
     '设备信息',
-    'PiliPlus TV    ${app.version}+${app.buildNumber}\n${info.manufacturer}  ${info.model}\nAndroid ${info.version.release}    API ${info.version.sdkInt}\n处理器    ${info.supportedAbis.join(" / ")}\n内存    ${info.physicalRamSize} MB\n屏幕    ${size.width.round()} × ${size.height.round()}\n默认内核    ${tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false) ? 'ExoPlayer' : 'media_kit / mpv'}\n\n电视版项目    $tvProjectUrl\n上游    github.com/bggRGjQaUbCoE/PiliPlus',
+    'PiliPlus TV    ${app.version}+${app.buildNumber}\n${info.manufacturer}  ${info.model}\nAndroid ${info.version.release}    API ${info.version.sdkInt}\n主板    ${info.board}   ·   ${info.hardware}\n处理器    ${info.supportedAbis.join(" / ")}\n内存    ${info.physicalRamSize} MB\n屏幕    ${size.width.round()} × ${size.height.round()}\n默认内核    ${tvMpv.engineLabel}\n\n电视版项目    $tvProjectUrl\n上游    github.com/bggRGjQaUbCoE/PiliPlus',
   );
 });

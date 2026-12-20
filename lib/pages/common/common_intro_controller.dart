@@ -15,6 +15,7 @@ import 'package:PiliPlus/pages/video/introduction/ugc/widgets/triple_mixin.dart'
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -40,15 +41,72 @@ abstract class CommonIntroController extends GetxController
 
   bool isProcessing = false;
   Future<void> handleAction(FutureOr Function() action) async {
-    if (!isProcessing) {
-      isProcessing = true;
+    if (isClosed || isProcessing) return;
+    isProcessing = true;
+    try {
       await action();
+    } finally {
       isProcessing = false;
     }
   }
 
   @override
-  late final isLogin = Accounts.main.isLogin;
+  bool get isLogin => Accounts.main.isLogin;
+
+  // These flags are shared by several sheets. They refer to one account and
+  // one video (or one PGC episode), even while the player is switching parts.
+  (Object, (Object, int), String) get interactionTarget =>
+      (Accounts.mainSession, getFavRidType, bvid);
+  (Object, (Object, int), String)? _lastTarget;
+  int _readTicket = 0;
+  bool get interactionKnown =>
+      !isClosed && isLogin && _lastTarget == interactionTarget;
+  int startInteractionRead() => ++_readTicket;
+  bool acceptInteraction(int ticket, (Object, (Object, int), String) target) {
+    if (isClosed ||
+        !isLogin ||
+        target != interactionTarget ||
+        ticket != _readTicket) {
+      return false;
+    }
+    _lastTarget = target;
+    return true;
+  }
+
+  void resetInteraction() {
+    _readTicket++;
+    _lastTarget = null;
+    hasLike.value = false;
+    coinNum.value = 0;
+    hasFav.value = false;
+    favIds = null;
+    quickFavId = null;
+  }
+
+  void applyTriple({
+    required bool liked,
+    required bool collected,
+    required bool paid,
+    num? coins,
+  }) {
+    final stat = getStat();
+    if (liked && !hasLike.value) {
+      stat?.like++;
+      hasLike.value = true;
+    }
+    if (paid && !hasCoin) {
+      final limit = copyright == 2 ? 1 : 2;
+      final spent = (coins ?? limit).toInt().clamp(1, limit);
+      stat?.coin += spent;
+      coinNum.value = spent;
+      GlobalData().afterCoin(spent);
+    }
+    if (collected && !hasFav.value) {
+      stat?.favorite++;
+      hasFav.value = true;
+    }
+    SmartDialog.showToast(hasTriple ? '三连成功' : '未完成全部操作，请核对点赞、投币和收藏状态');
+  }
 
   StatDetail? getStat();
 
@@ -71,7 +129,8 @@ abstract class CommonIntroController extends GetxController
   void onChangeEpisode(BaseEpisodeItem episode);
 
   // 同时观看
-  final bool isShowOnlineTotal = Pref.enableOnlineTotal;
+  // The TV overlay has its own visibility-aware polling loop.
+  final bool isShowOnlineTotal = !PlatformUtils.isTV && Pref.enableOnlineTotal;
   late final RxString total = '1'.obs;
   Timer? timer;
 
@@ -107,11 +166,13 @@ abstract class CommonIntroController extends GetxController
     if (!isShowOnlineTotal) {
       return;
     }
+    final target = (bvid, cid.value);
     final result = await VideoHttp.onlineTotal(
       aid: aid,
       bvid: bvid,
       cid: cid.value,
     );
+    if (isClosed || target != (bvid, cid.value)) return;
     if (result case Success(:final response)) {
       total.value = response;
     }
@@ -129,11 +190,13 @@ abstract class CommonIntroController extends GetxController
     if (stat == null) {
       return;
     }
+    final subject = interactionTarget;
     final res = await VideoHttp.coinVideo(
       bvid: bvid,
       multiply: coin,
       selectLike: coinWithLike ? 1 : 0,
     );
+    if (isClosed || subject != interactionTarget) return;
     if (res.isSuccess) {
       SmartDialog.showToast('投币成功');
       coinNum.value += coin;
@@ -149,15 +212,28 @@ abstract class CommonIntroController extends GetxController
   }
 
   Future<void> queryVideoTags() async {
+    final target = (bvid, cid.value);
     final result = await UserHttp.videoTags(bvid: bvid, cid: cid.value);
-    videoTags.value = result.dataOrNull;
+    if (!isClosed && target == (bvid, cid.value)) {
+      videoTags.value = result.dataOrNull;
+    }
   }
 
   Future<void> viewLater() async {
-    final res = await (hasLater.value
+    final target = interactionTarget;
+    final previous = hasLater.value;
+    final res = await (previous
         ? UserHttp.toViewDel(aids: aid)
         : UserHttp.toViewLater(bvid: bvid));
-    if (res.isSuccess) hasLater.toggle();
+    if (isClosed || target != interactionTarget) return;
+    if (res.isSuccess) {
+      hasLater.value = !previous;
+      if (PlatformUtils.isTV) {
+        SmartDialog.showToast(previous ? '已移出稍后再看' : '已加入稍后再看');
+      }
+    } else {
+      res.toast();
+    }
   }
 }
 
@@ -172,11 +248,17 @@ mixin FavMixin on TripleMixin {
   Future<LoadingState<FavFolderData>> queryVideoInFolder() async {
     favIds = null;
     final (rid, type) = getFavRidType;
+    final owner = Accounts.main;
     final res = await FavHttp.videoInFolder(
       mid: Accounts.main.mid,
       rid: rid,
       type: type,
     );
+    if (isClosed ||
+        !identical(owner, Accounts.main) ||
+        (rid, type) != getFavRidType) {
+      return res;
+    }
     if (res case Success(:final response)) {
       favFolderData.value = response;
       favIds = response.list

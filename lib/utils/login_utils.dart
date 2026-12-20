@@ -45,12 +45,17 @@ abstract final class LoginUtils {
   static Future<void> onLoginMain() async {
     final account = Accounts.main;
     final res = await UserHttp.userInfo();
+    if (!identical(account, Accounts.main) || !account.isLogin) return;
     if (res case Success(:final response)) {
+      if (response.isLogin != true || response.mid != account.mid) {
+        SmartDialog.showToast('账号信息未能核对，请重新登录');
+        return;
+      }
       setWebCookie(account);
       RequestUtils.syncHistoryStatus();
       if (response.isLogin == true) {
         final accountService = Get.find<AccountService>()
-          ..face.value = response.face!;
+          ..face.value = response.face ?? '';
 
         if (accountService.isLogin.value) {
           accountService.isLogin.refresh();
@@ -58,7 +63,7 @@ abstract final class LoginUtils {
           accountService.isLogin.value = true;
         }
 
-        SmartDialog.showToast('main登录成功');
+        SmartDialog.showToast('登录成功');
         if (response != Pref.userInfoCache) {
           await GStorage.userInfo.put('userInfoCache', response);
         }

@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/pages/tv/startup.dart';
 
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
@@ -79,10 +80,19 @@ Future<void> _initDownPath() async {
       downloadPath = defDownloadPath;
     }
   } else if (Platform.isAndroid) {
-    final externalStorageDirPath = (await getExternalStorageDirectory())?.path;
-    downloadPath = externalStorageDirPath != null
-        ? path.join(externalStorageDirPath, PathUtils.downloadDir)
-        : defDownloadPath;
+    try {
+      final external = await getExternalStorageDirectory();
+      if (external != null) {
+        androidDownloadRoot = path.join(external.path, PathUtils.downloadDir);
+      }
+    } catch (_) {
+      // Some TV ROMs have no external storage provider.
+    }
+    downloadPath = await resolveDownloadRoot(
+      saved: Pref.downloadPath,
+      preferred: defaultDownloadRoot,
+      fallback: defDownloadPath,
+    );
   } else {
     downloadPath = defDownloadPath;
   }
@@ -96,29 +106,48 @@ Future<void> _initAppPath() async {
   appSupportDirPath = (await getApplicationSupportDirectory()).path;
 }
 
+Future<void> _selectDisplayMode() async {
+  try {
+    final modes = await FlutterDisplayMode.supported;
+    final selected = GStorage.setting.get(SettingBoxKey.displayMode);
+    final match = modes.firstWhereOrNull((e) => e.toString() == selected);
+    await FlutterDisplayMode.setPreferredMode(match ?? DisplayMode.auto);
+  } catch (_) {
+    // Refresh-rate control is optional and unavailable on some TV firmwares.
+  }
+}
+
 void main() async {
   ScaledWidgetsFlutterBinding.ensureInitialized();
-  MediaKit.ensureInitialized();
-  await _initAppPath();
-  try {
-    await GStorage.init();
-    if (PlatformUtils.isTV) {
-      TvPrivacy.current = TvPrivacy.restore(
-        GStorage.setting.get(TvPrivacy.key) == true,
-      );
+  if (!PlatformUtils.isTV) MediaKit.ensureInitialized();
+  if (PlatformUtils.isTV) {
+    await tvPrepare('应用数据目录', _initAppPath);
+    await tvPrepare('本地设置和账号', GStorage.init);
+    TvPrivacy.current = TvPrivacy.restore(
+      GStorage.setting.get(TvPrivacy.key) == true,
+    );
+    await tvPrepare('临时文件目录', _initTmpPath);
+    await tvPrepare('离线缓存目录', _initDownPath);
+    await tvPrepare('图片缓存', CacheManager.ensureInitialized);
+    await FontUtils.init();
+  } else {
+    await _initAppPath();
+    try {
+      await GStorage.init();
+    } catch (e) {
+      await Utils.copyText(e.toString(), needToast: false);
+      if (kDebugMode) debugPrint('GStorage init error: $e');
+      DeviceUtils.exitApp();
+      return;
     }
-  } catch (e) {
-    await Utils.copyText(e.toString(), needToast: false);
-    if (kDebugMode) debugPrint('GStorage init error: $e');
-    DeviceUtils.exitApp();
+    await Future.wait([
+      _initDownPath(),
+      _initTmpPath(),
+      CacheManager.ensureInitialized(),
+      ?FontUtils.init(),
+    ]);
   }
   ScaledWidgetsFlutterBinding.instance.scaleFactor = Pref.uiScale;
-  await Future.wait([
-    _initDownPath(),
-    _initTmpPath(),
-    CacheManager.ensureInitialized(),
-    ?FontUtils.init(),
-  ]);
   Get
     ..lazyPut(AccountService.new)
     ..lazyPut(DownloadService.new);
@@ -168,18 +197,7 @@ void main() async {
       ),
     );
     if (Platform.isAndroid) {
-      FlutterDisplayMode.supported.then((mode) {
-        final String? storageDisplay = GStorage.setting.get(
-          SettingBoxKey.displayMode,
-        );
-        DisplayMode? displayMode;
-        if (storageDisplay != null) {
-          displayMode = mode.firstWhereOrNull(
-            (e) => e.toString() == storageDisplay,
-          );
-        }
-        FlutterDisplayMode.setPreferredMode(displayMode ?? DisplayMode.auto);
-      });
+      _selectDisplayMode();
     } else {
       ScreenBrightnessPlatform.instance.setAutoReset(false);
     }
@@ -197,8 +215,9 @@ void main() async {
         format: DateFormatUtils.longFormatDs,
       ),
       'Commit Hash': BuildConfig.commitHash,
-      'MPV Api Version':
-          '${NativePlayer.apiVersion >> 16}.${NativePlayer.apiVersion & 0xFFFF}',
+      if (!PlatformUtils.isTV)
+        'MPV Api Version':
+            '${NativePlayer.apiVersion >> 16}.${NativePlayer.apiVersion & 0xFFFF}',
     };
     final fileHandler = await JsonFileHandler.init();
 
@@ -383,7 +402,7 @@ class MyApp extends StatelessWidget {
 
   /// from [DynamicColorBuilderState.initPlatformState]
   static Future<bool> initPlatformState() async {
-    if (_light != null || _dark != null) return true;
+    if (_light != null && _dark != null) return true;
     // Platform messages may fail, so we use a try/catch PlatformException.
     try {
       final colors = await DynamicColorPlugin.channel.invokeMethod(
@@ -399,7 +418,7 @@ class MyApp extends StatelessWidget {
         _dark = corePalettes.toColorScheme(brightness: Brightness.dark);
         return true;
       }
-    } on PlatformException {
+    } catch (_) {
       if (kDebugMode) {
         debugPrint('dynamic_color: Failed to obtain core palette.');
       }
@@ -417,7 +436,7 @@ class MyApp extends StatelessWidget {
         _dark = accentColor.asColorSchemeSeed(variant, .dark);
         return true;
       }
-    } on PlatformException {
+    } catch (_) {
       if (kDebugMode) {
         debugPrint('dynamic_color: Failed to obtain accent color.');
       }
@@ -434,13 +453,13 @@ class _CustomHttpOverrides extends HttpOverrides {
   @override
   HttpClient createHttpClient(SecurityContext? context) {
     final client = super.createHttpClient(context);
-    if (PlatformUtils.isTV && tvPref('tv.ipv4', false)) {
+    if (PlatformUtils.isTV && tvActiveNetwork.ipv4) {
       configureTvIPv4(client, context: context);
     }
     // ..maxConnectionsPerHost = 32
     /// The default value is 15 seconds.
     //   ..idleTimeout = const Duration(seconds: 15);
-    if (kDebugMode || Pref.badCertificateCallback) {
+    if (!PlatformUtils.isTV && (kDebugMode || Pref.badCertificateCallback)) {
       client.badCertificateCallback = (cert, host, port) => true;
     }
     return client;

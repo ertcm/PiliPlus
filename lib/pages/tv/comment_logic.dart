@@ -1,5 +1,36 @@
 import 'package:PiliPlus/pages/tv/emotes.dart';
 
+// The HTTP comment list escapes punctuation. gRPC replies and editor text
+// are already plain text. Decode exactly one layer and never parse markup.
+final _entity = RegExp(
+  r'&(#(?:[0-9]{1,7}|[xX][0-9a-fA-F]{1,6})|quot|apos|amp|lt|gt|nbsp);',
+);
+
+String tvHttpComment(String text) {
+  if (!text.contains('&')) return text;
+  const symbols = {
+    'quot': '"',
+    'apos': "'",
+    'amp': '&',
+    'lt': '<',
+    'gt': '>',
+    'nbsp': '\u00a0',
+  };
+  return text.replaceAllMapped(_entity, (match) {
+    final token = match[1]!;
+    if (symbols[token] case final symbol?) return symbol;
+    final hex = token[1] == 'x' || token[1] == 'X';
+    final n = int.tryParse(token.substring(hex ? 2 : 1), radix: hex ? 16 : 10);
+    if (n == null ||
+        (n < 32 && n != 9 && n != 10 && n != 13) ||
+        n > 0x10ffff ||
+        n >= 0xd800 && n <= 0xdfff) {
+      return match[0]!;
+    }
+    return String.fromCharCode(n);
+  });
+}
+
 class TvComment {
   const TvComment({
     required this.id,

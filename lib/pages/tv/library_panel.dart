@@ -21,6 +21,39 @@ class TvLibraryPlan {
   final List<TvLibraryRow> rows;
   final int? destination;
 
+  /// Apply a confirmed operation to the loaded portion, keeping focus on the
+  /// same work (or the nearest remaining work if it was removed).
+  int apply<T>(List<T> items, String? Function(T) key, int focus) {
+    if (items.isEmpty) return 0;
+    focus = focus.clamp(0, items.length - 1);
+    final anchor = key(items[focus]);
+    switch (action) {
+      case TvLibraryAction.copy:
+        return focus;
+      case TvLibraryAction.move:
+      case TvLibraryAction.remove:
+        final removed = rows.map((r) => r.id).toSet();
+        items.removeWhere((e) => removed.contains(key(e)));
+      case TvLibraryAction.sort:
+        final to = destination;
+        if (rows.length != 1 || to == null || to < 0) return focus;
+        final positions = <int>[];
+        final seen = <String>{};
+        for (var i = 0; i < items.length; i++) {
+          final id = key(items[i]);
+          if (id != null && seen.add(id)) positions.add(i);
+        }
+        final from = items.indexWhere((e) => key(e) == rows.single.id);
+        if (to >= positions.length || from < 0) return focus;
+        items.insert(positions[to], items.removeAt(from));
+    }
+    if (items.isEmpty) return 0;
+    final after = anchor == null
+        ? -1
+        : items.indexWhere((e) => key(e) == anchor);
+    return after < 0 ? focus.clamp(0, items.length - 1) : after;
+  }
+
   String resources({required bool favorites}) {
     final ids = rows.map((r) => r.id).toSet().toList();
     if (ids.isEmpty ||
@@ -73,6 +106,63 @@ Future<bool> tvConfirmLibrary(
   return commit();
 }
 
+/// Reports per-row progress while a custom multi-select operation runs.
+/// Keep completed work out of a retry and distinguish skipped items.
+class TvLibraryBatch {
+  TvLibraryBatch(this._notify);
+  final VoidCallback _notify;
+  final _done = <String>{};
+  final _removed = <String>{};
+  final _issues = <String, String>{};
+  Set<String>? _targets;
+  String? _current;
+  VoidCallback? _cancel;
+  bool _stopped = false;
+
+  bool get stopped => _stopped;
+  bool get active => _targets != null;
+  int get completed => _done.length;
+  int get total => _targets?.length ?? 0;
+  int get processed => completed + _issues.length;
+  String get summary => [
+    if (_stopped && processed < total) '已停止',
+    '完成 $completed / $total 项',
+    for (final label in _issues.values.toSet())
+      '$label ${_issues.values.where((v) => v == label).length} 项',
+  ].join('    ');
+
+  void start(Iterable<String> ids, {VoidCallback? cancel}) {
+    if (_stopped) return;
+    _targets = ids.toSet();
+    _cancel = cancel;
+    _notify();
+  }
+
+  void processing(String title) {
+    if (_stopped) return;
+    _current = title;
+    _notify();
+  }
+
+  void record(String id, {bool removed = false, String? issue}) {
+    if (_targets?.contains(id) != true) return;
+    if (issue != null) {
+      if (!_stopped) _issues[id] = issue;
+    } else {
+      _done.add(id);
+      if (removed) _removed.add(id);
+    }
+    _notify();
+  }
+
+  void _stop() {
+    if (_stopped) return;
+    _stopped = true;
+    _cancel?.call();
+    _notify();
+  }
+}
+
 /// Keep the current selection while fetching another page, cancelling a
 /// destination picker, or retrying an operation.
 class TvLibraryPanel extends StatefulWidget {
@@ -95,17 +185,30 @@ class TvLibraryPanel extends StatefulWidget {
   onSubmit;
   final bool reorder, fixedFirst;
   final List<String>? operations;
-  final Future<bool> Function(BuildContext, int, List<TvLibraryRow>)?
+  final Future<bool> Function(
+    BuildContext,
+    int,
+    List<TvLibraryRow>,
+    TvLibraryBatch,
+  )?
   submitSelection;
 
   @override
   State<TvLibraryPanel> createState() => _TvLibraryPanelState();
 }
 
+List<TvLibraryRow> tvUniqueLibraryRows(Iterable<TvLibraryRow> rows) {
+  final seen = <String>{};
+  return [
+    for (final row in rows)
+      if (row.id.isNotEmpty && seen.add(row.id)) row,
+  ];
+}
+
 class _TvLibraryPanelState extends State<TvLibraryPanel> {
   static const height = 70.0;
-  late final rows = widget.first.rows.toList();
-  late bool more = widget.first.more;
+  late final rows = tvUniqueLibraryRows(widget.first.rows);
+  late bool more = widget.first.more && widget.load != null;
   late final from = rows.indexWhere((r) => r.id == widget.selected);
   late int index = from < 0 ? 0 : from;
   late final checked = <String>{
@@ -114,9 +217,18 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
   final scroll = ScrollController();
   int? action;
   bool busy = false;
+  TvLibraryBatch? _batch;
+  final issues = <String, String>{};
+  void _batchChanged() {
+    if (mounted && _batch != null) setState(() {});
+  }
+
   String? error;
   int get first => widget.fixedFirst ? 1 : 0;
-  bool get all => checked.length == rows.length;
+  bool get all => rows.isNotEmpty && checked.length == rows.length;
+  bool get invalidOrder =>
+      widget.reorder && (from < first || rows.length <= first);
+  int get last => rows.length - (more ? 0 : 1);
   List<String> get options => [
     all ? '取消全选' : '全选已加载',
     ...?widget.operations,
@@ -131,6 +243,9 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
 
   @override
   void dispose() {
+    final job = _batch;
+    _batch = null;
+    job?._stop();
     scroll.dispose();
     super.dispose();
   }
@@ -148,12 +263,18 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
       error = null;
     });
     try {
-      final page = await widget.load!();
-      if (!mounted) return;
       final seen = rows.map((e) => e.id).toSet();
-      rows.addAll(page.rows.where((e) => seen.add(e.id)));
-      more = page.more;
-      index = index.clamp(first, rows.length - 1 + (more ? 1 : 0));
+      final before = rows.length;
+      // A page may overlap the preceding one while a library is changing.
+      // Stop if the server continually returns the same rows.
+      for (var tries = 0; tries < 3 && more && rows.length == before; tries++) {
+        final page = await widget.load!();
+        if (!mounted) return;
+        rows.addAll(page.rows.where((e) => e.id.isNotEmpty && seen.add(e.id)));
+        more = page.more;
+      }
+      if (rows.length == before && more) error = '这一页没有新内容，按确认继续';
+      index = last < first ? 0 : index.clamp(first, last);
       _reveal();
     } catch (_) {
       error = '加载失败，按确认重试';
@@ -164,6 +285,7 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
 
   Future<void> _activate() async {
     if (busy) return;
+    if (invalidOrder || rows.isEmpty && !more) return;
     if (action == null && index == rows.length) {
       await _more();
       return;
@@ -207,24 +329,49 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
       busy = true;
       error = null;
     });
+    final job = widget.submitSelection == null
+        ? null
+        : TvLibraryBatch(_batchChanged);
+    _batch = job;
     try {
-      final done = widget.submitSelection == null
+      final done = job == null
           ? await widget.onSubmit(context, plan)
-          : await widget.submitSelection!(context, action! - 1, plan.rows);
-      if (mounted && done) Navigator.pop(context, true);
+          : await widget.submitSelection!(context, action! - 1, plan.rows, job);
+      if (!mounted) return;
+      if (done && ModalRoute.isCurrentOf(context) == true) {
+        Navigator.pop(context, true);
+      } else if (job != null && job.active) {
+        rows.removeWhere((e) => job._removed.contains(e.id));
+        checked
+          ..retainAll(job._targets!)
+          ..removeAll(job._done);
+        issues
+          ..clear()
+          ..addAll(job._issues);
+        error = job.summary;
+        final retry = rows.indexWhere((r) => checked.contains(r.id));
+        index = retry < 0 ? 0 : retry;
+        action = null;
+        _reveal();
+      }
     } catch (_) {
       error = '操作结果未确认，请刷新列表核对';
     } finally {
+      _batch = null;
       if (mounted) setState(() => busy = false);
     }
   }
 
   void _key(TvKey key) {
-    if (busy) return;
+    if (busy) {
+      if (key == TvKey.back && _batch?.active == true) _batch?._stop();
+      return;
+    }
     if (key == TvKey.back) {
       Navigator.pop(context, false);
       return;
     }
+    if (invalidOrder || last < first) return;
     if (key == TvKey.ok) {
       _activate();
       return;
@@ -250,7 +397,7 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
       if (action != null) {
         action = (action! + step).clamp(0, options.length - 1);
       } else {
-        index = (index + step).clamp(first, rows.length - 1 + (more ? 1 : 0));
+        index = (index + step).clamp(first, last);
         _reveal();
       }
       error = null;
@@ -260,6 +407,30 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
+    final task = _batch?.active == true ? _batch : null;
+    if (invalidOrder || last < first) {
+      return Remote(
+        onKey: (key) {
+          if (key == TvKey.back || key == TvKey.ok) {
+            Navigator.pop(context, false);
+          }
+        },
+        child: AlertDialog(
+          title: Text(
+            widget.title,
+            maxLines: 1,
+            overflow: TextOverflow.ellipsis,
+          ),
+          content: Text(invalidOrder ? '原条目已变化，请刷新后重试' : '暂无可操作的条目'),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(context, false),
+              child: const Text('返回'),
+            ),
+          ],
+        ),
+      );
+    }
     return Remote(
       onKey: _key,
       child: TvBackdrop(
@@ -290,17 +461,33 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
                         ),
                       ),
                     ),
-                    Text(
-                      '已加载 ${rows.length} 项',
-                      style: const TextStyle(color: soft, fontSize: 15),
-                    ),
+                    if (task != null)
+                      GestureDetector(
+                        onTap: task._stop,
+                        child: Text(
+                          task.stopped
+                              ? '正在停止…'
+                              : '已处理 ${task.processed} / ${task.total}    返回停止',
+                          style: TextStyle(color: accent, fontSize: 15),
+                        ),
+                      )
+                    else
+                      Text(
+                        '已加载 ${rows.length} 项',
+                        style: const TextStyle(color: soft, fontSize: 15),
+                      ),
                   ],
                 ),
                 const SizedBox(height: 14),
                 SizedBox(
                   height: 2,
                   child: busy && ModalRoute.isCurrentOf(context) == true
-                      ? LinearProgressIndicator(color: accent)
+                      ? LinearProgressIndicator(
+                          color: accent,
+                          value: task == null || task.total == 0
+                              ? null
+                              : task.processed / task.total,
+                        )
                       : null,
                 ),
                 const SizedBox(height: 6),
@@ -391,6 +578,19 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
                                         ),
                                       ),
                                     ),
+                                    if (issues[row?.id] case final note?)
+                                      Padding(
+                                        padding: const EdgeInsets.only(
+                                          left: 12,
+                                        ),
+                                        child: Text(
+                                          note,
+                                          style: TextStyle(
+                                            color: color,
+                                            fontSize: 14,
+                                          ),
+                                        ),
+                                      ),
                                     if (widget.reorder && selected)
                                       Text(
                                         '原位置',
@@ -471,10 +671,13 @@ class _TvLibraryPanelState extends State<TvLibraryPanel> {
                 ),
                 const SizedBox(height: 12),
                 Text(
-                  error ??
+                  task?._current ??
+                      error ??
                       (widget.reorder
                           ? '上下选择位置    左右翻页    确认预览    返回取消'
                           : '上下浏览    确认勾选    右键操作    左键回到列表    返回取消'),
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
                   style: TextStyle(
                     color: error == null ? soft : accent,
                     fontSize: 14,

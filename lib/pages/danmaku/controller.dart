@@ -1,179 +1,139 @@
-import 'dart:collection';
-import 'dart:io' show File;
-
 import 'package:PiliPlus/grpc/bilibili/community/service/dm/v1.pb.dart';
 import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/danmaku_block.dart';
 import 'package:PiliPlus/models/user/danmaku_rule.dart';
+import 'package:PiliPlus/pages/danmaku/segment_cache.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
-import 'package:PiliPlus/utils/platform_utils.dart';
-import 'package:PiliPlus/utils/storage.dart';
-import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/utils/accounts.dart';
-import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
-import 'package:PiliPlus/utils/utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
+import 'package:PiliPlus/utils/storage.dart';
 import 'package:path/path.dart' as path;
+import 'package:dio/dio.dart' show CancelToken;
 
 class PlDanmakuController {
   PlDanmakuController(
-    this._cid,
-    this._plPlayerController,
+    int cid,
+    this._player,
     this._isFileSource,
-  ) : _mergeDanmaku = _plPlayerController.mergeDanmaku;
+  ) {
+    segments = _createSegments(cid);
+  }
 
-  final bool _mergeDanmaku;
   final bool _isFileSource;
-  late final _isLogin = Accounts.main.isLogin;
-  final PlPlayerController _plPlayerController;
-
-  late int _cid;
-  late final Set<int> _requestedSeg = HashSet();
-  late final Map<int, List<DanmakuElem>> _dmSegMap = HashMap();
-
-  late final Future<void> _shield = _loadRules();
+  final PlPlayerController _player;
+  final _account = Accounts.main;
+  final _owner = Accounts.main.mid;
+  bool get _sameOwner =>
+      identical(Accounts.main, _account) && _owner == _account.mid;
+  bool get _loggedIn => _sameOwner && _account.isLogin;
+  late DanmakuSegments segments;
+  late final Future<RuleFilter> _shield = _loadRules();
+  final _rulesToken = CancelToken();
+  Future<OfflineDanmaku?>? _file;
   bool _disposed = false;
-  Future<void> _loadRules() async {
-    if (!PlatformUtils.isTV) return;
-    final owner = Accounts.main.mid;
-    _plPlayerController.filters = RuleFilter.empty();
-    if (!_isLogin || !tvPref('tv.followShield', true)) return;
-    final key = 'tv.dmShield.$owner';
+
+  Future<RuleFilter> _loadRules() async {
+    if (!PlatformUtils.isTV) return _player.filters;
+    if (!_loggedIn || !tvPref('tv.followShield', true)) {
+      return RuleFilter.empty();
+    }
+    final key = RuleFilter.cacheKey(_owner);
     final cached = GStorage.localCache.get(key);
-    if (cached is RuleFilter) _plPlayerController.filters = cached;
+    final fallback = cached is RuleFilter ? cached : RuleFilter.empty();
+    if (_isFileSource) return fallback;
     try {
-      final res = await DanmakuFilterHttp.danmakuFilter().timeout(
-        const Duration(seconds: 4),
-      );
+      final res =
+          await DanmakuFilterHttp.danmakuFilter(cancelToken: _rulesToken)
+              .timeout(
+                const Duration(seconds: 4),
+                onTimeout: () {
+                  if (!_rulesToken.isCancelled) _rulesToken.cancel();
+                  throw StateError('Danmaku rules timed out');
+                },
+              );
       if (_disposed ||
-          owner != Accounts.main.mid ||
+          !_loggedIn ||
           !res.isSuccess ||
-          !tvPref('tv.followShield', true))
-        return;
+          !tvPref('tv.followShield', true)) {
+        return fallback;
+      }
       final data = res.data;
       final rules = RuleFilter.fromRuleTypeEntries([
         data.rule,
         data.rule1,
         data.rule2,
       ]);
-      _plPlayerController.filters = rules;
-      await GStorage.localCache.put(key, rules);
+      // A storage error must not disable the fresh rules.
+      GStorage.localCache.put(key, rules).ignore();
+      return rules;
     } catch (_) {
-      // Keep only this account's last known rules when offline.
+      return fallback;
     }
+  }
+
+  DanmakuSegments _createSegments(int cid) {
+    late final DanmakuSegments source;
+    bool current() => !_disposed && identical(segments, source) && _sameOwner;
+    source = DanmakuSegments(cid, (index, token) async {
+      if (!current() || cid <= 0) return null;
+      final shield = _shield;
+      final List<DanmakuElem> items;
+      if (_isFileSource) {
+        if (_player.cid != cid || _player.dataSource is! FileSource) {
+          return null;
+        }
+        final file = await (_file ??= OfflineDanmaku.read(
+          path.join(
+            (_player.dataSource as FileSource).dir,
+            PathUtils.danmakuName,
+          ),
+        ));
+        if (!current() || token.isCancelled || file == null) return null;
+        items = await file.rows(index);
+      } else {
+        final response = (await DmGrpc.dmSegMobile(
+          cid: cid,
+          segmentIndex: index + 1,
+          cancelToken: token,
+        )).dataOrNull;
+        if (!current() || token.isCancelled || response == null) return null;
+        if (response.state == 1) _player.dmState.add(cid);
+        items = response.elems;
+      }
+      final filters = await shield;
+      if (!current() || token.isCancelled) return null;
+      if (identical(_player.danmakuSegments, source)) _player.filters = filters;
+      return DanmakuSegment(
+        items,
+        filters: filters,
+        merge: _player.mergeDanmaku,
+        self: _loggedIn ? _player.midHash : null,
+      );
+    });
+    return source;
   }
 
   void dispose() {
     _disposed = true;
-    _dmSegMap.clear();
-    _requestedSeg.clear();
+    if (!_rulesToken.isCancelled) _rulesToken.cancel();
+    if (identical(_player.danmakuSegments, segments)) {
+      _player.danmakuSegments = null;
+    }
+    segments.dispose();
+    _file = null;
   }
 
   void reset(int cid) {
-    _cid = cid;
-    _dmSegMap.clear();
-    _requestedSeg.clear();
+    final bound = identical(_player.danmakuSegments, segments);
+    segments.dispose();
+    _file = null;
+    segments = _createSegments(cid);
+    if (bound) _player.danmakuSegments = segments;
   }
 
-  Future<void> queryDanmaku(int segmentIndex) async {
-    if (_isFileSource) {
-      return;
-    }
-    if (_requestedSeg.contains(segmentIndex)) {
-      return;
-    }
-    _requestedSeg.add(segmentIndex);
-    final cid = _cid;
-    final shield = _shield;
-    final res = await DmGrpc.dmSegMobile(
-      cid: _cid,
-      segmentIndex: segmentIndex + 1,
-    );
-
-    await shield;
-    if (_disposed || cid != _cid) return;
-    if (res case Success(:final response)) {
-      if (response.state == 1) {
-        _plPlayerController.dmState.add(_cid);
-      }
-      handleDanmaku(response.elems);
-    } else {
-      _requestedSeg.remove(segmentIndex);
-    }
-  }
-
-  void handleDanmaku(List<DanmakuElem> elems) {
-    if (elems.isEmpty) return;
-    final uniques = HashMap<String, DanmakuElem>();
-
-    final filters = _plPlayerController.filters;
-    final shouldFilter = filters.count != 0;
-    for (final element in elems) {
-      if (_isLogin) {
-        element.isSelf = element.midHash == _plPlayerController.midHash;
-      }
-
-      if (!element.isSelf) {
-        if (_mergeDanmaku) {
-          final elem = uniques[element.content];
-          if (elem == null) {
-            uniques[element.content] = element..count = 1;
-          } else {
-            elem.count++;
-            continue;
-          }
-        }
-
-        if (shouldFilter && filters.remove(element)) {
-          continue;
-        }
-      }
-
-      final int pos = element.progress ~/ 100; //每0.1秒存储一次
-      (_dmSegMap[pos] ??= []).add(element);
-    }
-  }
-
-  List<DanmakuElem>? getCurrentDanmaku(int progress) {
-    if (_isFileSource) {
-      initFileDmIfNeeded();
-    } else {
-      final int segmentIndex = DmUtils.calcSegment(progress);
-      if (!_requestedSeg.contains(segmentIndex)) {
-        queryDanmaku(segmentIndex);
-        return null;
-      }
-    }
-    return _dmSegMap[progress ~/ 100];
-  }
-
-  bool _fileDmLoaded = false;
-
-  void initFileDmIfNeeded() {
-    if (_fileDmLoaded) return;
-    _fileDmLoaded = true;
-    _initFileDm();
-  }
-
-  @pragma('vm:notify-debugger-on-exception')
-  Future<void> _initFileDm() async {
-    try {
-      final file = File(
-        path.join(
-          (_plPlayerController.dataSource as FileSource).dir,
-          PathUtils.danmakuName,
-        ),
-      );
-      if (!file.existsSync()) return;
-      final bytes = await file.readAsBytes();
-      if (bytes.isEmpty) return;
-      final elem = DmSegMobileReply.fromBuffer(bytes).elems;
-      await _shield;
-      if (!_disposed) handleDanmaku(elem);
-    } catch (e, s) {
-      Utils.reportError(e, s);
-    }
-  }
+  List<DanmakuElem>? getCurrentDanmaku(int progress) =>
+      segments.at(progress, duration: _player.durationInMilliseconds);
 }

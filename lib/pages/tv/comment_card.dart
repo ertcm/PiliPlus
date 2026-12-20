@@ -24,6 +24,17 @@ class TvCommentCard extends StatelessWidget {
   final VoidCallback? onOpen, onPhoto, onThread, onHold;
   static double get extent => 36 + 102 * TvLook.font;
 
+  static double extentFor(TvComment item) {
+    if (item.hasReplies || item.pictures.isNotEmpty) return extent;
+    final text = item.text.trim();
+    final short =
+        text.length <= 18 &&
+        !text.contains('\n') &&
+        !text.contains('\r') &&
+        item.emotes.isEmpty;
+    return 38 + (short ? 50 : 74) * TvLook.font;
+  }
+
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
@@ -113,19 +124,20 @@ class TvCommentCard extends StatelessWidget {
                     child: Column(
                       crossAxisAlignment: CrossAxisAlignment.start,
                       children: [
-                        TvEmoteText(
-                          item.text.trim().isEmpty && photos.isNotEmpty
-                              ? '图片评论'
-                              : item.text.trim(),
-                          maxLines: 2,
-                          emotes: item.emotes,
-                          style: const TextStyle(
-                            color: Colors.white,
-                            fontSize: 16,
-                            height: 1.3,
+                        Expanded(
+                          child: TvEmoteText(
+                            item.text.trim().isEmpty && photos.isNotEmpty
+                                ? '图片评论'
+                                : item.text.trim(),
+                            maxLines: 2,
+                            emotes: item.emotes,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 16,
+                              height: 1.3,
+                            ),
                           ),
                         ),
-                        const Spacer(),
                         if (item.hasReplies || photos.isNotEmpty)
                           GestureDetector(
                             onTap: item.hasReplies ? onThread : onPhoto,

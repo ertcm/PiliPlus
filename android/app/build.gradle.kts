@@ -102,6 +102,8 @@ flutter {
 }
 
 dependencies {
+    // UCropActivity is declared directly in the app manifest. Match image_cropper.
+    implementation("com.github.Yalantis:ucrop:2.2.11")
     val media3 = "1.8.0"
     implementation("androidx.media3:media3-exoplayer:$media3")
     implementation("androidx.media3:media3-exoplayer-hls:$media3")

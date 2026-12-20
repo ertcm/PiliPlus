@@ -1,6 +1,82 @@
 part of 'home.dart';
 
 extension _TvHistory on _TvHomeState {
+  // A player may have been opened several routes deep (an UP, a comment,
+  // or a queue). Refresh once, after returning and the final report. Moving
+  // focus between side-rail items does not mark history as dirty.
+  void _historyChanged(TvHistoryChange event) {
+    if (!mounted ||
+        feed.channel != Channel.mine ||
+        feed.historyOwner.mid != event.uid ||
+        !feed.historyOwner.isLogin ||
+        !identical(feed.historyOwner, Accounts.heartbeat) ||
+        Pref.historyPause ||
+        TvPrivacy.current.anonymousHistory) {
+      return;
+    }
+    if (feed.tab == 1) {
+      if (feed.applyLaterProgress(event) && _front) {
+        if (feed.unfinished && event.seconds == -1) _syncLater(feed);
+        _rebuild();
+      }
+      return;
+    }
+    if (feed.tab != 0) return;
+    _historyDirty = feed;
+    _scheduleHistory();
+  }
+
+  void _scheduleHistory() {
+    if (!_front || _historySyncing || _historyDirty != feed) return;
+    _historyTimer?.cancel();
+    _historyTimer = Timer(const Duration(milliseconds: 450), _refreshHistory);
+  }
+
+  Future<void> _refreshHistory() async {
+    final source = feed;
+    bool current() =>
+        mounted &&
+        source == feed &&
+        _front &&
+        identical(source.historyOwner, Accounts.heartbeat) &&
+        !Pref.historyPause;
+    if (_historyDirty != source || !current() || _historySyncing) return;
+    if (source.busy || opening) {
+      _scheduleHistory();
+      return;
+    }
+    _historySyncing = true;
+    _historyDirty = null;
+    try {
+      final fresh = TvFeed(
+        source.channel,
+        source.tab,
+        librarySearch: source.librarySearch,
+      );
+      await fresh.load();
+      if (!current() || source.busy || opening) {
+        if (mounted && source == feed) _historyDirty = source;
+        return;
+      }
+      if (_historyDirty != null || fresh.error != null || fresh.items.isEmpty) {
+        return;
+      }
+      final next = source.applyRecentHistory(fresh, index);
+      if (next == null) return;
+      final moved = next != index;
+      index = next;
+      _rebuild();
+      if (moved && area == _Area.content) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (current() && area == _Area.content) _reveal();
+        });
+      }
+    } finally {
+      _historySyncing = false;
+      if (mounted) _scheduleHistory();
+    }
+  }
+
   Map<String, Future<void> Function()> _historyActions(TvItem? item) {
     final source = feed;
     if (channel != Channel.mine ||
@@ -9,26 +85,19 @@ extension _TvHistory on _TvHomeState {
       return {};
     }
     final owner = source.historyOwner;
-    bool valid() => mounted && source == feed && Accounts.history == owner;
+    bool valid() =>
+        mounted &&
+        source == feed &&
+        identical(Accounts.history, owner) &&
+        owner.isLogin;
     Future<void> refresh() async {
       if (valid()) _selectTab(source.tab);
     }
 
     return {
-      if (source.tab == 0)
-        '搜索观看记录': () async {
-          final word = await tvInput(
-            context,
-            '搜索观看记录',
-            initial: source.librarySearch,
-            hint: '输入视频标题或 UP 主',
-          );
-          if (word != null && valid()) {
-            _selectTab(0, librarySearch: word.trim());
-          }
-        },
+      if (source.tab == 0) '搜索观看记录': _librarySearch,
       if (source.librarySearch.isNotEmpty)
-        '清除搜索': () async => _selectTab(0, librarySearch: ''),
+        '清除搜索': () async => _clearListSearch(),
       if (item?.historyKey != null)
         '批量删除': () async {
           TvLibraryPage snapshot() => (
@@ -47,12 +116,16 @@ extension _TvHistory on _TvHomeState {
                   selected: item!.historyKey!,
                   first: snapshot(),
                   load: () async {
-                    if (valid()) await source.load();
+                    if (!valid() || source.busy) throw StateError('列表忙');
+                    await source.load();
+                    if (!valid() || source.error != null) {
+                      throw StateError('加载失败');
+                    }
                     return snapshot();
                   },
                   operations: const ['删除所选'],
                   onSubmit: (_, _) async => false,
-                  submitSelection: (ctx, _, rows) => tvConfirmLibrary(
+                  submitSelection: (ctx, _, rows, _) => tvConfirmLibrary(
                     ctx,
                     '删除 ${rows.length} 条观看记录',
                     'UID ${owner.mid}\n\n${rows.map((r) => r.title).join("\n")}',
@@ -87,7 +160,7 @@ extension _TvHistory on _TvHomeState {
             await tvResult(
               () => UserHttp.pauseHistory(!paused, account: owner),
             )) {
-          await RequestUtils.syncHistoryStatus();
+          await RequestUtils.historyStatusChanged(owner, !paused);
         }
       }),
       '清空观看记录': () async {

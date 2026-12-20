@@ -27,40 +27,41 @@ mixin _LiveDMStreamMixin
   });
 
   void startLiveMsgStream() {
-    if (messages.isEmpty) {
-      prefetchDM();
-      if (showSuperChat) getSuperChatMsg();
-    }
-    if (_msgStream != null) {
-      return;
-    }
-    if (dmInfo != null) {
-      initDm(dmInfo!);
-      return;
-    }
-    LiveHttp.liveRoomGetDanmakuToken(roomId: roomId).then((res) {
-      if (res case Success(:final response)) {
-        initDm(dmInfo = response);
-      }
-    });
-  }
-
-  Future<void> initDm(LiveDmInfoData info) async {
-    if (info.hostList.isEmpty) return;
-    _msgStream =
-        LiveMessageStream(
-            streamToken: info.token,
-            roomId: roomId,
-            uid: Accounts.heartbeat.mid,
-            servers: info.hostList
-                .map((host) => 'wss://${host.host}:${host.wssPort}/sub')
-                .toList(),
-          )
-          ..addEventListener(_danmakuListener)
-          ..init();
+    if (!_visibleRoom || _msgStream != null) return;
+    final id = roomId;
+    final session = _msgStream = LiveMessageStream(
+      roomId: id,
+      uid: Accounts.heartbeat.mid,
+      resolve: () async {
+        final info = (await LiveHttp.liveRoomGetDanmakuToken(roomId: id))
+            .dataOrNull;
+        if (info == null || !_visibleRoom || roomId != id) return null;
+        return (
+          token: info.token,
+          servers: [
+            for (final host in info.hostList)
+              Uri(
+                scheme: 'wss',
+                host: host.host,
+                port: host.wssPort,
+                path: '/sub',
+              ),
+          ],
+        );
+      },
+      onMessage: _danmakuListener,
+    );
+    // Only phone layouts have a scrolling conversation list. The TV only
+    // needs messages that will be painted and the separate Super Chat panel.
+    bool current() =>
+        identical(_msgStream, session) && _visibleRoom && roomId == id;
+    if (!PlatformUtils.isTV && messages.isEmpty) prefetchDM(current);
+    if (showSuperChat && superChatMsg.isEmpty) getSuperChatMsg(current);
+    session.init();
   }
 
   void addDm(dynamic msg, [DanmakuContentItem<DanmakuExtra>? item]) {
+    if (PlatformUtils.isTV) return;
     _trimDm();
 
     if (plPlayerController.showDanmaku) {
@@ -78,11 +79,19 @@ mixin _LiveDMStreamMixin
   }
 
   @pragma('vm:notify-debugger-on-exception')
-  void _danmakuListener(dynamic obj) {
+  void _danmakuListener(Map<String, dynamic> obj) {
+    if (!_visibleRoom) return;
     try {
-      // logger.i(' 原始弹幕消息 ======> ${jsonEncode(obj)}');
       switch (obj['cmd']) {
         case 'DANMU_MSG':
+          if (PlatformUtils.isTV &&
+              (_readingRules ||
+                  !plPlayerController.showDanmaku ||
+                  !plPlayerController.enableShowLiveDanmaku.value ||
+                  plPlayerController.danmakuOpacity.value <= 0 ||
+                  danmakuController == null)) {
+            return;
+          }
           final info = obj['info'];
           final first = info[0];
           final content = first[15];
@@ -94,11 +103,6 @@ mixin _LiveDMStreamMixin
             return;
           }
           final Map<String, dynamic> extra = jsonDecode(content['extra']);
-          final name = user['base']['name'];
-          BaseEmote? uemote;
-          if (first[13] case Map<String, dynamic> map) {
-            uemote = BaseEmote.fromJson(map);
-          }
           final checkInfo = info[9];
           final liveExtra = LiveDanmaku(
             id: extra['id_str'],
@@ -107,6 +111,24 @@ mixin _LiveDMStreamMixin
             ts: checkInfo['ts'],
             ct: checkInfo['ct'],
           );
+          final overlay = DanmakuContentItem<DanmakuExtra>(
+            msg,
+            color: DanmakuOptions.blockColorful
+                ? Colors.white
+                : DmUtils.decimalToColor(extra['color']),
+            type: DmUtils.getPosition(extra['mode']),
+            selfSend: isMainLogin && uid == mid,
+            extra: liveExtra,
+          );
+          if (PlatformUtils.isTV) {
+            danmakuController?.addDanmaku(overlay);
+            return;
+          }
+          final name = user['base']['name'];
+          BaseEmote? uemote;
+          if (first[13] case Map<String, dynamic> map) {
+            uemote = BaseEmote.fromJson(map);
+          }
           Owner? reply;
           final replyMid = extra['reply_mid'];
           if (replyMid != null && replyMid != 0) {
@@ -129,21 +151,12 @@ mixin _LiveDMStreamMixin
                   ? UinfoMedal.lightMedal(user['medal'])
                   : null,
             ),
-            DanmakuContentItem(
-              msg,
-              color: DanmakuOptions.blockColorful
-                  ? Colors.white
-                  : DmUtils.decimalToColor(extra['color']),
-              type: DmUtils.getPosition(extra['mode']),
-              // extra['send_from_me'] is invalid
-              selfSend: isMainLogin && uid == mid,
-              extra: liveExtra,
-            ),
+            overlay,
           );
           break;
         case 'SUPER_CHAT_MESSAGE' when showSuperChat:
           final item = SuperChatItem.fromJson(obj['data'], roomId);
-          superChatMsg.insert(0, item);
+          if (isBlocked(item.message, item.uid) || !addSuperChat(item)) return;
           addDm(item);
           if (!enableFSSC) return;
           if (Platform.isAndroid && AndroidHelper.isPipMode) return;
@@ -157,27 +170,13 @@ mixin _LiveDMStreamMixin
             );
           }
           break;
-        // case 'SUPER_CHAT_MESSAGE_DELETE' when showSuperChat:
-        //   if (obj['roomid'] == roomId) {
-        //     final ids = obj['data']?['ids'] as List?;
-        //     if (ids != null && ids.isNotEmpty) {
-        //       if (superChatType == .valid) {
-        //         superChatMsg.removeWhere((e) => ids.contains(e.id));
-        //       } else {
-        //         bool? refresh;
-        //         for (final id in ids) {
-        //           if (superChatMsg.firstWhereOrNull((e) => e.id == id)
-        //               case final item?) {
-        //             item.deleted = true;
-        //             refresh ??= true;
-        //           }
-        //         }
-        //         if (refresh ?? false) {
-        //           superChatMsg.refresh();
-        //         }
-        //       }
-        //     }
-        //   }
+        case 'SUPER_CHAT_MESSAGE_DELETE' when showSuperChat:
+          if (obj['data']?['ids'] case final List ids) {
+            removeSuperChats(
+              ids.map((e) => int.tryParse(e.toString())).whereType<int>(),
+            );
+          }
+          break;
         case 'WATCHED_CHANGE':
           watchedShow.value = obj['data']['text_large'];
           break;
@@ -188,10 +187,7 @@ mixin _LiveDMStreamMixin
           title.value = obj['data']['title'];
           break;
         case 'MESSAGEBOX_USER_MEDAL_CHANGE':
-          if (kDebugMode) {
-            debugPrint(Utils.jsonEncoder.convert(obj));
-          }
-          if (isMainLogin) {
+          if (_sameUser) {
             final json = obj['data']['uinfo_medal'];
             final updateRuid = json['ruid'];
             final medalRuid = medal.rawValue?.ruid;

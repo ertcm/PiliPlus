@@ -32,6 +32,7 @@ import 'package:PiliPlus/pages/live_room/widgets/live_player_layout.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_room_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/player_focus.dart';
 import 'package:PiliPlus/pages/tv/player.dart';
+import 'package:PiliPlus/pages/tv/danmaku_layer.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
@@ -156,13 +157,43 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     super.didPopNext();
   }
 
+  Object? _coveredSource;
   Future<void> _onPopNext() async {
+    if (!mounted || liveController.isClosed) return;
+    final sameOwner = PlPlayerController.playOwner == _playOwner;
+    final source = _coveredSource;
+    _coveredSource = null;
+    liveController.tvCovered = false;
     if (!plPlayerController.isLive) {
       plPlayerController.isLive = true;
       liveController.isLoaded.refresh();
     }
     plPlayerController.danmakuController = liveController.danmakuController;
     _setPlayCallBack();
+    if (PlatformUtils.isTV) {
+      plPlayerController.addStatusLister(playerListener);
+      final state = WidgetsBinding.instance.lifecycleState;
+      liveController.tvInBackground =
+          state == .paused || state == .hidden || state == .detached;
+      plPlayerController
+        ..visible = state == .resumed
+        ..showDanmaku = !liveController.tvInBackground;
+      final reuse =
+          sameOwner &&
+          source != null &&
+          identical(source, plPlayerController.dataSource) &&
+          !plPlayerController.processing &&
+          plPlayerController.dataStatus.value == .loaded &&
+          plPlayerController.videoPlayerController != null &&
+          plPlayerController.cid == null;
+      await liveController.restoreTvPlayer(reuse: reuse);
+      if (mounted &&
+          !liveController.tvCovered &&
+          PlPlayerController.playOwner == _playOwner) {
+        playerListener(plPlayerController.playerStatus);
+      }
+      return;
+    }
     liveController.startService(startDM: false);
     if (plPlayerController.playerStatus.isPlaying &&
         plPlayerController.cid == null) {
@@ -178,7 +209,7 @@ class _LiveRoomPageState extends State<LiveRoomPage>
       }
       await liveController.playerInit(autoplay: shouldPlay);
     }
-    if (!mounted) return;
+    if (!mounted || liveController.tvCovered) return;
     plPlayerController.addStatusLister(playerListener);
   }
 
@@ -188,13 +219,31 @@ class _LiveRoomPageState extends State<LiveRoomPage>
     plPlayerController.removeStatusLister(playerListener);
     liveController
       ..danmakuController?.clear()
-      ..stopService(stopTrace: false)
       ..isPlaying = plPlayerController.playerStatus.isPlaying;
+    if (PlatformUtils.isTV) {
+      final ready =
+          liveController.isLoaded.value &&
+          !plPlayerController.processing &&
+          plPlayerController.dataStatus.value == .loaded &&
+          plPlayerController.videoPlayerController != null;
+      _coveredSource = ready ? plPlayerController.dataSource : null;
+      if (!ready) liveController.isPlaying = null;
+      // Unmount the old platform view before the next page binds the same
+      // engine. Keeping two live surfaces made disposal detach the new page.
+      liveController
+        ..coverTvPlayer()
+        ..isLoaded.value = false;
+      plPlayerController.pause();
+    } else {
+      liveController.stopService(stopTrace: false);
+    }
     super.didPushNext();
   }
 
   void playerListener(PlayerStatus status) {
-    if (status.isPlaying) {
+    if (status.isPlaying &&
+        !liveController.tvInBackground &&
+        !liveController.tvCovered) {
       liveController
         ..danmakuController?.resume()
         ..startService();
@@ -208,11 +257,14 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   @override
   void dispose() {
     removeObserverMobile(this);
+    if (PlatformUtils.isTV) liveController.coverTvPlayer();
     videoPlayerServiceHandler?.onVideoDetailDispose(heroTag);
     if (Platform.isAndroid && !plPlayerController.setSystemBrightness) {
       ScreenBrightnessPlatform.instance.resetApplicationScreenBrightness();
     }
-    PlPlayerController.setPlayCallBack(null);
+    if (PlPlayerController.playOwner == _playOwner) {
+      PlPlayerController.setPlayCallBack(null);
+    }
     plPlayerController
       ..removeStatusLister(playerListener)
       ..dispose();
@@ -229,6 +281,22 @@ class _LiveRoomPageState extends State<LiveRoomPage>
 
   @override
   void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (PlatformUtils.isTV) {
+      plPlayerController.visible = state == .resumed;
+      if (state == .paused || state == .hidden || state == .detached) {
+        liveController
+          ..tvInBackground = true
+          ..stopService();
+        plPlayerController
+          ..showDanmaku = false
+          ..danmakuController?.clear();
+      } else if (state == .resumed && liveController.tvInBackground) {
+        liveController.tvInBackground = false;
+        plPlayerController.showDanmaku = true;
+        playerListener(plPlayerController.playerStatus);
+      }
+      return;
+    }
     if (plPlayerController.visible = state == .resumed) {
       if (!plPlayerController.showDanmaku) {
         liveController
@@ -952,6 +1020,21 @@ class LiveDanmaku extends StatefulWidget {
 class _LiveDanmakuState extends State<LiveDanmaku> {
   PlPlayerController get plPlayerController => widget.plPlayerController;
 
+  DanmakuController<DanmakuExtra>? _bound;
+
+  @override
+  void dispose() {
+    if (PlatformUtils.isTV && _bound != null) {
+      if (identical(_bound, widget.liveRoomController.danmakuController)) {
+        widget.liveRoomController.danmakuController = null;
+      }
+      if (identical(_bound, plPlayerController.danmakuController)) {
+        plPlayerController.danmakuController = null;
+      }
+    }
+    super.dispose();
+  }
+
   @override
   void didUpdateWidget(LiveDanmaku oldWidget) {
     super.didUpdateWidget(oldWidget);
@@ -966,10 +1049,26 @@ class _LiveDanmakuState extends State<LiveDanmaku> {
   @override
   Widget build(BuildContext context) {
     final option = DanmakuOptions.get(notFullscreen: widget.notFullscreen);
-    return DanmakuScreen<DanmakuExtra>(
-      createdController: (e) => widget.liveRoomController.danmakuController =
-          plPlayerController.danmakuController = e,
-      option: option,
-    );
+    void bind(DanmakuController<DanmakuExtra> controller) {
+      if (PlatformUtils.isTV &&
+          (widget.liveRoomController.tvCovered ||
+              widget.liveRoomController.isClosed)) {
+        return;
+      }
+      _bound = controller;
+      widget.liveRoomController.danmakuController =
+          plPlayerController.danmakuController = controller;
+    }
+
+    if (PlatformUtils.isTV) {
+      return TvDanmakuLayer<DanmakuExtra>(
+        visible:
+            plPlayerController.enableShowLiveDanmaku.value &&
+            plPlayerController.danmakuOpacity.value > 0,
+        createdController: bind,
+        option: option,
+      );
+    }
+    return DanmakuScreen<DanmakuExtra>(createdController: bind, option: option);
   }
 }

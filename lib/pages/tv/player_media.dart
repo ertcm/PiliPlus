@@ -9,7 +9,7 @@ extension _RoomTools on TvPlayerState {
       return;
     }
     _hide();
-    panelOpen = true;
+    _panelWidth = tvChoicePanelWidth;
     try {
       await showDialog<void>(
         context: context,
@@ -19,7 +19,9 @@ extension _RoomTools on TvPlayerState {
             persist: room.superChatType == SuperChatType.persist,
             items: [
               for (final item in room.superChatMsg)
-                if (!item.deleted && item.roomid == room.roomId)
+                if (!item.deleted &&
+                    item.roomid == room.roomId &&
+                    !room.isBlocked(item.message, item.uid))
                   (
                     id: item.id,
                     author: item.userInfo.uname,
@@ -34,11 +36,7 @@ extension _RoomTools on TvPlayerState {
               final result = await LiveHttp.superChatMsg(id);
               if (!mounted || room.isClosed || room.roomId != id) return;
               if (!result.isSuccess) throw StateError('留言加载失败');
-              final ids = room.superChatMsg.map((v) => v.id).toSet();
-              room.superChatMsg.addAll([
-                for (final item in result.data.list ?? [])
-                  if (ids.add(item.id)) item,
-              ]);
+              room.mergeSuperChats(result.data.list ?? const []);
             },
             read: (item) =>
                 _read('${item.author}   ·   ¥${item.price}', item.message),
@@ -46,7 +44,7 @@ extension _RoomTools on TvPlayerState {
         ),
       );
     } finally {
-      panelOpen = false;
+      _panelWidth = null;
       if (mounted) _show();
     }
   }

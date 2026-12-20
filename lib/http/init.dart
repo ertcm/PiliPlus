@@ -32,7 +32,7 @@ class Request {
   static final Request _instance = Request._internal();
   static late AccountManager accountManager;
   static final _enableHttp2 =
-      Pref.enableHttp2 && !(PlatformUtils.isTV && tvPref('tv.ipv4', false));
+      Pref.enableHttp2 && !(PlatformUtils.isTV && tvActiveNetwork.ipv4);
   static late final Dio dio;
   static Dio? _http11Dio;
   static Dio get http11Dio =>
@@ -44,7 +44,9 @@ class Request {
     accountManager = AccountManager();
     dio.interceptors.add(accountManager);
     Accounts.refresh();
-    LoginUtils.setWebCookie();
+    // TV navigation and video playback use the native cookie jar. Setting
+    // WebView cookies here starts Chromium on every cold launch.
+    if (!PlatformUtils.isTV) LoginUtils.setWebCookie();
 
     if (Accounts.main.isLogin) {
       final coin = Pref.userInfoCache?.money;
@@ -57,7 +59,10 @@ class Request {
   }
 
   static Future<void> setCoin() async {
+    final owner = Accounts.main;
+    if (!owner.isLogin) return;
     final res = await UserHttp.getCoin();
+    if (!identical(owner, Accounts.main) || !owner.isLogin) return;
     if (res case Success(:final response)) {
       GlobalData().coins = response;
     }
@@ -141,7 +146,12 @@ class Request {
     final bool enableSystemProxy;
     late final String systemProxyHost;
     late final int? systemProxyPort;
-    if (Pref.enableSystemProxy) {
+    if (PlatformUtils.isTV) {
+      final proxy = tvActiveNetwork.proxy;
+      enableSystemProxy = proxy != null;
+      systemProxyHost = proxy?.host ?? '';
+      systemProxyPort = proxy?.port;
+    } else if (Pref.enableSystemProxy) {
       systemProxyHost = Pref.systemProxyHost;
       systemProxyPort = int.tryParse(Pref.systemProxyPort);
       enableSystemProxy = systemProxyPort != null && systemProxyHost.isNotEmpty;
@@ -155,7 +165,6 @@ class Request {
               ..idleTimeout = const Duration(seconds: 15)
               ..autoUncompress = false
               ..findProxy = ((_) => 'PROXY $systemProxyHost:$systemProxyPort')
-              ..badCertificateCallback = (cert, host, port) => true
           : () => HttpClient()
               ..idleTimeout = const Duration(seconds: 15)
               ..autoUncompress = false, // Http2Adapter没有自动解压, 统一行为
@@ -164,17 +173,18 @@ class Request {
     final connectionManager = _enableHttp2
         ? ConnectionManager(
             idleTimeout: const Duration(seconds: 15),
-            onClientCreate: enableSystemProxy
-                ? (_, config) => config
-                    ..proxy = Uri(
-                      scheme: 'http',
-                      host: systemProxyHost,
-                      port: systemProxyPort,
-                    )
-                    ..onBadCertificate = (_) => true
-                : Pref.badCertificateCallback
-                ? (_, config) => config.onBadCertificate = (_) => true
-                : null,
+            onClientCreate: (_, config) {
+              if (enableSystemProxy) {
+                config.proxy = Uri(
+                  scheme: 'http',
+                  host: systemProxyHost,
+                  port: systemProxyPort,
+                );
+              }
+              if (!PlatformUtils.isTV && Pref.badCertificateCallback) {
+                config.onBadCertificate = (_) => true;
+              }
+            },
           )
         : null;
     return (http11Adapter, connectionManager);
@@ -239,12 +249,9 @@ class Request {
       TvNetworkLog.install(
         dio,
         http2: _enableHttp2,
-        proxy:
-            Pref.enableSystemProxy &&
-            Pref.systemProxyHost.isNotEmpty &&
-            int.tryParse(Pref.systemProxyPort) != null,
+        proxy: tvActiveNetwork.proxy != null,
       );
-    } else if (kDebugMode) {
+    } else if (kDebugMode && !PlatformUtils.isTV) {
       dio.interceptors.add(
         LogInterceptor(
           request: false,

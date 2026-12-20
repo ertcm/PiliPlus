@@ -6,7 +6,7 @@ import 'package:PiliPlus/common/widgets/modal_bottom_sheet_layout.dart';
 import 'package:PiliPlus/common/widgets/selection_text.dart';
 import 'package:PiliPlus/grpc/bilibili/im/type.pbenum.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
-    show ReplyInfo;
+    as reply;
 import 'package:PiliPlus/grpc/im.dart';
 import 'package:PiliPlus/http/dynamics.dart';
 import 'package:PiliPlus/http/fav.dart';
@@ -31,11 +31,11 @@ import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
-import 'package:PiliPlus/utils/storage.dart';
-import 'package:PiliPlus/utils/storage_key.dart';
+import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:fixnum/fixnum.dart' show Int64;
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart' show LengthLimitingTextInputFormatter;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -43,15 +43,32 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 abstract final class RequestUtils {
-  static Future<void> syncHistoryStatus() async {
+  static int _historyRefresh = 0;
+  static Future<bool> syncHistoryStatus() async {
     final account = Accounts.history;
-    if (!account.isLogin) {
-      return;
+    final request = ++_historyRefresh;
+    if (!account.isLogin) return true;
+    try {
+      final res = await UserHttp.historyStatus(account: account);
+      if (request != _historyRefresh ||
+          !identical(account, Accounts.history) ||
+          !account.isLogin) {
+        return false;
+      }
+      if (res case Success(:final response)) {
+        await Pref.cacheHistoryPause(account.mid, response);
+        return true;
+      }
+    } catch (_) {
+      // Startup and login can continue using this account's cached state.
     }
-    final res = await UserHttp.historyStatus(account: account);
-    if (res case Success(:final response)) {
-      GStorage.localCache.put(LocalCacheKey.historyPause, response);
-    }
+    return false;
+  }
+
+  static Future<void> historyStatusChanged(Account account, bool paused) async {
+    if (!account.isLogin) return;
+    if (identical(account, Accounts.history)) _historyRefresh++;
+    await Pref.cacheHistoryPause(account.mid, paused);
   }
 
   // 1：小视频（已弃用）
@@ -251,24 +268,91 @@ abstract final class RequestUtils {
     }
   }
 
-  static ReplyInfo replyCast(Map res) {
-    Map? emote = res['content']['emote'];
-    emote?.forEach((key, value) {
-      value['size'] = value['meta']['size'];
-    });
-    return ReplyInfo.create()..mergeFromProto3Json(
-      res
-        ..['content'].remove('members')
-        ..['id'] = res['rpid']
-        ..['member']['name'] = res['member']['uname']
-        ..['member']['face'] = res['member']['avatar']
-        ..['member']['level'] = res['member']['level_info']['current_level']
-        ..['member']['vipStatus'] = res['member']['vip']['vipStatus']
-        ..['member']['vipType'] = res['member']['vip']['vipType']
-        ..['member']['officialVerifyType'] =
-            res['member']['official_verify']['type']
-        ..['content']['emotes'] = emote,
-      ignoreUnknownFields: true,
+  /// The post endpoint may return only an ID, or omit parts of the member
+  /// and emote metadata. Preserve the coordinates needed for a visibility
+  /// check independently of those optional presentation fields.
+  static reply.ReplyInfo replyCast(
+    Map res, {
+    int? oid,
+    int? type,
+    int? mid,
+    int? root,
+    int? parent,
+    String? message,
+    Object? fallbackId,
+    List? pictures,
+    Map<String, int>? mentions,
+  }) {
+    int? number(Object? value) => value is int ? value : int.tryParse('$value');
+    Int64 id(Object? value, [int? fallback]) =>
+        Int64(number(value) ?? fallback ?? 0);
+    Map fields(Object? value) => value is Map ? value : const {};
+    String string(Object? value) => value is String ? value : '';
+    final member = fields(res['member']);
+    final user = id(res['mid'], number(member['mid']) ?? mid);
+    final vip = fields(member['vip']);
+    final content = fields(res['content']);
+    final emotes = fields(content['emote'] ?? content['emotes']);
+    final images = content['pictures'] is List
+        ? content['pictures'] as List
+        : pictures;
+    final body = reply.Content(
+      message: message ?? string(content['message']),
+      atNameToMid: mentions?.entries.map(
+        (it) => MapEntry(it.key, Int64(it.value)),
+      ),
+    );
+    for (final item in emotes.entries) {
+      if (item.key is! String || item.value is! Map) continue;
+      final value = fields(item.value);
+      body.emotes[item.key as String] = reply.Emote(
+        id: id(value['id']),
+        packageId: id(value['package_id']),
+        size: id(fields(value['meta'])['size'] ?? value['size'], 1),
+        text: string(value['text']),
+        url: string(value['url']),
+        gifUrl: string(value['gif_url'] ?? value['gifUrl']),
+        webpUrl: string(value['webp_url'] ?? value['webpUrl']),
+        jumpUrl: string(value['jump_url']),
+        jumpTitle: string(value['jump_title']),
+      );
+    }
+    for (final img in images?.whereType<Map>() ?? const <Map>[]) {
+      final url = string(img['img_src'] ?? img['imgSrc']);
+      if (url.isEmpty) continue;
+      body.pictures.add(
+        reply.Picture(
+          imgSrc: url,
+          imgHeight: double.tryParse(
+            '${img['img_height'] ?? img['imgHeight']}',
+          ),
+          imgWidth: double.tryParse('${img['img_width'] ?? img['imgWidth']}'),
+          imgSize: double.tryParse('${img['img_size'] ?? img['imgSize']}'),
+        ),
+      );
+    }
+    return reply.ReplyInfo(
+      id: id(res['rpid_str'] ?? res['rpid'], number(fallbackId)),
+      oid: id(res['oid'], oid),
+      type: id(res['type'], type),
+      mid: user,
+      root: id(res['root'], root),
+      parent: id(res['parent'], parent),
+      dialog: id(res['dialog']),
+      like: id(res['like']),
+      count: id(res['rcount'] ?? res['count']),
+      ctime: id(res['ctime'], DateTime.now().millisecondsSinceEpoch ~/ 1000),
+      member: reply.Member(
+        mid: user,
+        name: string(member['uname'] ?? member['name']),
+        face: string(member['avatar'] ?? member['face']),
+        level: id(fields(member['level_info'])['current_level']),
+        vipStatus: id(vip['vipStatus'] ?? vip['vip_status']),
+        vipType: id(vip['vipType'] ?? vip['vip_type']),
+        officialVerifyType: id(fields(member['official_verify'])['type'], -1),
+      ),
+      content: body,
+      replyControl: reply.ReplyControl(action: id(res['action'])),
     );
   }
 

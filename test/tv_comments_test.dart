@@ -1,3 +1,5 @@
+import 'dart:async' show Completer;
+
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
 import 'package:PiliPlus/pages/tv/comment_card.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
@@ -7,6 +9,18 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('decode one HTTP escape layer, preserving punctuation, emotes and literal text', () {
+    expect(
+      tvHttpComment('&#34;原话&#34; &amp; &lt;b&gt; [doge] &#x1f600;'),
+      '"原话" & <b> [doge] 😀',
+    );
+    expect(tvHttpComment('a &quot; b &#39; c'), 'a " b \' c');
+    expect(tvHttpComment('&amp;#34;'), '&#34;');
+    expect(
+      tvHttpComment('&invalid; &#1114112; &#xd800; &#0;'),
+      '&invalid; &#1114112; &#xd800; &#0;',
+    );
+  });
   const child = TvComment(
     id: 81,
     root: 80,
@@ -257,6 +271,47 @@ void main() {
       );
       expect(count, 5);
       expect(result, VisibilityResult.incomplete);
+    },
+  );
+
+  testWidgets(
+    'pending insert cannot accept stale text or overwrite newer edits',
+    (tester) async {
+      final waiting = Completer<String?>();
+      String? draft;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () async {
+                draft = await showDialog<String>(
+                  context: context,
+                  builder: (_) => TvDraft(
+                    title: '输入评论',
+                    initial: 'old',
+                    limit: 120,
+                    insert: (_, _) => waiting.future,
+                  ),
+                );
+              },
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('@用户'));
+      await tester.pump();
+      await tester.enterText(find.byType(TextField), 'new text');
+      await tester.tap(find.text('预览'));
+      await tester.pump();
+      expect(draft, isNull);
+      waiting.complete('@名字 ');
+      await tester.pumpAndSettle();
+      await tester.tap(find.text('预览'));
+      await tester.pumpAndSettle();
+      expect(draft, 'new text@名字');
     },
   );
 

@@ -140,7 +140,11 @@ abstract final class UserHttp {
       options: Options(extra: {'account': account ?? Accounts.history}),
     );
     if (res.data['code'] == 0) {
-      return Success(res.data['data']);
+      return switch (res.data['data']) {
+        true || 1 => const Success(true),
+        false || 0 => const Success(false),
+        _ => const Error('无法识别观看记录状态'),
+      };
     } else {
       return Error(res.data['message']);
     }
@@ -171,6 +175,7 @@ abstract final class UserHttp {
   static Future<LoadingState<void>> toViewLater({
     String? bvid,
     Object? aid,
+    bool notify = true,
   }) async {
     assert(aid != null || bvid != null);
     final res = await Request().post(
@@ -183,16 +188,23 @@ abstract final class UserHttp {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     if (res.data['code'] == 0) {
-      SmartDialog.showToast('yeah！稍后再看');
+      if (notify) SmartDialog.showToast('已加入稍后再看');
       return const Success(null);
     } else {
-      SmartDialog.showToast(res.data['message'].toString());
-      return const Error(null);
+      final error = Error(
+        res.data['message']?.toString() ?? '稍后再看操作失败',
+        code: int.tryParse(res.data['code'].toString()),
+      );
+      if (notify) error.toast();
+      return error;
     }
   }
 
   // 移除已观看
-  static Future<LoadingState<void>> toViewDel({required Object aids}) async {
+  static Future<LoadingState<void>> toViewDel({
+    required Object aids,
+    bool notify = true,
+  }) async {
     final Map<String, dynamic> params = {
       'csrf': Accounts.main.csrf,
       'resources': aids,
@@ -203,11 +215,15 @@ abstract final class UserHttp {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     if (res.data['code'] == 0) {
-      SmartDialog.showToast('yeah！成功移除');
+      if (notify) SmartDialog.showToast('已移出稍后再看');
       return const Success(null);
     } else {
-      SmartDialog.showToast(res.data['message'].toString());
-      return const Error(null);
+      final error = Error(
+        res.data['message']?.toString() ?? '稍后再看操作失败',
+        code: int.tryParse(res.data['code'].toString()),
+      );
+      if (notify) error.toast();
+      return error;
     }
   }
 

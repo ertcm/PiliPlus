@@ -194,9 +194,13 @@ class _TvLiveGuideState extends State<TvLiveGuide> {
                       ),
                     ),
                     const SizedBox(width: 18),
-                    Text(
-                      '${widget.groups[group].name}   /   ${entries.length} 个分区',
-                      style: const TextStyle(color: soft, fontSize: 15),
+                    Flexible(
+                      child: Text(
+                        '${widget.groups[group].name}   /   ${entries.length} 个分区',
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: const TextStyle(color: soft, fontSize: 15),
+                      ),
                     ),
                   ],
                 ),

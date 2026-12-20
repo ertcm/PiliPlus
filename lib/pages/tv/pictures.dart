@@ -21,6 +21,10 @@ String? tvMediaUrl(String? raw) {
   return uri.scheme == 'http' ? uri.replace(scheme: 'https').toString() : value;
 }
 
+List<String> tvLivePhotoSources(Iterable<String> urls) => {
+  for (final url in urls) ?tvMediaUrl(url),
+}.toList();
+
 /// Only apply the Bilibili image service's suffixes to public, unsigned URLs.
 /// Some older pictures work only at the original path, others only as WebP.
 List<String> tvPictureSources(String raw, {required bool thumbnail}) {
@@ -61,18 +65,22 @@ class TvPicture extends StatelessWidget {
     this.url, {
     super.key,
     this.thumbnail = false,
+    this.inline = false,
     this.onRetry,
     this.zoom = 1,
     this.origin = Alignment.center,
   });
   final String url;
-  final bool thumbnail;
+  final bool thumbnail, inline;
   final VoidCallback? onRetry;
   final double zoom;
   final Alignment origin;
 
   Widget _frame(BuildContext context, Widget image, int? frame, bool sync) {
     if (frame == null) {
+      if (inline) {
+        return const SizedBox(height: 96, child: TvBuffering(busy: true));
+      }
       return thumbnail
           ? const ColoredBox(color: surface)
           : const TvBuffering(busy: true);
@@ -95,6 +103,17 @@ class TvPicture extends StatelessWidget {
     final sources = tvPictureSources(url, thumbnail: thumbnail);
     Widget attempt(int i) {
       if (i == sources.length) {
+        if (inline) {
+          return SizedBox(
+            height: 72,
+            child: Center(
+              child: Text(
+                '图片暂时无法加载，按确认查看原图',
+                style: TextStyle(color: TvLook.hint),
+              ),
+            ),
+          );
+        }
         if (thumbnail) {
           return const ColoredBox(
             color: surface,
@@ -116,8 +135,16 @@ class TvPicture extends StatelessWidget {
         key: ValueKey(src),
         image: ResizeImage(
           TvCover.provider(src),
-          width: thumbnail ? 240 : 2160,
-          height: thumbnail ? 240 : 3200,
+          width: thumbnail
+              ? 240
+              : inline
+              ? 1280
+              : 2160,
+          height: thumbnail
+              ? 240
+              : inline
+              ? 2400
+              : 3200,
           policy: ResizeImagePolicy.fit,
         ),
         fit: thumbnail ? BoxFit.cover : BoxFit.contain,

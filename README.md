@@ -4,13 +4,13 @@
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
 
-**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://raw.githubusercontent.com/ertcm/PiliPlus/d08dfd9b97e284d7bdf68c87c756eda31cff16f8/PiliPlus-TV-2.2.1-15.apk) · [发布说明 2.2.1+15](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-15) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.2.1-16/PiliPlus-TV-2.2.1-16.apk) · [发布说明 2.2.1+16](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-16) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
 
 首次安装请使用上方 APK。默认每天首次启动时检查更新，可在「设置 → 其它设置 → 自动检查更新」关闭。确认后才会下载。更新页显示进度，允许通知后也能在通知栏查看。校验通过后显示安装包路径，可用「安装（选择安装器）」手动选择安装器。已安装的用户可在「设置 → 其它设置 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
 
 此测试版沿用本机调试签名。自行构建的 APK 若签名不同，Android 将拒绝覆盖安装。
 
-[安装与遥控器指南](TV.md) · [PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [上游原始说明](README.upstream.md)
+[安装与遥控器指南](TV.md) · [PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [+16 测试记录](TV_AUDIT.md) · [上游原始说明](README.upstream.md)
 
 ![视频详情页，包含视频简介、UP 主、互动按钮、标签和相关推荐](docs/tv/v13-detail.png)
 
@@ -18,12 +18,12 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 | 场景 | 用法 |
 | --- | --- |
-| 浏览与搜索 | 侧栏切换推荐、分区、影视、直播、动态和个人内容。搜索页提供屏幕键盘、联想和热搜，可把特定类型的搜索结果固定到自定义页。 |
-| 视频详情 | 长按卡片选择「查看详情」。可以浏览简介、UP 主页、视频 TAG、评论、分 P、合集和相关推荐。「页面设置 → 播放前查看详情」可改为直接进入详情。 |
+| 浏览与搜索 | 侧栏上下移动只改变高亮，确认进入栏目，再次确认当前栏目或短按菜单键刷新。长按菜单键打开快捷操作。搜索页提供屏幕键盘、联想和热搜，可把特定类型的搜索结果固定到自定义页。 |
+| 视频详情 | 在「遥控器设置 → 首页封面点击行为」选择「直接播放」或「进入详情页」。长按卡片也可选择「查看详情」，浏览简介、UP 主页、视频 TAG、评论、分 P、合集和相关推荐。 |
 | 播放 | 确认暂停或继续，左右短按调整进度，长按逐档加速，松开跳转。按下选择控制栏按钮，菜单键打开更多设置。左下角的在线人数和右上角的时钟可以独立开关。 |
 | 弹幕与互动 | 长按控制栏的「弹幕」调节行高、显示区域、字号和不透明度。支持常驻进度条、弹幕热度图、评论与回复、评论图片放大、发评反诈和空降助手。 |
 | 个性化 | 支持动态取色、19 种预设主题色、遥控器色球、字体缩放、栏目排序、遥控器快捷键和控制栏按钮排序。 |
-| 播放内核 | 默认 mpv，可切换到 Media3 ExoPlayer。可查看解码器和设备报告的 HDR 能力。 |
+| 播放内核 | 默认 Media3 ExoPlayer，可切换到 mpv。遇到 AVC 花屏或切集闪退，可尝试「音视频设置 → 播放器内核 → mpv · 兼容软解」。可查看解码器和设备报告的 HDR 能力。 |
 
 <details>
 <summary>查看更多实机截图</summary>
@@ -53,6 +53,7 @@ cd PiliPlus
 
 - 基于 [bggRGjQaUbCoE/PiliPlus 的 7929ad2](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 开发，沿用其 Flutter 工程、账号体系、内容接口和播放逻辑。感谢 [PiliPala](https://github.com/guozhigq/pilipala)、[PiliPalaX](https://github.com/orz12/PiliPalaX) 及历代贡献者。
 - 本分支合并并适配了 **BLBL 下游项目 [MyMaskKing/blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)** 的部分功能和源码逻辑，包括三栏搜索、遥控器焦点、影视角标识别、高赞弹幕标识和播放设置。相关逻辑按 PiliPlus 的 Flutter 与 Android 架构移植，具体对应关系见[逐项对照](BLBL_UP_AUDIT.md)。感谢 BLBL 原作者和 blbl-up 维护者。
+- 弹幕使用 [canvas_danmaku](third_party/canvas_danmaku/README.md) 的电视端修改版，保留上游 PR #20 的满轨处理。感谢 Predidit 和 PiliPlus 分支的贡献者，组件继续采用 [MIT 许可](third_party/canvas_danmaku/LICENSE)。
 - 感谢 [media-kit](https://github.com/media-kit/media-kit) 和 [AndroidX Media3](https://github.com/androidx/media) 提供播放能力。
 
 ## 反馈与许可

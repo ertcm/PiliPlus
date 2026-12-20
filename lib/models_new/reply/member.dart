@@ -1,3 +1,4 @@
+import 'package:PiliPlus/utils/parse_int.dart';
 import 'package:PiliPlus/models/model_avatar.dart';
 import 'package:PiliPlus/models_new/reply/level_info.dart';
 import 'package:PiliPlus/models_new/reply/nameplate.dart';
@@ -45,14 +46,14 @@ class ReplyMember {
   });
 
   factory ReplyMember.fromJson(Map<String, dynamic> json) => ReplyMember(
-    mid: json['mid'] as String?,
+    mid: json['mid']?.toString(),
     uname: json['uname'] as String?,
     sex: json['sex'] as String?,
     sign: json['sign'] as String?,
     avatar: json['avatar'] as String?,
-    rank: json['rank'] as String?,
-    faceNftNew: json['face_nft_new'] as int?,
-    isSeniorMember: json['is_senior_member'] as int?,
+    rank: json['rank']?.toString(),
+    faceNftNew: safeToInt(json['face_nft_new']),
+    isSeniorMember: safeToInt(json['is_senior_member']),
     senior: json['senior'] == null
         ? null
         : Senior.fromJson(json['senior'] as Map<String, dynamic>),

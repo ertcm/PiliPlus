@@ -54,14 +54,14 @@ class _TvChatRailState extends State<TvChatRail> {
   bool refreshing = false, failed = false;
   List<TvChat> rows = [];
   int now = 0, index = 0;
+  int? _nextExpiry;
+  double get _rowHeight => 116 + (TvLook.font - 1).clamp(0.0, .15) * 80;
+  int get _seconds => DateTime.now().millisecondsSinceEpoch ~/ 1000;
 
   @override
   void initState() {
     super.initState();
     _sync();
-    timer = Timer.periodic(const Duration(seconds: 1), (_) {
-      if (mounted && rows.isNotEmpty) setState(_sync);
-    });
     WidgetsBinding.instance.addPostFrameCallback((_) {
       if (mounted) _reload();
     });
@@ -73,10 +73,35 @@ class _TvChatRailState extends State<TvChatRail> {
     _sync();
   }
 
+  // Incoming messages already rebuild the rail through the room observer.
+  // Between expirations only countdown labels change. In particular, don't
+  // copy and sort the entire retained history on every tick.
+  void _tick(Timer _) {
+    final stamp = _seconds;
+    if (!mounted || stamp == now) return;
+    if (stamp < now || _nextExpiry == null || stamp >= _nextExpiry!) {
+      setState(_sync);
+    } else {
+      setState(() => now = stamp);
+    }
+  }
+
   void _sync() {
-    now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+    now = _seconds;
     final current = rows.isEmpty ? null : rows[index].id;
     rows = tvVisibleChat(widget.items, now, persist: widget.persist);
+    _nextExpiry = null;
+    for (final v in rows) {
+      if (v.end > now && (_nextExpiry == null || v.end < _nextExpiry!)) {
+        _nextExpiry = v.end;
+      }
+    }
+    if (_nextExpiry == null) {
+      timer?.cancel();
+      timer = null;
+    } else {
+      timer ??= Timer.periodic(const Duration(seconds: 1), _tick);
+    }
     final i = rows.indexWhere((item) => item.id == current);
     final next = i >= 0
         ? i
@@ -94,7 +119,7 @@ class _TvChatRailState extends State<TvChatRail> {
   void _reveal() {
     if (!scroll.hasClients) return;
     final p = scroll.position;
-    final top = index * 116.0, bottom = top + 116;
+    final top = index * _rowHeight, bottom = top + _rowHeight;
     if (top < p.pixels || bottom > p.pixels + p.viewportDimension) {
       scroll.jumpTo(
         (top < p.pixels ? top : bottom - p.viewportDimension).clamp(
@@ -237,7 +262,7 @@ class _TvChatRailState extends State<TvChatRail> {
                             ),
                           )
                         : ListView.builder(
-                            itemExtent: 116,
+                            itemExtent: _rowHeight,
                             controller: scroll,
                             itemCount: rows.length,
                             itemBuilder: (_, i) {
@@ -245,7 +270,7 @@ class _TvChatRailState extends State<TvChatRail> {
                               final focus = i == index;
                               final fg = focus ? ink : Colors.white;
                               final dt = DateTime.fromMillisecondsSinceEpoch(
-                                v.start * 1000,
+                                v.start.clamp(0, 253402300799) * 1000,
                               );
                               final time =
                                   '${dt.hour.toString().padLeft(2, '0')}:${dt.minute.toString().padLeft(2, '0')}';

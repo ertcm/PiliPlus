@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:PiliPlus/pages/tv/comment_logic.dart';
 import 'package:PiliPlus/pages/tv/library_panel.dart';
 import 'package:flutter/services.dart';
@@ -36,6 +38,41 @@ void main() {
       );
     },
   );
+  test(
+    'confirmed operations retain selection and only remove affected items',
+    () {
+      final all = [first, second, third];
+      String key(TvLibraryRow item) => item.id;
+      expect(
+        TvLibraryPlan(TvLibraryAction.copy, [first]).apply(all, key, 2),
+        2,
+      );
+      expect(all, [first, second, third]);
+      expect(
+        TvLibraryPlan(TvLibraryAction.sort, [
+          first,
+        ], destination: 2).apply(all, key, 0),
+        2,
+      );
+      expect(all, [second, third, first]);
+      expect(
+        TvLibraryPlan(TvLibraryAction.move, [second]).apply(all, key, 2),
+        1,
+      );
+      expect(all, [third, first]);
+      expect(
+        TvLibraryPlan(TvLibraryAction.remove, [first]).apply(all, key, 1),
+        0,
+      );
+      expect(all, [third]);
+      expect(
+        TvLibraryPlan(TvLibraryAction.remove, [third]).apply(all, key, 0),
+        0,
+      );
+      expect(all, isEmpty);
+    },
+  );
+
   test('watch later only accepts positive aid values', () {
     final plan = TvLibraryPlan(TvLibraryAction.copy, [
       (id: '57', title: 'a', cover: null),
@@ -151,6 +188,157 @@ void main() {
     await tester.pumpAndSettle();
     expect(tester.takeException(), isNull);
   }
+
+  testWidgets(
+    'batch back stops outstanding work and a retry keeps just unfinished rows',
+    (tester) async {
+      final anchor = GlobalKey();
+      final pending = Completer<void>();
+      final submissions = <List<String>>[];
+      int stops = 0;
+      await tester.binding.setSurfaceSize(const Size(960, 470));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      await tester.pumpWidget(MaterialApp(home: SizedBox(key: anchor)));
+      final result = showDialog<bool>(
+        context: anchor.currentContext!,
+        builder: (_) => TvLibraryPanel(
+          title: '离线缓存',
+          selected: '',
+          first: (rows: [first, second, third], more: false),
+          operations: const [
+            '更新弹幕',
+            '更新音量均衡',
+            '更新片段',
+            '更新字幕、分段信息',
+            '更新合集信息',
+            '删除所选',
+          ],
+          onSubmit: (_, _) async => false,
+          submitSelection: (context, index, rows, job) async {
+            submissions.add(rows.map((e) => e.id).toList());
+            job.start(
+              submissions.last,
+              cancel: () {
+                stops++;
+                pending.complete();
+              },
+            );
+            if (submissions.length > 1) return true;
+            job
+              ..record(first.id)
+              ..record(second.id, issue: '部分更新')
+              ..processing(third.title);
+            await pending.future;
+            expect(job.stopped, isTrue);
+            job.record(third.id, issue: '未完成');
+            return false;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await press(tester, [right, ok, down, ok]);
+      expect(find.textContaining('已处理 2 / 3'), findsOneWidget);
+      await press(tester, [ok, ok]);
+      expect(submissions, hasLength(1));
+      await press(tester, [back]);
+      expect(stops, 1);
+      expect(find.textContaining('已停止'), findsOneWidget);
+      expect(find.text('部分更新'), findsOneWidget);
+      expect(find.text('已选 2 项'), findsOneWidget);
+      await press(tester, [right, down, ok]);
+      expect(await result, isTrue);
+      expect(submissions.last, [second.id, third.id]);
+    },
+  );
+
+  testWidgets(
+    'after a partial batch deletion only remaining rows can be resubmitted',
+    (tester) async {
+      final anchor = GlobalKey();
+      await tester.pumpWidget(MaterialApp(home: SizedBox(key: anchor)));
+      final result = showDialog<bool>(
+        context: anchor.currentContext!,
+        builder: (_) => TvLibraryPanel(
+          title: '批量管理',
+          selected: '',
+          first: (rows: [first, second], more: false),
+          operations: const ['删除所选'],
+          onSubmit: (_, _) async => false,
+          submitSelection: (context, index, rows, job) async {
+            job
+              ..start(rows.map((r) => r.id))
+              ..record(first.id, removed: true)
+              ..record(second.id, issue: '删除未完成');
+            return false;
+          },
+        ),
+      );
+      await tester.pumpAndSettle();
+      await press(tester, [right, ok, down, ok]);
+      expect(find.text('已加载 1 项'), findsOneWidget);
+      expect(find.text('已选 1 项'), findsOneWidget);
+      expect(find.text('视频一'), findsNothing);
+      expect(find.text('删除未完成'), findsOneWidget);
+      await press(tester, [back]);
+      expect(await result, isFalse);
+    },
+  );
+
+  testWidgets(
+    'first-page and subsequent duplicate resources are counted once and repeated pages are bounded',
+    (tester) async {
+      final anchor = GlobalKey();
+      await tester.pumpWidget(MaterialApp(home: SizedBox(key: anchor)));
+      int loads = 0;
+      showDialog<bool>(
+        context: anchor.currentContext!,
+        builder: (_) => TvLibraryPanel(
+          title: '我的收藏',
+          selected: first.id,
+          first: (rows: [first, first], more: true),
+          load: () async {
+            loads++;
+            return (
+              rows: loads > 3 ? [second, second] : [first, first],
+              more: loads <= 3,
+            );
+          },
+          onSubmit: (_, _) async => false,
+        ),
+      );
+      await tester.pumpAndSettle();
+      expect(find.text('已加载 1 项'), findsOneWidget);
+      expect(find.text('取消全选'), findsOneWidget);
+      await press(tester, [down, ok]);
+      expect(loads, 3);
+      expect(find.textContaining('这一页没有新内容'), findsOneWidget);
+      await press(tester, [ok]);
+      expect(find.text('已加载 2 项'), findsOneWidget);
+      expect(find.text('已选 1 项'), findsOneWidget);
+    },
+  );
+
+  testWidgets('empty lists and stale sort targets cannot index missing rows', (
+    tester,
+  ) async {
+    final anchor = GlobalKey();
+    await tester.pumpWidget(MaterialApp(home: SizedBox(key: anchor)));
+    for (final sort in [false, true]) {
+      final result = showDialog<bool>(
+        context: anchor.currentContext!,
+        builder: (_) => TvLibraryPanel(
+          title: '我的收藏',
+          selected: third.id,
+          first: (rows: sort ? [first, second] : <TvLibraryRow>[], more: false),
+          reorder: sort,
+          onSubmit: (_, _) async => throw StateError('unexpected submit'),
+        ),
+      );
+      await tester.pumpAndSettle();
+      await press(tester, [down, right, ok]);
+      expect(await result, isFalse);
+    }
+  });
 
   testWidgets(
     'batch moves retain selection on another page and require explicit confirmation',

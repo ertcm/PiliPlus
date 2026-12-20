@@ -5,6 +5,7 @@ import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models_new/video/video_detail/data.dart';
 import 'package:PiliPlus/models_new/video/video_relation/data.dart';
+import 'package:PiliPlus/pages/tv/later.dart';
 import 'package:PiliPlus/pages/tv/catalog.dart';
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
 import 'package:PiliPlus/pages/tv/comment_service.dart';
@@ -32,16 +33,22 @@ Future<bool?> openTvVideoDetails(
   TvItem item, {
   bool fromPlayer = false,
   bool cardActions = false,
-}) => Navigator.of(context).push<bool>(
-  PageRouteBuilder(
-    settings: const RouteSettings(name: '/tv/video-details'),
-    transitionDuration: const Duration(milliseconds: 150),
-    reverseTransitionDuration: const Duration(milliseconds: 120),
-    pageBuilder: (_, _, _) => _VideoDetails(item, fromPlayer, cardActions),
-    transitionsBuilder: (_, animation, _, child) =>
-        FadeTransition(opacity: animation, child: child),
-  ),
-);
+}) {
+  if (IdUtils.videoId(item.bvid) == null) {
+    SmartDialog.showToast('无效的视频编号');
+    return Future.value(false);
+  }
+  return Navigator.of(context).push<bool>(
+    PageRouteBuilder(
+      settings: const RouteSettings(name: '/tv/video-details'),
+      transitionDuration: const Duration(milliseconds: 150),
+      reverseTransitionDuration: const Duration(milliseconds: 120),
+      pageBuilder: (_, _, _) => _VideoDetails(item, fromPlayer, cardActions),
+      transitionsBuilder: (_, animation, _, child) =>
+          FadeTransition(opacity: animation, child: child),
+    ),
+  );
+}
 
 class _VideoDetails extends StatefulWidget {
   const _VideoDetails(this.item, this.fromPlayer, this.cardActions);
@@ -53,7 +60,7 @@ class _VideoDetails extends StatefulWidget {
 
 class _VideoDetailsState extends State<_VideoDetails> {
   TvItem get item => widget.item;
-  String get bvid => item.bvid!;
+  late final String bvid = IdUtils.videoId(item.bvid)!;
   VideoDetailData? data;
   VideoRelation? relation;
   List<TvItem> related = [], parts = [], episodes = [];
@@ -61,15 +68,22 @@ class _VideoDetailsState extends State<_VideoDetails> {
   bool loading = true, failed = false, busy = false;
   int session = 0, relationRequest = 0;
   late final watch = TvDetailProgress(bvid);
-  int? get initialCid => (item.cid ?? 0) > 0 ? item.cid : data?.cid;
+  int? get initialCid {
+    if ((item.cid ?? 0) > 0) return item.cid;
+    if (item.partNumber case final part? when part > 0) {
+      return data?.pages?.elementAtOrNull(part - 1)?.cid ?? data?.cid;
+    }
+    return data?.cid;
+  }
+
   int? get cid => widget.fromPlayer ? initialCid : watch.current ?? initialCid;
   int? _position(int? part) {
     final local = watch.position(part);
     if (local != null) return tvPref('tv.resume', true) ? local : 0;
-    return part == initialCid ? item.progress : null;
+    return part == initialCid ? item.autoProgress : null;
   }
 
-  int get aid => data?.aid ?? item.aid ?? IdUtils.bv2av(bvid);
+  int get aid => (data?.aid ?? 0) > 0 ? data!.aid! : IdUtils.bv2av(bvid);
   int? get mid => data?.owner?.mid ?? item.mid;
   String get title => data?.title ?? item.title;
   String get desc => [
@@ -172,7 +186,7 @@ class _VideoDetailsState extends State<_VideoDetails> {
 
   Future<void> _relation() async {
     final request = ++relationRequest;
-    final user = Accounts.main.mid;
+    final session = Accounts.mainSession;
     VideoRelation? next;
     if (Accounts.main.isLogin) {
       try {
@@ -181,7 +195,9 @@ class _VideoDetailsState extends State<_VideoDetails> {
         // Never assume an unknown like, coin or follow status is false.
       }
     }
-    if (mounted && request == relationRequest && user == Accounts.main.mid) {
+    if (mounted &&
+        request == relationRequest &&
+        session == Accounts.mainSession) {
       setState(() => relation = next);
     }
   }
@@ -204,6 +220,7 @@ class _VideoDetailsState extends State<_VideoDetails> {
       context,
       target.bvid!,
       cid: same ? cid : part,
+      pageNumber: identical(target, item) ? item.partNumber : null,
       title: target.bvid == bvid ? title : target.title,
       cover: same ? data?.pic ?? item.cover : target.cover,
       progress: sameVideo ? _position(same ? cid : part) : target.progress,
@@ -254,7 +271,9 @@ class _VideoDetailsState extends State<_VideoDetails> {
       SmartDialog.showToast('请在「我的」登录后操作');
       return;
     }
-    final user = Accounts.main.mid;
+    final user = Accounts.main.mid, session = Accounts.mainSession;
+    bool valid() =>
+        active && Accounts.main.isLogin && session == Accounts.mainSession;
     if (op == .favorite) {
       await tvChooseVideoFolders(
         context,
@@ -271,17 +290,22 @@ class _VideoDetailsState extends State<_VideoDetails> {
       return;
     }
     if (op == .later) {
-      await tvWrite(
-        context,
-        '加入稍后再看',
-        title,
-        () => UserHttp.toViewLater(bvid: bvid),
-        owner: user,
-      );
+      final remove = TvLater.current[aid] == true;
+      if (await tvChangeLater(
+            context,
+            aid: aid,
+            title: title,
+            remove: remove,
+            confirm: true,
+            current: () => active,
+          ) &&
+          mounted) {
+        setState(() {});
+      }
       return;
     }
     await _relation();
-    if (!mounted || !active || user != Accounts.main.mid) return;
+    if (!mounted || !valid()) return;
     final current = relation;
     if (current == null ||
         current.like == null ||
@@ -297,10 +321,13 @@ class _VideoDetailsState extends State<_VideoDetails> {
         title,
         () => VideoHttp.likeVideo(bvid: bvid, type: !liked),
         owner: user,
+        current: valid,
       );
       if (success && mounted) {
         final stats = data?.stat;
-        if (stats != null) stats.like += liked ? -1 : 1;
+        if (stats != null && (!liked || stats.like > 0)) {
+          stats.like += liked ? -1 : 1;
+        }
         unawaited(_relation());
       }
       return;
@@ -315,11 +342,7 @@ class _VideoDetailsState extends State<_VideoDetails> {
       '投 1 枚硬币',
       if (remaining >= 2) '投 2 枚硬币',
     ]);
-    if (!mounted ||
-        !active ||
-        user != Accounts.main.mid ||
-        count == null ||
-        count <= 0) {
+    if (!mounted || !valid() || count == null || count <= 0) {
       return;
     }
     final confirm = await chooseTv(context, '将消耗 $count 枚硬币，投币后无法撤回', [
@@ -327,11 +350,7 @@ class _VideoDetailsState extends State<_VideoDetails> {
       '确认投币',
       if (!current.like!) '投币并点赞',
     ]);
-    if (!mounted ||
-        !active ||
-        user != Accounts.main.mid ||
-        confirm == null ||
-        confirm == 0) {
+    if (!mounted || !valid() || confirm == null || confirm == 0) {
       return;
     }
     final success = await tvResult(
@@ -341,6 +360,7 @@ class _VideoDetailsState extends State<_VideoDetails> {
         selectLike: confirm == 2 ? 1 : 0,
       ),
       done: '投币成功',
+      current: valid,
     );
     if (success && mounted) {
       final s = data?.stat;
@@ -516,7 +536,12 @@ class _VideoDetailsState extends State<_VideoDetails> {
           count: stats?.favorite,
           active: relation?.favorite == true,
         ),
-        button(.later, '稍后再看', Icons.watch_later_outlined),
+        button(
+          .later,
+          TvLater.current[aid] == true ? '移出稍后再看' : '稍后再看',
+          Icons.watch_later_outlined,
+          active: TvLater.current[aid] == true,
+        ),
         button(.more, '更多', Icons.more_horiz_rounded),
       ],
       tags: tags,

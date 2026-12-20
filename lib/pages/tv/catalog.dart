@@ -1,14 +1,20 @@
+import 'package:PiliPlus/pages/tv/later.dart';
+import 'package:PiliPlus/pages/tv/verification.dart';
 import 'package:PiliPlus/pages/tv/tv_filters.dart';
 import 'package:PiliPlus/http/dynamics.dart';
 import 'package:PiliPlus/http/member.dart';
+import 'package:PiliPlus/models_new/history/list.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
-import 'package:PiliPlus/pages/tv/people.dart';
+import 'package:PiliPlus/pages/tv/dynamic_content.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart';
 import 'package:PiliPlus/pages/tv/search_filters.dart';
 import 'package:PiliPlus/pages/tv/article_content.dart';
-import 'package:PiliPlus/models/common/video/source_type.dart';
+import 'package:PiliPlus/pages/tv/queue_source.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/http/fav.dart';
+import 'package:PiliPlus/models_new/fav/fav_folder/list.dart';
+import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/models/common/fav_order_type.dart';
 import 'package:PiliPlus/models/common/later_view_type.dart';
 import 'package:PiliPlus/http/live.dart';
@@ -43,7 +49,7 @@ enum TvSettingSection {
   player(
     SettingType.playSetting,
     Icons.tune_rounded,
-    '确认键暂停或继续，左右调整进度。按上键打开更多设置，按下键打开控制栏。',
+    '默认按确认键暂停或继续，左右调整进度。按下打开控制栏，菜单键打开更多设置。',
   ),
   video(
     SettingType.videoSetting,
@@ -58,7 +64,7 @@ enum TvSettingSection {
   subtitle(
     null,
     Icons.closed_caption_outlined,
-    '播放时按上键选择「字幕」切换字幕轨道。这里的样式设置在下次打开视频时生效。',
+    '在播放菜单的「播放」栏选择「字幕」切换字幕轨道。这里的样式设置在下次播放时生效。',
   ),
   sponsor(null, Icons.shield_outlined, '播放时按下键选择「空降助手」，可查看片段信息、投票或提交片段。'),
   reply(
@@ -91,13 +97,13 @@ enum TvSettingSection {
     Icons.dashboard_customize_outlined,
     '选择开机打开的页面、自定义导航栏及栏目排序。设置和推荐始终可用。',
   ),
-  remote(null, Icons.settings_remote_outlined, '按键仅影响播放页。返回键始终保留，长按确认可绑定一个操作。'),
+  remote(null, Icons.settings_remote_outlined, '设置首页封面点击行为和播放快捷键。返回键始终保留。'),
   network(null, Icons.lan_outlined, 'CDN 和缓冲设置下次播放时生效，网络重试和代理设置需重启应用。'),
-  live(null, Icons.live_tv, '直播缓冲填 0 使用自动设置。在直播分区中按菜单键编辑我的分区。'),
+  live(null, Icons.live_tv, '直播缓冲填 0 使用自动设置。在直播分区中长按菜单键编辑我的分区。'),
   extra(
     SettingType.extraSetting,
     Icons.settings_outlined,
-    '搜索历史只保存在这台设备上。关闭记录后，已有的搜索历史仍可查看。',
+    '管理缓存、日志和配置，查看设备能力、检查更新，或调整搜索和关注列表偏好。',
   );
 
   const TvSettingSection(this.source, this.icon, this.description);
@@ -190,11 +196,16 @@ class TvItem {
     this.bvid,
     this.cid,
     this.progress,
+    this.viewedAt,
+    this.partNumber,
+    this.course = false,
+    this.finished = false,
     this.duration,
     this.room,
     this.season,
     this.ep,
     this.folder,
+    this.folderAttr,
     this.keyword,
     this.redirect,
     this.post,
@@ -208,10 +219,24 @@ class TvItem {
   });
   final RcmdVideoItemAppModel? feedback;
   final String title;
-  final int? published;
+  final int? published, viewedAt, partNumber;
+  final bool finished, course;
   final String? cover, by, badge, views, bvid, keyword, redirect;
   final int? cid, progress, duration, room, season, ep, folder;
-  final int? mid, aid, profile, article;
+  final int? mid, aid, profile, article, folderAttr;
+  bool get defaultFolder => BiliUtils.isDefaultFav(folderAttr);
+
+  factory TvItem.favoriteFolder(FavFolderInfo info) {
+    final attr = info.attr < 0 ? null : info.attr;
+    return TvItem(
+      info.title,
+      folder: info.id,
+      folderAttr: attr,
+      cover: info.cover,
+      by: '${info.mediaCount} 个视频',
+      badge: attr == null ? '收藏夹' : '收藏夹 · ${BiliUtils.isPublicFavText(attr)}',
+    );
+  }
   final String? historyKey, favResource, series;
   bool get hasSeries => (season ?? 0) > 0 && series != null;
   bool get hasActions =>
@@ -223,16 +248,18 @@ class TvItem {
       aid != null;
   final DynamicItemModel? post;
   TvQueueEntry? get queueEntry {
-    if (bvid?.startsWith('BV') != true ||
+    final valid = IdUtils.videoId(bvid);
+    if (valid == null ||
         room != null ||
         season != null ||
         ep != null ||
+        course ||
         (redirect?.contains('/bangumi/') ?? false) ||
         (redirect?.contains('/cheese/') ?? false)) {
       return null;
     }
     return TvQueueEntry(
-      bvid!,
+      valid,
       title,
       cid: (cid ?? 0) > 0 ? cid : null,
       cover: cover,
@@ -242,6 +269,110 @@ class TvItem {
 
   String get identity =>
       '${historyKey ?? favResource ?? post?.idStr ?? profile ?? article ?? bvid ?? room ?? season ?? folder ?? keyword ?? title}:$cid:$ep';
+
+  /// History carries a watched timestamp, not a publication date. A completed
+  /// entry draws a full bar but must restart from zero when opened.
+  static TvItem? fromHistory(HistoryItemModel value) {
+    final h = value.history, kind = h.business;
+    final key = kind != null && kind.isNotEmpty && (value.kid ?? 0) > 0
+        ? '${kind}_${value.kid}'
+        : null;
+    final author = value.authorName?.trim() ?? '';
+    final name = value.title?.trim() ?? '';
+    final cover = value.cover?.isNotEmpty == true
+        ? value.cover
+        : value.covers?.firstOrNull;
+    if (kind == 'live') {
+      if ((h.oid ?? 0) <= 0) return null;
+      return TvItem(
+        name.isEmpty ? author : name,
+        by: author,
+        mid: value.authorMid,
+        cover: cover,
+        historyKey: key,
+        viewedAt: value.viewAt,
+        room: h.oid,
+        badge: value.liveStatus == 1 ? '直播中' : '未开播',
+      );
+    }
+    if (kind == 'article' || kind == 'article-list') {
+      final id = kind == 'article' ? h.oid : h.cid;
+      if ((id ?? 0) <= 0) return null;
+      return TvItem(
+        name,
+        by: author,
+        mid: value.authorMid,
+        cover: cover,
+        article: id,
+        historyKey: key,
+        viewedAt: value.viewAt,
+        badge: '专栏',
+      );
+    }
+    final course = kind == 'cheese';
+    final ep = (h.epid ?? 0) > 0 ? h.epid : null;
+    final episode = ep != null || kind == 'pgc' || course;
+    final aid = (h.oid ?? 0) > 0 ? h.oid : null;
+    final bv = IdUtils.videoId(
+      h.bvid,
+      aid: !episode && kind == 'archive' ? aid : null,
+    );
+    final destination = episode ? value.uri : null;
+    if (bv == null &&
+        ep == null &&
+        (destination == null || PageUtils.pgcTarget(destination) == null)) {
+      return null;
+    }
+    final part = !episode && (h.page ?? 0) > 0 ? h.page : null;
+    final isMulti = part != null && (part > 1 || (value.videos ?? 0) > 1);
+    final show = value.showTitle?.trim() ?? '';
+    final by = episode && show.isNotEmpty && show != name
+        ? show
+        : (author.isNotEmpty ? author : show);
+    return TvItem(
+      name.isEmpty ? show : name,
+      by: by,
+      mid: value.authorMid,
+      historyKey: key,
+      cover: cover,
+      bvid: bv,
+      aid: !episode || course ? aid : null,
+      cid: h.cid,
+      duration: value.duration,
+      progress: (value.progress ?? 0) < 0 ? 0 : value.playbackProgress,
+      ep: ep,
+      redirect: destination,
+      course: course,
+      partNumber: part,
+      viewedAt: value.viewAt,
+      finished: value.progress == -1,
+      badge: value.progress == -1
+          ? (isMulti ? 'P$part · 已看完' : '已看完')
+          : isMulti
+          ? 'P$part'
+          : null,
+    );
+  }
+
+  double get progressRatio {
+    if (finished) return 1;
+    if ((duration ?? 0) <= 0 || (progress ?? 0) <= 0) return 0;
+    return (progress! / (duration! * 1000)).clamp(0.0, 1.0);
+  }
+
+  int? get autoProgress =>
+      !TvPrivacy.current.anonymousHistory &&
+          GStorage.setting.get('tv.resume') != false
+      ? progress
+      : 0;
+
+  String get durationLabel {
+    final seconds = duration ?? 0;
+    final total = seconds > 0 ? DurationUtils.formatDuration(seconds) : '';
+    if ((progress ?? 0) <= 0 || finished) return total;
+    final pos = DurationUtils.formatDuration(progress! ~/ 1000);
+    return total.isEmpty ? pos : '$pos / $total';
+  }
 
   factory TvItem.video(BaseVideoItemModel v, {String? label}) {
     final horizontal = v is HorizontalVideoModel ? v : null;
@@ -305,10 +436,13 @@ class TvFeed {
   final int libraryOrder;
   final String librarySearch;
   final int account = Accounts.main.mid;
+  final accountSession = Accounts.mainSession;
+  int laterRevision = TvLater.current.revision;
   final historyOwner = Accounts.history;
   bool get customLibrary =>
       unfinished || librarySearch.isNotEmpty || libraryOrder != 0;
   final TvSearchFilters filters;
+  late final searchVerification = TvSearchVerification();
   final int watchStatus;
   late final _searchTimes = filters.timeRange(DateTime.now());
   final Channel channel;
@@ -316,6 +450,140 @@ class TvFeed {
   final String keyword;
   final TvItem? folder;
   final items = <TvItem>[];
+  int folderRevision = 0;
+  final pendingFolders = <int>{};
+  final _removed = <String>{};
+  int _pendingRemovals = 0;
+  bool filteredPage = false;
+
+  // A successful progress report for this account may reach us after the
+  // player exits. Never overwrite another part, or assume progress is monotone.
+  bool applyLaterProgress(TvHistoryChange event) {
+    final seconds = event.seconds;
+    final bv = event.bvid;
+    if (channel != Channel.mine ||
+        tab != 1 ||
+        accountSession != Accounts.mainSession ||
+        account != event.uid ||
+        event.cid <= 0 ||
+        bv == null ||
+        bv.isEmpty ||
+        seconds == null ||
+        seconds == 0 ||
+        seconds < -1) {
+      return false;
+    }
+    final i = items.indexWhere(
+      (v) => v.bvid == bv && ((v.cid ?? 0) <= 0 || v.cid == event.cid),
+    );
+    if (i < 0) return false;
+    final v = items[i];
+    final progress = seconds == -1 ? 0 : seconds * 1000;
+    if (v.progress == progress &&
+        v.finished == (seconds == -1) &&
+        v.cid == event.cid) {
+      return false;
+    }
+    items[i] = TvItem(
+      v.title,
+      by: v.by,
+      published: v.published,
+      mid: v.mid,
+      aid: v.aid,
+      cover: v.cover,
+      bvid: bv,
+      cid: event.cid,
+      duration: v.duration,
+      redirect: v.redirect,
+      progress: progress,
+      finished: seconds == -1,
+      badge: seconds == -1 ? '已看完' : null,
+    );
+    return true;
+  }
+
+  // Completed items should leave an unfinished view, but remain in the list.
+  int? reconcileLater(TvLater changes, int focus) {
+    if (channel != Channel.mine ||
+        tab != 1 ||
+        accountSession != Accounts.mainSession) {
+      return null;
+    }
+    final removed = items
+        .where((v) => changes[v.aid] == false || unfinished && v.finished)
+        .toSet();
+    if (removed.isEmpty) return null;
+    final before = focus < 0 ? null : items.elementAtOrNull(focus);
+    accountForRemoval(
+      removed.map((e) => e.aid).whereType<int>().map((id) => id.toString()),
+    );
+    items.removeWhere(removed.contains);
+    final keep = before == null ? -1 : items.indexOf(before);
+    if (keep >= 0) return keep;
+    return items.isEmpty ? 0 : focus.clamp(0, items.length - 1);
+  }
+
+  /// Reconcile a changed first history page without losing the tail that
+  /// has already been paged in. A new part of the same video has the same
+  /// history key even when its CID differs.
+  int? applyRecentHistory(TvFeed fresh, int focus) {
+    if (channel != Channel.mine ||
+        tab != 0 ||
+        fresh.tab != tab ||
+        fresh.channel != channel ||
+        !identical(fresh.historyOwner, historyOwner) ||
+        librarySearch != fresh.librarySearch ||
+        fresh.error != null ||
+        fresh.items.isEmpty ||
+        busy ||
+        fresh.busy) {
+      return null;
+    }
+    String key(TvItem v) => v.historyKey ?? v.identity;
+    final previous = focus < 0 ? null : items.elementAtOrNull(focus);
+    final retain = page > fresh.page && fresh.more;
+    final seen = <String>{};
+    final rows = [
+      for (final v in fresh.items)
+        if (seen.add(key(v))) v,
+      if (retain)
+        for (final v in items)
+          if (seen.add(key(v))) v,
+    ];
+    if (!retain) {
+      page = fresh.page;
+      more = fresh.more;
+      _max = fresh._max;
+      _viewAt = fresh._viewAt;
+      filteredPage = fresh.filteredPage;
+    }
+    error = null;
+    items
+      ..clear()
+      ..addAll(rows);
+    final index = previous == null
+        ? -1
+        : items.indexWhere((v) => key(v) == key(previous));
+    return index >= 0 ? index : focus.clamp(0, items.length - 1);
+  }
+
+  // Page-number pagination moves towards the start after deletions. Re-read
+  // the overlap and filter stale copies until the user explicitly refreshes.
+  void accountForRemoval(Iterable<String> ids) {
+    final previous = _removed.length;
+    _removed.addAll(ids);
+    if (more) _pendingRemovals += _removed.length - previous;
+  }
+
+  int get nextPage {
+    final size = folder == null ? 20 : 24;
+    return (page - (_pendingRemovals + size - 1) ~/ size).clamp(1, page);
+  }
+
+  bool _included(TvItem v) => !_removed.contains(
+    v.historyKey ?? (folder == null ? v.aid?.toString() : v.favResource),
+  );
+
   int page = 1;
   bool busy = false, more = true;
   String? error;
@@ -339,28 +607,72 @@ class TvFeed {
   Future<void> load() async {
     if (busy || !more || loginRequired) return;
     busy = true;
+    filteredPage = false;
+    page = nextPage;
+    _pendingRemovals = 0;
     error = null;
     try {
-      var data = await _fetch();
-      if (channel == Channel.cinema ||
-          (channel == Channel.search &&
-              keyword.isNotEmpty &&
-              (tab == 3 || tab == 4))) {
-        for (var retries = 0; data.isEmpty && more && retries < 4; retries++) {
-          page++;
-          data = await _fetch();
-        }
-      }
-      final seen = items.map((v) => v.identity).toSet();
-      final previous = items.length;
-      items.addAll(data.where((v) => seen.add(v.identity)));
-      if (previous == items.length) more = false;
-      page++;
+      final filteredSearch =
+          channel == Channel.search &&
+          keyword.isNotEmpty &&
+          (tab == 3 || tab == 4);
+      final filteredCinema = channel == Channel.cinema || filteredSearch;
+      final batch = await tvDistinctPage<TvItem>(
+        existing: items,
+        identity: (v) => v.identity,
+        skipEmpty:
+            _removed.isNotEmpty ||
+            filteredCinema ||
+            channel == Channel.dynamicFeed ||
+            channel == Channel.live ||
+            channel == Channel.home && tab == 0 ||
+            channel == Channel.mine && (tab == 0 || tab == 8 || folder != null),
+        maxPages: filteredCinema ? 5 : 3,
+        fetch: () async {
+          // A parsing or network error must not lose the page being retried.
+          final cursor = (_offset, _max, _viewAt, more);
+          try {
+            _checkAccount();
+            final data = await _fetch();
+            _checkAccount();
+            page++;
+            return (
+              items: _removed.isEmpty ? data : data.where(_included).toList(),
+              more: more,
+            );
+          } catch (_) {
+            _offset = cursor.$1;
+            _max = cursor.$2;
+            _viewAt = cursor.$3;
+            more = cursor.$4;
+            rethrow;
+          }
+        },
+      );
+      _checkAccount();
+      items.addAll(
+        _removed.isEmpty ? batch.items : batch.items.where(_included),
+      );
+      more = batch.more;
+      filteredPage = more && batch.items.isEmpty;
     } catch (e) {
-      error = e.toString().split('\n').first;
-      if (error!.isEmpty || error!.length > 64) error = '暂时无法加载，请稍后重试';
+      error = tvLoadMessage(e);
     } finally {
       busy = false;
+    }
+  }
+
+  bool get _isHistory => channel == Channel.mine && (tab == 0 || tab == 8);
+  bool get currentAccount => _isHistory
+      ? identical(historyOwner, Accounts.history)
+      : accountSession == Accounts.mainSession &&
+            account == Accounts.main.mid &&
+            (channel != Channel.home ||
+                identical(recommender, Accounts.get(.recommend)));
+
+  void _checkAccount() {
+    if (!currentAccount) {
+      throw StateError(_isHistory ? '观看记录账号已切换，请刷新' : '账号已切换，请刷新');
     }
   }
 
@@ -389,14 +701,9 @@ class TvFeed {
     switch (channel) {
       case Channel.home:
         if (tab == 0) {
-          for (var attempt = 0; attempt < 3; attempt++) {
-            final list = (await _recommendations(page - 1))
-                .where((item) => !dismissed.contains(item.identity))
-                .toList();
-            if (list.isNotEmpty) return list;
-            if (attempt != 2) page++;
-          }
-          return [];
+          return (await _recommendations(page - 1))
+              .where((item) => !dismissed.contains(item.identity))
+              .toList();
         }
         if (tab == 1) {
           return (await VideoHttp.hotVideoList(
@@ -445,10 +752,10 @@ class TvFeed {
           type: 1,
           params: {'st': type, 'order': 3, 'sort': 0, ...indexFilters},
         )).data;
-        more = data.hasNext != 0;
+        more = data.hasNext == 1 && data.list?.isNotEmpty == true;
         return [
           for (final v in data.list ?? [])
-            if (_visible(v.access))
+            if ((v.seasonId ?? 0) > 0 && _visible(v.access))
               TvItem(
                 v.title ?? '',
                 cover: v.cover,
@@ -560,7 +867,7 @@ class TvFeed {
                       ? await DynamicsHttp.followUp()
                       : await DynamicsHttp.dynUpList(_offset))
                   .data;
-          if (account != Accounts.main.mid) throw StateError('账号已切换，请刷新');
+          _checkAccount();
           more =
               updates.hasMore == true &&
               updates.offset != null &&
@@ -586,40 +893,49 @@ class TvFeed {
           type: tab == 0 ? .video : .all,
           offset: _offset,
         )).data;
-        more = data.hasMore == true && _offset != data.offset;
+        more =
+            data.hasMore == true &&
+            data.offset?.isNotEmpty == true &&
+            _offset != data.offset;
         _offset = data.offset;
         if (tab == 1) {
           return [
-            for (final d in data.items ?? [])
+            for (final content
+                in (data.items ?? const <DynamicItemModel>[]).map(
+                  TvDynamicContent.new,
+                ))
               TvItem(
-                tvDynamicText(d).trim().isEmpty
-                    ? '查看动态'
-                    : tvDynamicText(d).replaceAll('\n', ' '),
-                cover: tvDynamicCover(d),
-                by: d.modules.moduleAuthor?.name,
-                published: d.modules.moduleAuthor?.pubTs,
-                post: d,
-                mid: d.modules.moduleAuthor?.mid,
-                badge: d.modules.moduleAuthor?.pubTs == null
-                    ? d.modules.moduleAuthor?.pubTime
+                content.title,
+                cover: content.cover,
+                by: content.item.modules.moduleAuthor?.name,
+                published: content.item.modules.moduleAuthor?.pubTs,
+                post: content.item,
+                mid: content.item.modules.moduleAuthor?.mid,
+                badge: content.item.modules.moduleAuthor?.pubTs == null
+                    ? content.item.modules.moduleAuthor?.pubTime
                     : null,
               ),
           ];
         }
         return [
           for (final d in data.items ?? [])
-            if (d.modules.moduleDynamic?.major?.archive case final v?)
-              TvItem(
-                v.title ?? '',
-                cover: v.cover,
-                by: d.modules.moduleAuthor?.name,
-                published: d.modules.moduleAuthor?.pubTs,
-                mid: d.modules.moduleAuthor?.mid,
-                bvid: v.bvid,
-                duration: DurationUtils.parseDuration(v.durationText),
-                season: v.seasonId,
-                ep: v.epid,
-              ),
+            if (d.modules.moduleDynamic?.major case final major?)
+              if (major.archive ?? major.ugcSeason ?? major.pgc case final v?)
+                if (major.blocked == null &&
+                    (IdUtils.videoId(v.bvid, aid: v.aid) != null ||
+                        (v.epid ?? 0) > 0 ||
+                        (v.seasonId ?? 0) > 0))
+                  TvItem(
+                    v.title ?? '',
+                    cover: v.cover,
+                    by: d.modules.moduleAuthor?.name,
+                    published: d.modules.moduleAuthor?.pubTs,
+                    mid: d.modules.moduleAuthor?.mid,
+                    bvid: IdUtils.videoId(v.bvid, aid: v.aid),
+                    duration: DurationUtils.parseDuration(v.durationText),
+                    season: (v.seasonId ?? 0) > 0 ? v.seasonId : null,
+                    ep: (v.epid ?? 0) > 0 ? v.epid : null,
+                  ),
         ];
       case Channel.mine:
         if (folder != null) {
@@ -630,7 +946,7 @@ class TvFeed {
             pn: page,
             ps: 24,
           )).data;
-          more = data.hasMore != false;
+          more = data.hasMore != false && data.medias?.isNotEmpty == true;
           return [
             for (final v in data.medias ?? [])
               if (v.bvid?.isNotEmpty == true || v.ogv != null)
@@ -651,12 +967,12 @@ class TvFeed {
           ];
         }
         if (tab == 7) {
-          if (account != Accounts.main.mid) throw StateError('账号已切换，请刷新');
+          _checkAccount();
           final data = (await MemberHttp.likeArc(
             mid: account,
             page: page,
           )).data;
-          if (account != Accounts.main.mid) throw StateError('账号已切换，请刷新');
+          _checkAccount();
           final likes = data.item ?? [];
           more =
               likes.length >= 20 &&
@@ -675,9 +991,7 @@ class TvFeed {
           ];
         }
         if (tab == 0 || tab == 8) {
-          if (historyOwner != Accounts.history) {
-            throw StateError('观看记录账号已切换，请刷新');
-          }
+          _checkAccount();
           final history =
               (librarySearch.isNotEmpty
                       ? (await UserHttp.searchHistory(
@@ -692,48 +1006,25 @@ class TvFeed {
                           viewAt: _viewAt,
                         )).data)
                   .list;
-          _max = history?.lastOrNull?.history.oid;
-          _viewAt = history?.lastOrNull?.viewAt;
-          if (historyOwner != Accounts.history) {
-            throw StateError('观看记录账号已切换，请刷新');
-          }
-          if (tab == 8) {
-            return [
-              for (final v in history ?? [])
-                if (v.history.business == 'live' && (v.history.oid ?? 0) > 0)
-                  TvItem(
-                    v.title ?? v.authorName ?? '',
-                    room: v.history.oid,
-                    by: v.authorName,
-                    mid: v.authorMid,
-                    historyKey: v.kid == null ? null : 'live_${v.kid}',
-                    cover: v.cover,
-                    badge: v.liveStatus == 1 ? '直播中' : '未开播',
-                  ),
-            ];
-          }
+          final tail = history?.lastOrNull;
+          more =
+              tail != null &&
+              (librarySearch.isNotEmpty ||
+                  (tail.history.oid != null &&
+                      tail.viewAt != null &&
+                      (tail.history.oid != _max || tail.viewAt != _viewAt)));
+          _max = tail?.history.oid;
+          _viewAt = tail?.viewAt;
+          _checkAccount();
           return [
-            for (final v in history ?? [])
-              if (v.history.bvid?.isNotEmpty == true ||
-                  (v.history.epid ?? 0) > 0)
-                TvItem(
-                  v.title ?? '',
-                  by: v.authorName ?? v.showTitle,
-                  mid: v.authorMid,
-                  historyKey: v.history.business != null && v.kid != null
-                      ? '${v.history.business}_${v.kid}'
-                      : null,
-                  cover: v.cover,
-                  bvid: v.history.bvid,
-                  cid: v.history.cid,
-                  duration: v.duration,
-                  progress: v.playbackProgress,
-                  ep: (v.history.epid ?? 0) > 0 ? v.history.epid : null,
-                  badge: v.progress == -1 ? '已看完' : null,
-                ),
+            for (final v in history ?? const <HistoryItemModel>[])
+              if (librarySearch.isNotEmpty ||
+                  (v.history.business == 'live') == (tab == 8))
+                ?TvItem.fromHistory(v),
           ];
         }
         if (tab == 1) {
+          final state = TvLater.current, started = state.revision;
           final later = (await UserHttp.seeYouLater(
             page: page,
             keyword: librarySearch,
@@ -742,7 +1033,21 @@ class TvFeed {
                 ? LaterViewType.unfinished.type
                 : LaterViewType.all.type,
           )).data;
-          more = (later.list?.length ?? 0) >= 20;
+          _checkAccount();
+          state.observe(
+            (later.list ?? []).map((v) => v.aid),
+            started: started,
+            complete:
+                page == 1 &&
+                !customLibrary &&
+                (later.list?.length ?? 0) < 20 &&
+                (later.count ?? 0) <= (later.list?.length ?? 0),
+          );
+          more =
+              (later.list?.length ?? 0) >= 20 &&
+              (later.count == null ||
+                  later.count! <= 0 ||
+                  page * 20 < later.count!);
           return [
             for (final v in later.list ?? [])
               TvItem(
@@ -752,11 +1057,15 @@ class TvFeed {
                 mid: v.owner?.mid,
                 aid: v.aid,
                 cover: v.pic,
-                bvid: v.bvid,
+                bvid: IdUtils.videoId(v.bvid, aid: v.aid),
                 cid: v.cid,
                 duration: v.duration,
                 redirect: v.redirectUrl,
-                progress: (v.progress ?? 0) * 1000,
+                progress: (v.progress ?? 0) > 0
+                    ? v.progress! * 1000
+                    : (v.progress == null ? null : 0),
+                finished: v.progress == -1,
+                badge: v.progress == -1 ? '已看完' : null,
               ),
           ];
         }
@@ -769,13 +1078,7 @@ class TvFeed {
           more = data.hasMore == true;
           return [
             for (final f in data.list ?? [])
-              TvItem(
-                f.title,
-                folder: f.id,
-                cover: f.cover,
-                by: '${f.mediaCount} 个视频',
-                badge: '收藏夹',
-              ),
+              if (f.id > 0) TvItem.favoriteFolder(f),
           ];
         }
         final pgc = (await FavHttp.favPgc(
@@ -820,7 +1123,9 @@ class TvFeed {
             order: filters.order(type),
             orderSort: filters.userOrder.orderSort,
             userType: filters.userType,
-            onSuccess: (_) {},
+            verificationScope: searchVerification,
+            gaiaVtoken: searchVerification.take(),
+            onSuccess: searchVerification.accepted,
           )).data;
           return [
             for (final v in result.list ?? const <SearchUserItemModel>[])
@@ -841,7 +1146,9 @@ class TvFeed {
             page: page,
             order: filters.order(type),
             categoryId: filters.articleZone,
-            onSuccess: (_) {},
+            verificationScope: searchVerification,
+            gaiaVtoken: searchVerification.take(),
+            onSuccess: searchVerification.accepted,
           )).data;
           return [
             for (final v in result.list ?? const <SearchArticleItemModel>[])
@@ -862,7 +1169,9 @@ class TvFeed {
             searchType: .live_room,
             keyword: keyword,
             page: page,
-            onSuccess: (_) {},
+            verificationScope: searchVerification,
+            gaiaVtoken: searchVerification.take(),
+            onSuccess: searchVerification.accepted,
           )).data;
           return [
             for (final v in result.list ?? [])
@@ -882,7 +1191,9 @@ class TvFeed {
                 : .media_ft,
             keyword: keyword,
             page: page,
-            onSuccess: (_) {},
+            verificationScope: searchVerification,
+            gaiaVtoken: searchVerification.take(),
+            onSuccess: searchVerification.accepted,
           )).data;
           more = (result.list?.isNotEmpty ?? false);
           return [
@@ -924,7 +1235,9 @@ class TvFeed {
           pubBegin: _searchTimes?.start,
           pubEnd: _searchTimes?.end,
           page: page,
-          onSuccess: (_) {},
+          verificationScope: searchVerification,
+          gaiaVtoken: searchVerification.take(),
+          onSuccess: searchVerification.accepted,
         )).data;
         return [
           for (final v in result.list ?? [])
@@ -949,10 +1262,10 @@ class TvFeed {
         : folder?.title ?? channel.tabs(keyword)[tab];
     final later = channel == Channel.mine && tab == 1;
     final type = later
-        ? SourceType.watchLater
+        ? TvQueueKind.later
         : folder != null
-        ? SourceType.fav
-        : SourceType.playlist;
+        ? TvQueueKind.favorites
+        : TvQueueKind.collection;
     final owner = Accounts.main.mid;
     final mediaId = later ? owner : folder?.folder ?? _preciousId;
     final initial = [
@@ -963,48 +1276,50 @@ class TvFeed {
     if (mediaId == null || mediaId <= 0 || initial.isEmpty || !more) {
       return TvPlaylist(title, initial);
     }
-    // Use the same cursor and ordering as PiliPlus' media list. The first
-    // screen is already available in the grid and does not need another fetch.
-    Future<TvQueuePage> loadPage(int? cursor, bool reverse) async {
-      if (Accounts.main.mid != owner) throw StateError('账号已切换');
-      const size = 20;
-      final result = await UserHttp.getMediaList(
-        type: type.mediaType!,
-        bizId: mediaId,
-        ps: size,
-        oid: cursor,
-        otype: cursor == null ? null : 2,
-        desc: later ? reverse : !reverse,
-      );
-      final batch = result.data.mediaList;
-      return (
-        entries: [
-          for (final item in batch)
-            if (item.bvid?.startsWith('BV') == true &&
-                (item.cid ?? 0) > 0 &&
-                item.type != 24)
-              TvQueueEntry(
-                item.bvid!,
-                item.title ?? '',
-                cid: item.cid,
-                cover: item.cover,
-              ),
-        ],
-        next: batch.length < size ? null : batch.last.aid,
-      );
-    }
-
+    final source = TvQueueSource(type, mediaId);
     return TvPlaylist(
       title,
       initial,
-      load: loadPage,
+      source: source,
+      load: tvQueueLoader(source),
       next: IdUtils.bv2av(initial.last.bvid),
     );
   }
 
-  static List<String> get searchHistory => List<String>.from(
-    GStorage.setting.get('tvSearchHistory', defaultValue: const <String>[]),
-  );
+  static List<String> get searchHistory {
+    final raw = GStorage.setting.get('tvSearchHistory');
+    if (raw is! List) return [];
+    return raw
+        .whereType<String>()
+        .where((v) => v.trim().isNotEmpty)
+        .toSet()
+        .take(32)
+        .toList();
+  }
+
+  /// History is device-wide. Search-based playlists also remember a query
+  /// as a paging cursor. Forget just that cursor, never the videos, position,
+  /// explicit pinned searches or a different search term.
+  static Future<void> forgetSearch([String? word]) async {
+    final box = GStorage.setting;
+    final updated = <String, Object>{
+      'tvSearchHistory': word == null
+          ? <String>[]
+          : (searchHistory
+              ..removeWhere((entry) => entry.trim() == word.trim())),
+    };
+    final keyPattern = RegExp(r'^tv\.queue\.\d+$');
+    for (final key in box.keys.whereType<String>().where(keyPattern.hasMatch)) {
+      final value = box.get(key);
+      if (value case {'source': {'kind': 'search', 'word': String query}}
+          when word == null || query.trim() == word.trim()) {
+        updated[key] = Map.of(value)
+          ..remove('source')
+          ..remove('next');
+      }
+    }
+    await box.putAll(updated);
+  }
 
   static void remember(String word) {
     if (!TvPrivacy.current.remember(Pref.recordSearchHistory)) return;

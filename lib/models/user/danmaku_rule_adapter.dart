@@ -8,12 +8,13 @@ class RuleFilterAdapter extends TypeAdapter<RuleFilter> {
   @override
   RuleFilter read(BinaryReader reader) {
     return RuleFilter(
-      reader.readStringList(),
+      reader.readStringList().where((s) => s.isNotEmpty).toList(),
       reader
           .readStringList()
-          .map((i) => RegExp(i, caseSensitive: false))
+          .map((i) => RuleFilter.parsePattern(i, wrapped: false))
+          .whereType<RegExp>()
           .toList(),
-      reader.readStringList().toSet(),
+      reader.readStringList().where((s) => s.isNotEmpty).toSet(),
     );
   }
 

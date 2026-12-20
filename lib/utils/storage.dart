@@ -11,6 +11,7 @@ import 'package:PiliPlus/utils/accounts/cookie_jar_adapter.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/set_int_adapter.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
+import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:hive_ce/hive.dart';
 import 'package:path/path.dart' as path;
@@ -22,58 +23,95 @@ abstract final class GStorage {
   static late final Box<dynamic> setting;
   static late final Box<dynamic> video;
   static late final Box<int> watchProgress;
-  static late final Box<Uint8List>? reply;
+  static Box<Uint8List>? _reply;
+  static Box<Uint8List>? get reply => Pref.saveReply ? _reply : null;
 
-  static Future<void> init() async {
+  static Future<void> _openReplyStore() async {
+    _reply ??= await Hive.openBox<Uint8List>(
+      'reply',
+      keyComparator: _intStrDescKeyComparator,
+      compactionStrategy: (entries, deletedEntries) => deletedEntries > 10,
+    );
+  }
+
+  static Future<void> forgetReply(int id) async {
+    // A previously recorded comment can be deleted while recording is off.
+    if (_reply == null && await Hive.boxExists('reply')) {
+      await _openReplyStore();
+    }
+    await _reply?.delete(id.toString());
+  }
+
+  static Future<void> recordReplies(bool enabled) async {
+    if (enabled) await _openReplyStore();
+    await setting.put(SettingBoxKey.saveReply, enabled);
+  }
+
+  static Future<void>? _opening;
+
+  static Future<void> init() =>
+      _opening ??= _init().catchError((Object error, StackTrace trace) {
+        _opening = null;
+        Error.throwWithStackTrace(error, trace);
+      });
+
+  static Future<void> _init() async {
     Hive.init(path.join(appSupportDirPath, 'hive'));
     regAdapter();
 
-    await Future.wait([
+    // Only publish the late-final handles after all required boxes are open.
+    // Hive reuses successfully opened boxes if another one needs a retry.
+    final boxes = await (
       // 登录用户信息
       Hive.openBox<UserInfoData>(
         'userInfo',
         compactionStrategy: (int entries, int deletedEntries) {
           return deletedEntries > 2;
         },
-      ).then((res) => userInfo = res),
+      ),
       // 本地缓存
       Hive.openBox(
         'localCache',
         compactionStrategy: (int entries, int deletedEntries) {
           return deletedEntries > 4;
         },
-      ).then((res) => localCache = res),
+      ),
       // 设置
-      Hive.openBox('setting').then((res) => setting = res),
+      Hive.openBox('setting'),
       // 搜索历史
       Hive.openBox(
         'historyWord',
         compactionStrategy: (int entries, int deletedEntries) {
           return deletedEntries > 10;
         },
-      ).then((res) => historyWord = res),
+      ),
       // 视频设置
-      Hive.openBox('video').then((res) => video = res),
-      Accounts.init(),
+      Hive.openBox('video'),
+      Accounts.openAccountBox(),
       Hive.openBox<int>(
         'watchProgress',
         keyComparator: _intStrDescKeyComparator,
         compactionStrategy: (entries, deletedEntries) {
           return deletedEntries > 4;
         },
-      ).then((res) => watchProgress = res),
-    ]);
+      ),
+    ).wait;
+
+    userInfo = boxes.$1;
+    localCache = boxes.$2;
+    setting = boxes.$3;
+    historyWord = boxes.$4;
+    video = boxes.$5;
+    Accounts.account = boxes.$6;
+    watchProgress = boxes.$7;
 
     if (Pref.saveReply) {
-      reply = await Hive.openBox<Uint8List>(
-        'reply',
-        keyComparator: _intStrDescKeyComparator,
-        compactionStrategy: (entries, deletedEntries) {
-          return deletedEntries > 10;
-        },
-      );
-    } else {
-      reply = null;
+      try {
+        await _openReplyStore();
+      } catch (_) {
+        // Leave the preference intact. A temporarily unavailable optional
+        // history must not prevent startup and can be reopened later.
+      }
     }
   }
 
@@ -96,7 +134,10 @@ abstract final class GStorage {
     ]);
   }
 
+  static bool _registered = false;
+
   static void regAdapter() {
+    if (_registered) return;
     Hive
       ..registerAdapter(OwnerAdapter())
       ..registerAdapter(UserInfoDataAdapter())
@@ -106,6 +147,7 @@ abstract final class GStorage {
       ..registerAdapter(AccountTypeAdapter())
       ..registerAdapter(SetIntAdapter())
       ..registerAdapter(RuleFilterAdapter());
+    _registered = true;
   }
 
   static Future<List<void>> compact() {
@@ -117,7 +159,7 @@ abstract final class GStorage {
       video.compact(),
       Accounts.account.compact(),
       watchProgress.compact(),
-      ?reply?.compact(),
+      ?_reply?.compact(),
     ]);
   }
 
@@ -130,7 +172,7 @@ abstract final class GStorage {
       video.close(),
       Accounts.account.close(),
       watchProgress.close(),
-      ?reply?.close(),
+      ?_reply?.close(),
     ]);
   }
 
@@ -143,7 +185,7 @@ abstract final class GStorage {
       video.clear(),
       Accounts.clear(),
       watchProgress.clear(),
-      ?reply?.clear(),
+      ?_reply?.clear(),
     ]);
   }
 

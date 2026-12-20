@@ -25,7 +25,6 @@ Future<void> openTvReply(
   TvComment reply, {
   TvComment? root,
   int? dialog,
-  bool compose = false,
 }) {
   final parent =
       root ??
@@ -45,22 +44,20 @@ Future<void> openTvReply(
       thread: parent,
       focusId: reply.root == 0 ? null : reply.id,
       dialog: dialog,
-      compose: compose,
     ),
   );
 }
 
 class TvComments extends StatefulWidget {
+  static const double panelWidth = 562;
   const TvComments({
     super.key,
     required this.discussion,
     this.thread,
     this.focusId,
     this.dialog,
-    this.compose = false,
   });
   final int? focusId, dialog;
-  final bool compose;
   final TvDiscussion discussion;
   final TvComment? thread;
 
@@ -69,7 +66,20 @@ class TvComments extends StatefulWidget {
 }
 
 class _TvCommentsState extends State<TvComments> {
-  double get extent => TvCommentCard.extent;
+  final _tops = <double>[0];
+  void _revealComment() {
+    if (row < 0 || row >= items.length) return;
+    while (_tops.length <= row) {
+      _tops.add(_tops.last + TvCommentCard.extentFor(items[_tops.length - 1]));
+    }
+    revealRow(
+      scroll,
+      0,
+      TvCommentCard.extentFor(items[row]),
+      start: _tops[row],
+    );
+  }
+
   int lastRow = 0;
   final scroll = ScrollController();
   final items = <TvComment>[];
@@ -105,13 +115,6 @@ class _TvCommentsState extends State<TvComments> {
     super.initState();
     discussion.deleted.addListener(_removeDeleted);
     _load(first: true);
-    if (widget.compose && widget.thread != null) {
-      WidgetsBinding.instance.addPostFrameCallback((_) {
-        if (mounted && ModalRoute.of(context)?.isCurrent == true) {
-          _write(thread, deferKeyboard: true);
-        }
-      });
-    }
   }
 
   @override
@@ -125,6 +128,7 @@ class _TvCommentsState extends State<TvComments> {
     final removed = discussion.deleted.value;
     if (!mounted || removed == null) return;
     setState(() {
+      _tops.length = 1;
       final selected = row >= 0 ? items[row].id : null;
       items.removeWhere(
         (item) => item.id == removed.id || item.root == removed.id,
@@ -143,135 +147,166 @@ class _TvCommentsState extends State<TvComments> {
     if (items.isEmpty && more && thread?.id != removed.id) _load(first: true);
   }
 
+  Future<List<TvComment>> _fetch(bool login, bool Function() active) async {
+    final batch = <TvComment>[];
+    if (mine) {
+      batch.addAll(discussion.mine());
+      more = false;
+    } else if (thread case final parent?) {
+      if (!useHttp) {
+        try {
+          final data = await discussion.replies(
+            root: parent.thread,
+            dialog: widget.dialog,
+            focus: page == 1 && !dialogue ? focusId : null,
+            latest: sort == 2,
+            offset: offset,
+          );
+          if (!active()) return const [];
+          root = data.parent ?? root;
+          disabled = data.disabled;
+          batch.addAll(data.items);
+          more = data.next.isNotEmpty && data.next != offset;
+          offset = data.next;
+        } catch (_) {
+          if (!active()) return const [];
+          if (dialogue || page != 1 || sort != 1) rethrow;
+          useHttp = true;
+        }
+      }
+      if (useHttp) {
+        final data = (await ReplyHttp.replyReplyList(
+          isLogin: login,
+          oid: discussion.oid,
+          type: discussion.type,
+          root: parent.thread,
+          pageNum: page,
+        )).data;
+        if (!active()) return const [];
+        disabled = data.control?.inputDisable ?? disabled;
+        final floor = data.root;
+        if (floor != null && floor.rpid == parent.thread) {
+          root = TvComment(
+            id: parent.thread,
+            root: 0,
+            author: floor.mid ?? parent.author,
+            name: floor.member?.uname ?? parent.name,
+            text: floor.content?.message == null
+                ? parent.text
+                : tvHttpComment(floor.content!.message!),
+            pinned: parent.pinned,
+            upLiked: floor.upAction?.like ?? parent.upLiked,
+            liked: floor.action == null ? parent.liked : floor.action == 1,
+            disliked: floor.action == null
+                ? parent.disliked
+                : floor.action == 2,
+            emotes: floor.content?.emotes == null
+                ? parent.emotes
+                : tvReplyEmotes(floor.content?.emotes),
+            avatar: floor.member?.avatar ?? parent.avatar,
+            time: floor.ctime ?? parent.time,
+            likes: floor.like ?? parent.likes,
+            children: floor.rcount ?? floor.count ?? parent.children,
+            pictures: floor.content?.pictures == null
+                ? parent.pictures
+                : [
+                    for (final pic in floor.content!.pictures!)
+                      ?tvMediaUrl(pic.imgSrc),
+                  ],
+          );
+        }
+        for (final item in data.replies ?? []) {
+          if (TvDiscussion.display(item)) {
+            batch.add(TvDiscussion.fromItem(item));
+          }
+        }
+        final count = data.page?.count, size = data.page?.size ?? 20;
+        more = count == null
+            ? (data.replies?.length ?? 0) >= size
+            : size > 0 && size * page < count;
+      }
+    } else {
+      final data = (await ReplyHttp.replyList(
+        isLogin: login,
+        oid: discussion.oid,
+        type: discussion.type,
+        nextOffset: offset,
+        page: page,
+        sort: sort == 1 ? 1 : 0,
+      )).data;
+      if (!active()) return const [];
+      disabled = data.control?.inputDisable ?? disabled;
+      final next = data.cursor?.paginationReply?.nextOffset ?? '';
+      more = login
+          ? (data.replies?.length ?? 0) >= 20
+          : data.cursor?.isEnd != true && next.isNotEmpty && next != offset;
+      offset = next;
+      final pinned = data.top?.upper;
+      if (page == 1 && pinned?.rpid != null) {
+        final model = ReplyItemModel(
+          rpid: pinned!.rpid,
+          root: pinned.root,
+          mid: pinned.mid,
+          content: pinned.content,
+          member: pinned.member,
+          action: pinned.action,
+          ctime: pinned.ctime,
+          like: pinned.like,
+          count: pinned.count,
+          rcount: pinned.rcount,
+          replies: pinned.replies,
+          upAction: pinned.upAction,
+        );
+        if (TvDiscussion.display(model)) {
+          batch.add(TvDiscussion.fromItem(model, pinned: true));
+        }
+      }
+      for (final item in [...?data.topReplies, ...?data.replies]) {
+        if (TvDiscussion.display(item)) {
+          batch.add(
+            TvDiscussion.fromItem(
+              item,
+              pinned:
+                  item.rpid == data.top?.upper?.rpid ||
+                  data.topReplies?.any((v) => v.rpid == item.rpid) == true,
+            ),
+          );
+        }
+      }
+    }
+    return batch;
+  }
+
   Future<void> _load({bool first = false}) async {
     if (loading || !more) return;
     final current = generation;
-    final login = Accounts.main.isLogin;
+    final owner = Accounts.main;
+    final login = owner.isLogin;
+    bool active() =>
+        mounted &&
+        generation == current &&
+        identical(Accounts.main, owner) &&
+        owner.isLogin == login;
     setState(() {
       error = null;
       loading = true;
     });
     try {
-      final batch = <TvComment>[];
-      if (mine) {
-        batch.addAll(discussion.mine());
-        more = false;
-      } else if (thread case final parent?) {
-        if (!useHttp) {
-          try {
-            final data = await discussion.replies(
-              root: parent.thread,
-              dialog: widget.dialog,
-              focus: page == 1 && !dialogue ? focusId : null,
-              latest: sort == 2,
-              offset: offset,
-            );
-            if (!mounted || generation != current) return;
-            root = data.parent ?? root;
-            disabled = data.disabled;
-            batch.addAll(data.items);
-            more = data.next.isNotEmpty && data.next != offset;
-            offset = data.next;
-          } catch (_) {
-            if (!mounted || generation != current) return;
-            if (dialogue || page != 1 || sort != 1) rethrow;
-            useHttp = true;
-          }
-        }
-        if (useHttp) {
-          final data = (await ReplyHttp.replyReplyList(
-            isLogin: login,
-            oid: discussion.oid,
-            type: discussion.type,
-            root: parent.thread,
-            pageNum: page,
-          )).data;
-          if (!mounted || generation != current) return;
-          disabled = data.control?.inputDisable == true;
-          final floor = data.root;
-          if (floor != null && floor.rpid == parent.thread) {
-            root = TvComment(
-              id: parent.thread,
-              root: 0,
-              author: floor.mid ?? parent.author,
-              name: floor.member?.uname ?? parent.name,
-              text: floor.content?.message ?? parent.text,
-              emotes: floor.content?.emotes == null
-                  ? parent.emotes
-                  : tvReplyEmotes(floor.content?.emotes),
-              avatar: floor.member?.avatar ?? parent.avatar,
-              time: floor.ctime ?? parent.time,
-              likes: floor.like ?? parent.likes,
-              children: floor.rcount ?? floor.count ?? parent.children,
-              pictures: floor.content?.pictures == null
-                  ? parent.pictures
-                  : [
-                      for (final pic in floor.content!.pictures!)
-                        ?tvMediaUrl(pic.imgSrc),
-                    ],
-            );
-          }
-          for (final item in data.replies ?? []) {
-            if (TvDiscussion.display(item)) {
-              batch.add(TvDiscussion.fromItem(item));
-            }
-          }
-          more = (data.page?.size ?? 20) * page < (data.page?.count ?? 0);
-        }
-      } else {
-        final data = (await ReplyHttp.replyList(
-          isLogin: login,
-          oid: discussion.oid,
-          type: discussion.type,
-          nextOffset: offset,
-          page: page,
-          sort: sort == 1 ? 1 : 0,
-        )).data;
-        if (!mounted || generation != current) return;
-        disabled = data.control?.inputDisable == true;
-        final next = data.cursor?.paginationReply?.nextOffset ?? '';
-        more = login
-            ? (data.replies?.length ?? 0) >= 20
-            : data.cursor?.isEnd != true && next.isNotEmpty && next != offset;
-        offset = next;
-        final pinned = data.top?.upper;
-        if (page == 1 && pinned?.rpid != null) {
-          final model = ReplyItemModel(
-            rpid: pinned!.rpid,
-            root: pinned.root,
-            mid: pinned.mid,
-            content: pinned.content,
-            member: pinned.member,
-            action: pinned.action,
-            ctime: pinned.ctime,
-            like: pinned.like,
-            count: pinned.count,
-            rcount: pinned.rcount,
-            replies: pinned.replies,
-            upAction: pinned.upAction,
-          );
-          if (TvDiscussion.display(model)) {
-            batch.add(TvDiscussion.fromItem(model, pinned: true));
-          }
-        }
-        for (final item in [...?data.topReplies, ...?data.replies]) {
-          if (TvDiscussion.display(item)) {
-            batch.add(
-              TvDiscussion.fromItem(
-                item,
-                pinned:
-                    item.rpid == data.top?.upper?.rpid ||
-                    data.topReplies?.any((v) => v.rpid == item.rpid) == true,
-              ),
-            );
-          }
+      final seen = items.map((e) => e.id).toSet();
+      // A filtered or duplicate-only page is not necessarily the last page.
+      // Cap automatic lookahead so a bad cursor cannot spin on a slow TV.
+      for (var attempt = 0; attempt < 3; attempt++) {
+        final batch = await _fetch(login, active);
+        if (!active()) return;
+        final before = items.length;
+        items.addAll(batch.where((item) => item.id > 0 && seen.add(item.id)));
+        page++;
+        if (!more ||
+            items.length > before &&
+                (focusId == null || seen.contains(focusId))) {
+          break;
         }
       }
-      final seen = items.map((e) => e.id).toSet();
-      final before = items.length;
-      items.addAll(batch.where((item) => seen.add(item.id)));
-      more &= items.length > before;
-      page++;
       if (first && tab == sort) {
         final position = tvReplyFocus(items, focusId);
         if (position < 0 && focusId != null && !dialogue) {
@@ -281,14 +316,14 @@ class _TvCommentsState extends State<TvComments> {
         if (position > 0) {
           WidgetsBinding.instance.addPostFrameCallback((_) {
             if (mounted && generation == current && row == position) {
-              revealRow(scroll, row, extent);
+              _revealComment();
             }
           });
         }
       }
       focusId = null;
     } catch (_) {
-      if (generation == current) {
+      if (active()) {
         if (!dialogue &&
             sort == 1 &&
             page == 1 &&
@@ -302,15 +337,23 @@ class _TvCommentsState extends State<TvComments> {
         }
       }
     } finally {
-      if (mounted && generation == current) setState(() => loading = false);
+      if (mounted && generation == current) {
+        if (!active()) {
+          _reload(sort, enter: first);
+        } else {
+          setState(() => loading = false);
+        }
+      }
     }
   }
 
   void _reload(int next, {bool enter = false}) {
     generation++;
+    disabled = false;
     useHttp = false;
     sort = tab = next;
     items.clear();
+    _tops.length = 1;
     lastRow = 0;
     offset = '';
     row = -1;
@@ -340,17 +383,20 @@ class _TvCommentsState extends State<TvComments> {
     ),
   );
 
-  void _reply(TvComment item) {
+  void _openComment(TvComment item) {
     if (pending) return;
     if (thread == null && item.opensThread) {
-      openTvReply(context, discussion, item, compose: !disabled);
+      openTvReply(context, discussion, item);
     } else {
       _write(item);
     }
   }
 
   Future<void> _readFull(TvComment item) async {
-    final actions = [if (item.pictures.isNotEmpty) '查看图片', '回复', '返回'];
+    final reply = item.root == 0 && (thread != null || item.hasReplies)
+        ? '回复楼主'
+        : '回复';
+    final actions = [if (item.pictures.isNotEmpty) '查看图片', reply, '返回'];
     final note = [
       if (item.time != null && item.time! > 0)
         DateFormatUtils.dateFormat(item.time),
@@ -367,13 +413,17 @@ class _TvCommentsState extends State<TvComments> {
       emotes: item.emotes,
     );
     if (!mounted || result == null) return;
-    if (actions[result] == '回复') _reply(item);
+    if (actions[result] == reply) return _write(item);
     if (actions[result] == '查看图片') await showTvPictures(context, item.pictures);
   }
 
   Future<void> _actions(TvComment item) async {
     if (pending) return;
+    final session = Accounts.mainSession;
     final account = Accounts.main.isLogin ? Accounts.main.mid : 0;
+    bool active() =>
+        Accounts.mainSession == session &&
+        (Accounts.main.isLogin ? Accounts.main.mid : 0) == account;
     final owner = account > 0 && account == item.author;
     final canPin =
         account > 0 &&
@@ -396,7 +446,7 @@ class _TvCommentsState extends State<TvComments> {
       actions,
     );
     if (!mounted || result == null) return;
-    if ((Accounts.main.isLogin ? Accounts.main.mid : 0) != account) return;
+    if (!active()) return;
     final action = actions[result];
     if (action == '举报评论') {
       await tvReport(
@@ -449,6 +499,7 @@ class _TvCommentsState extends State<TvComments> {
       final result = await discussion.check(item);
       if (!mounted) return;
       setState(() => pending = false);
+      if (!active()) return;
       await _reader(
         '发评反诈',
         item.text,
@@ -462,7 +513,7 @@ class _TvCommentsState extends State<TvComments> {
         if (mounted) _reload(sort, enter: true);
         return;
       }
-      if (account != Accounts.main.mid) return;
+      if (!active()) return;
       final disliking = action == negative;
       final pinning = action == pin;
       if (pinning &&
@@ -473,7 +524,7 @@ class _TvCommentsState extends State<TvComments> {
                   ], emotes: item.emotes) !=
                   1 ||
               !mounted ||
-              Accounts.main.mid != account)) {
+              !active())) {
         return;
       }
       final deleting = action == '删除评论';
@@ -485,7 +536,7 @@ class _TvCommentsState extends State<TvComments> {
                 ], emotes: item.emotes) !=
                 1 ||
             !mounted ||
-            Accounts.main.mid != item.author) {
+            !active()) {
           return;
         }
       }
@@ -517,7 +568,7 @@ class _TvCommentsState extends State<TvComments> {
                 rpid: item.id,
                 action: item.liked ? 0 : 1,
               );
-        if (!mounted) return;
+        if (!mounted || !active()) return;
         if (!res.isSuccess) {
           await res.toast();
         } else if (deleting || pinning) {
@@ -554,7 +605,7 @@ class _TvCommentsState extends State<TvComments> {
         .push<void>(MaterialPageRoute(builder: (_) => const TvLogin()));
   }
 
-  Future<void> _write(TvComment? target, {bool deferKeyboard = false}) async {
+  Future<void> _write(TvComment? target) async {
     if (disabled) {
       SmartDialog.showToast('当前评论区暂不允许发言');
       return;
@@ -571,17 +622,17 @@ class _TvCommentsState extends State<TvComments> {
           barrierColor: thread == null ? Colors.black54 : Colors.black12,
           builder: (_) => TvDraft(
             besideThread: thread != null,
-            deferKeyboard: deferKeyboard && draft.isEmpty,
             title: title,
             initial: draft,
             insert: composer.insert,
             emotes: composer.emotes,
-            limit: 1000 - prefix.length,
+            limit: (1000 - prefix.characters.length).clamp(1, 1000),
           ),
         );
         if (!mounted || text == null) return;
         draft = text;
       }
+      final session = Accounts.mainSession;
       final loggedIn = Accounts.main.isLogin;
       final mid = Accounts.main.mid;
       final message = '$prefix$draft';
@@ -591,17 +642,21 @@ class _TvCommentsState extends State<TvComments> {
         ['继续编辑', loggedIn ? '确认发送' : '登录后发送', '取消'],
         emotes: composer.emotes,
         note: loggedIn
-            ? '将以 ${Pref.userInfoCache?.uname ?? mid} 的身份公开发布'
+            ? '将以 ${Pref.userInfoCache?.mid == mid ? Pref.userInfoCache?.uname ?? mid : mid} 的身份公开发布'
             : '尚未登录，登录后需再次确认',
       );
-      if (!mounted || choice == null || choice == 2) return;
-      edit = choice == 0;
+      if (!mounted || choice == 2) return;
+      edit = choice == null || choice == 0;
       if (edit) continue;
       if (!loggedIn) {
         await _login();
         continue;
       }
-      if (!Accounts.main.isLogin || Accounts.main.mid != mid) continue;
+      if (session != Accounts.mainSession ||
+          !Accounts.main.isLogin ||
+          Accounts.main.mid != mid) {
+        continue;
+      }
       if (disabled) {
         SmartDialog.showToast('当前评论区暂不允许发言');
         return;
@@ -619,7 +674,7 @@ class _TvCommentsState extends State<TvComments> {
       } finally {
         if (mounted) setState(() => pending = false);
       }
-      if (!mounted) return;
+      if (!mounted || session != Accounts.mainSession) return;
       if (success) {
         if (thread != null && !dialogue) focusId = discussion.lastSentId;
         _reload(
@@ -653,6 +708,8 @@ class _TvCommentsState extends State<TvComments> {
       _reload(next, enter: true);
     } else if (items.isNotEmpty) {
       _select(lastRow.clamp(0, items.length - 1));
+    } else if (more && !loading) {
+      _load(first: true);
     } else if (mine && !Accounts.main.isLogin) {
       _login().then((_) {
         if (mounted) _reload(3, enter: true);
@@ -679,7 +736,7 @@ class _TvCommentsState extends State<TvComments> {
       tab = sort;
     });
     if (index >= 0) {
-      revealRow(scroll, row, extent);
+      _revealComment();
       if (row + 3 >= items.length && error == null) _load();
     }
   }
@@ -691,6 +748,7 @@ class _TvCommentsState extends State<TvComments> {
     }
     if (pending) return;
     if (key == TvKey.menu) {
+      if (row >= 0) focusId = items[row].id;
       _reload(sort, enter: true);
     } else if (row == -1) {
       if (key == TvKey.left || key == TvKey.right) {
@@ -703,6 +761,19 @@ class _TvCommentsState extends State<TvComments> {
           enter: true,
         );
       }
+    } else if (key == TvKey.previous || key == TvKey.next) {
+      final pageSize = scroll.hasClients
+          ? (scroll.position.viewportDimension /
+                    TvCommentCard.extentFor(items[row]))
+                .floor()
+                .clamp(1, 10)
+          : 2;
+      _select(
+        (row + (key == TvKey.previous ? -pageSize : pageSize)).clamp(
+          0,
+          items.length - 1,
+        ),
+      );
     } else if (key == TvKey.up) {
       _select(row - 1);
     } else if (key == TvKey.down) {
@@ -716,12 +787,13 @@ class _TvCommentsState extends State<TvComments> {
     } else if (key == TvKey.right) {
       _right(items[row]);
     } else if (key == TvKey.ok) {
-      _reply(items[row]);
+      _openComment(items[row]);
     }
   }
 
   String get _empty {
     if (error != null) return error!;
+    if (more && !loading) return '暂无可显示的评论，按确认继续加载';
     if (mine) {
       return Accounts.main.isLogin ? '本机暂无此视频的发评记录' : '按确认登录后查看本机发评记录';
     }
@@ -746,7 +818,7 @@ class _TvCommentsState extends State<TvComments> {
         child: Align(
           alignment: Alignment.centerRight,
           child: Container(
-            width: 562,
+            width: TvComments.panelWidth,
             decoration: tvPanel(context),
             padding: const EdgeInsets.fromLTRB(22, 22, 22, 18),
             child: Column(
@@ -789,7 +861,7 @@ class _TvCommentsState extends State<TvComments> {
                   Padding(
                     padding: const EdgeInsets.only(bottom: 12),
                     child: GestureDetector(
-                      onTap: () => _reply(parent),
+                      onTap: () => _readFull(parent),
                       onLongPress: () => _actions(parent),
                       child: Row(
                         children: [
@@ -826,7 +898,9 @@ class _TvCommentsState extends State<TvComments> {
                 Expanded(
                   child: preview.isNotEmpty
                       ? ListView.builder(
-                          itemExtent: extent,
+                          itemExtentBuilder: (i, _) => i < preview.length
+                              ? TvCommentCard.extentFor(preview[i])
+                              : null,
                           itemCount: preview.length,
                           itemBuilder: (_, i) => TvCommentCard(
                             item: preview[i],
@@ -850,7 +924,9 @@ class _TvCommentsState extends State<TvComments> {
                         )
                       : ListView.builder(
                           controller: scroll,
-                          itemExtent: extent,
+                          itemExtentBuilder: (i, _) => i < items.length
+                              ? TvCommentCard.extentFor(items[i])
+                              : null,
                           itemCount: items.length,
                           itemBuilder: (_, i) => _row(i),
                         ),
@@ -860,6 +936,8 @@ class _TvCommentsState extends State<TvComments> {
                   error ??
                       (row < 0
                           ? '← → 选择栏目     确认 打开     ↓ 浏览评论     返回 关闭'
+                          : thread == null && items[row].opensThread
+                          ? '确认 查看楼中楼    长按 操作    ← 栏目    菜单 刷新'
                           : '确认 回复    长按 操作    → ${_rightHint(items[row])}    ← 栏目    菜单 刷新'),
                   style: const TextStyle(color: soft, fontSize: 13),
                 ),
@@ -891,7 +969,7 @@ class _TvCommentsState extends State<TvComments> {
           ? null
           : () {
               _select(i);
-              _reply(item);
+              _openComment(item);
             },
       onHold: pending
           ? null

@@ -4,8 +4,7 @@ typedef _Option = ({String label, String value, VoidCallback action});
 
 extension _Settings on _TvHomeState {
   void _jump(Channel target, int index) {
-    _selectChannel(target.index, enter: true);
-    _selectTab(index);
+    _selectChannel(target.index, enter: true, jumpTo: index);
   }
 
   Future<void> _quickMenu() async {
@@ -98,6 +97,13 @@ extension _Settings on _TvHomeState {
     },
   );
 
+  // Personal center rebuilds on every focus move. Read just the item count
+  // here and leave decoding the queue and its cursor to tvResumeQueue.
+  String get _queueLabel => switch (GStorage.setting.get(tvQueueKey)) {
+    {'items': List items} when items.isNotEmpty => '已保存 ${items.length} 项',
+    _ => '暂无队列',
+  };
+
   List<_Option> get _personalOptions => tab == 6
       ? [
           _personalOption('消息设置', () => tvMsgSettings(context)),
@@ -114,9 +120,12 @@ extension _Settings on _TvHomeState {
           ),
           _personalOption(
             '播放队列',
-            () => tvResumeQueue(context),
+            () async {
+              await tvResumeQueue(context);
+              _refreshOptions();
+            },
             login: false,
-            value: '继续播放',
+            value: _queueLabel,
           ),
           _personalOption(
             '评论记录',
@@ -433,6 +442,7 @@ extension _Settings on _TvHomeState {
     .reply => _replyOptions,
     .dynamics => [
       _flag('关注 UP 主更新提示', 'tv.updates', true),
+      _keywordRule(zone: false, dynamics: true),
       _switch(
         'Live Photo',
         Pref.enableLivePhoto,
@@ -472,9 +482,22 @@ extension _Settings on _TvHomeState {
         label: '退出登录',
         value: '仅本机',
         action: () async {
-          if (await chooseTv(context, '退出当前电视端账号？', ['取消', '退出登录']) == 1) {
-            await Accounts.deleteAll({Accounts.main});
-            if (mounted) _refreshOptions();
+          final owner = Accounts.main;
+          if (await chooseTv(context, '退出当前电视端账号？', ['取消', '退出登录']) != 1 ||
+              !mounted ||
+              !identical(Accounts.main, owner)) {
+            return;
+          }
+          _setOpening(true);
+          try {
+            await Accounts.deleteAll({owner});
+          } catch (_) {
+            SmartDialog.showToast('退出未完全成功，请检查账号状态');
+          } finally {
+            if (mounted) {
+              opening = false;
+              if (settings) _refreshOptions();
+            }
           }
         },
       ),
@@ -496,7 +519,21 @@ extension _Settings on _TvHomeState {
       SettingBoxKey.antiGoodsReply,
       onChanged: (v) => ReplyGrpc.antiGoodsReply = v,
     ),
-    _switch('记录评论', Pref.saveReply, SettingBoxKey.saveReply),
+    (
+      label: '记录评论',
+      value: Pref.saveReply ? '已开启' : '已关闭',
+      action: () async {
+        if (opening) return;
+        _setOpening(true);
+        try {
+          await GStorage.recordReplies(!Pref.saveReply);
+        } catch (_) {
+          SmartDialog.showToast('评论记录设置未保存，请检查存储空间');
+        } finally {
+          if (mounted) _setOpening(false);
+        }
+      },
+    ),
     _personalOption('评论记录', () => openTvReplies(context), value: '本机'),
   ];
 
@@ -541,7 +578,7 @@ extension _Settings on _TvHomeState {
       value: '${TvFeed.searchHistory.length} 条',
       action: () async {
         if (await chooseTv(context, '清空全部搜索历史？', ['取消', '清空']) == 1) {
-          await GStorage.setting.delete('tvSearchHistory');
+          await TvFeed.forgetSearch();
           if (mounted) _refreshOptions();
         }
       },
@@ -571,13 +608,13 @@ extension _Settings on _TvHomeState {
     _choice<double>(
       '默认倍速',
       Pref.playSpeedDefault,
-      Pref.speedList,
+      tvSpeedOptions,
       (v) => '$v ×',
       (v) => GStorage.video.put(VideoBoxKey.playSpeedDefault, v),
     ),
     (
       label: '自定义倍速',
-      value: '${Pref.speedList.length} 档',
+      value: '${tvSpeedOptions.length} 档',
       action: () async {
         await editTvSpeeds(context);
         if (mounted) _refreshOptions();
@@ -648,16 +685,40 @@ extension _Settings on _TvHomeState {
       HwDecType.no.hwdec: '启用软解',
     };
     return [
-      if (tvPref('tv.ipv4', false))
+      if (!tvMpv.available)
+        (
+          label: '播放器内核',
+          value: 'ExoPlayer · mpv 未能加载',
+          action: () =>
+              SmartDialog.showToast('已使用 ExoPlayer，保留原内核偏好。重启后重试加载 mpv'),
+        )
+      else if (tvActiveNetwork.media)
+        (
+          label: '播放器内核',
+          value: 'ExoPlayer · 播放代理',
+          action: () => SmartDialog.showToast('可在网络设置中改为仅代理接口与测速'),
+        )
+      else if (tvActiveNetwork.ipv4)
         (
           label: '播放器内核',
           value: 'ExoPlayer · 仅 IPv4',
           action: () => SmartDialog.showToast('可在网络设置关闭仅使用 IPv4'),
         )
       else
-        _select('播放器内核', 'tv.engine', ['mpv', 'ExoPlayer']),
-      if (tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false))
-        _select('渲染视图', 'tv.render', ['SurfaceView', 'TextureView']),
+        _choice<int>(
+          '播放器内核',
+          tvPreferredEngine,
+          const [0, 1, tvSoftwareEngine],
+          (v) => tvEngineLabels[v],
+          (v) {
+            if (v != tvDefaultEngine && !tvMpv.ensureLoaded()) {
+              SmartDialog.showToast('无法加载 mpv，将继续使用 ExoPlayer');
+              return;
+            }
+            GStorage.setting.put('tv.engine', v);
+          },
+        ),
+      if (tvUsesExo) _select('渲染视图', 'tv.render', tvRenderModes),
       _choice(
         '默认画质',
         VideoQuality.fromCode(Pref.defaultVideoQa),
@@ -693,30 +754,38 @@ extension _Settings on _TvHomeState {
         VideoDecodeFormatType.values,
         (v) => v.name,
         (v) {
-          final order = [
+          final order = <String>{
             v.name,
-            for (final codec in Pref.preferCodecs)
-              if (codec != v) codec.name,
-          ];
+            for (final codec in Pref.preferCodecs) codec.name,
+            for (final codec in VideoDecodeFormatType.values) codec.name,
+          }.toList();
           GStorage.setting.putAll({
             SettingBoxKey.preferCodecs: order,
             SettingBoxKey.preferCodecsCellular: order,
           });
         },
       ),
-      _choice(
-        '硬解模式',
-        Pref.enableHA ? Pref.hardwareDecoding : HwDecType.no.hwdec,
-        decodeOptions.keys.toList(),
-        (v) => decodeOptions[v] ?? '自定义',
-        (v) {
-          final hardware = v != HwDecType.no.hwdec;
-          GStorage.setting.putAll({
-            SettingBoxKey.enableHA: hardware,
-            SettingBoxKey.hardwareDecoding: hardware ? v : HwDecType.kHwdec,
-          });
-        },
-      ),
+      if (tvMpv.forceSoftware)
+        (
+          label: '硬解模式',
+          value: '兼容软解',
+          action: () =>
+              SmartDialog.showToast('返回「播放器内核」改选 mpv 或 ExoPlayer 后可调整硬解模式'),
+        )
+      else
+        _choice(
+          '硬解模式',
+          Pref.enableHA ? Pref.hardwareDecoding : HwDecType.no.hwdec,
+          decodeOptions.keys.toList(),
+          (v) => decodeOptions[v] ?? '自定义',
+          (v) {
+            final hardware = v != HwDecType.no.hwdec;
+            GStorage.setting.putAll({
+              SettingBoxKey.enableHA: hardware,
+              SettingBoxKey.hardwareDecoding: hardware ? v : HwDecType.kHwdec,
+            });
+          },
+        ),
     ];
   }
 
@@ -846,9 +915,14 @@ extension _Settings on _TvHomeState {
   }
 
   String _optionHelp(_Option option) => switch (option.label) {
+    '播放队列' when option.value == '暂无队列' =>
+      '在 UP 主页按菜单键选择「播放全部」。退出播放后，可在这里继续观看。无痕模式不保存队列。',
+    '播放队列' => '按确认继续上次的进度、选择其它视频或清除本机队列。每个账号独立保存。',
+    '首页封面点击行为' => '用遥控器确认首页精选或视频封面时，直接播放或先打开详情页。长按确认的功能单独设置。',
+    '其他列表播放前查看详情' => '控制分区、搜索、UP 主页等列表的普通视频，不影响首页。',
     '首页推荐来源' => '选择 Web 端、App 端或桌面端 / PC。各来源的推荐内容、排序和可用标签有差别。',
     '保留首页推荐刷新' => '通过菜单刷新时，新内容排在前面，上次浏览的内容保留在后面。离开推荐页后重新加载。',
-    '显示上次看到位置提示' => '保留推荐刷新后，在旧内容开始处显示标记。按菜单键可跳到「上次看到位置」。',
+    '显示上次看到位置提示' => '保留推荐刷新后，在旧内容开始处显示标记。长按菜单键可跳到「上次看到位置」。',
     '点赞率' => '按点赞数与播放量的比例筛选 Web 推荐、热门和分区。缺少统计数据的视频不按此项过滤。',
     '标题关键词过滤' => '应用于推荐、热门、分区及启用过滤的相关视频。支持正则表达式，多个关键词用 | 分隔，留空清除。',
     '分区关键词过滤' => '按分区名过滤 App 推荐、热门和分区。可用 | 分隔多个关键词，留空清除。',
@@ -862,7 +936,7 @@ extension _Settings on _TvHomeState {
     '了解账号模式' => '查看每项用途当前指定的账号和无痕模式的影响。',
     '底部进度条展示' => '控制栏收起后仍可显示底部进度条。电视版始终全屏播放，「仅全屏时展示」与「始终展示」效果相同。',
     '显示高能进度条' => '波峰代表该时段的弹幕数量。没有数据时只显示进度条。关闭弹幕文字后仍可查看高能进度条。',
-    '滑动跳转预览视频缩略图' => '播放时按左右键或长按连续快进快退，预览目标画面。片源没有缩略图时显示时间。',
+    '滑动跳转预览视频缩略图' => '左右键预览目标画面。长按快速跳转遇到未加载的画面时显示时间差，松开后加载目标预览。',
     '分P/合集：倒序播放从首集开始播放' => '在选集里切换播放顺序时，从排列后的第一集开始。关闭后留在当前集。',
     '超分辨率' => '默认设置对番剧生效，需硬件解码和设备支持。单个视频也可在播放菜单中调整。',
     '音量均衡' => 'mpv 下次播放使用所选的音频滤镜，降低不同片源的音量差异。',
@@ -877,21 +951,31 @@ extension _Settings on _TvHomeState {
     '长按遍历全片时间' => '在按视频总时长模式下生效。选择 30 秒时，长按约 15 秒可以跨过半部视频。',
     '自定义页内容' => '把不同频道的栏目放到同一页浏览，或固定一个关键词和指定类型的搜索结果。',
     '风控验证' => 'B 站要求人机验证后可在此手动完成。图形操作可能需要鼠标。请求有效期为五分钟。',
+    '缓存管理' => '查看离线视频和图片占用的空间，调整图片缓存上限。清除图片缓存会保留离线视频。',
+    '日志管理' => '查看应用错误及系统记录的异常退出。使用「导出完整诊断日志」可保存脱敏报告。',
+    '记录搜索历史' => '仅在本机保存搜索历史。关闭记录后仍可查看已有历史，无痕模式下按隐私设置处理。',
+    '设备解码器' => '列出系统可用的视频解码器。需要查看各解码器支持的常用分辨率和帧率时，请打开「设备解码能力」。',
     '导入 / 导出配置' => '可迁移主题、布局、按键、画质、播放、弹幕和网络偏好。文件内包含手动固定的搜索词，不含登录凭据。',
     '项目地址' => '打开电视版 GitHub 分支，可用手机扫码、浏览器打开或复制链接。',
     '自动检查更新' => '每天首次启动时后台检查，有新版时提示。确认后才会下载和安装。',
     '检查更新' => '默认检查 GitHub 上的电视版更新。也可选择本地 APK 或更改更新地址。安装前检查版本、包名和签名。',
-    '设备解码能力' => '查看当前播放器设置、系统报告的硬解、分辨率和 HDR 能力。实际解码器见播放信息。',
-    '播放器内核' => '下次打开播放器时生效。mpv 支持滤镜及超分辨率。ExoPlayer 使用 Android Media3，支持选择渲染视图。',
-    '渲染视图' => 'ExoPlayer 下次播放时生效。优先使用 SurfaceView，画面出现遮挡时可尝试 TextureView。',
-    '硬解模式' => '播放黑屏或闪退时，可尝试兼容硬解或启用软解。软解对处理器要求较高。',
+    '设备解码能力' => '检测 mpv 是否可用，查看当前内核、解码器、屏幕和 HDR 能力。实际解码器见播放信息。',
+    '局域网访问权限' => '若使用局域网内的代理、空降助手或更新服务器，点此检查或申请权限。普通在线播放无需授权。',
+    '系统代理' => '设置本应用的 HTTP 代理，留空关闭。可选择只代理接口与 CDN 测速，或同时代理 ExoPlayer 播放。重启后生效，不改变系统网络或更新通道。',
+    '播放器内核' =>
+      '下次播放生效。ExoPlayer 支持选择渲染视图。mpv 支持滤镜和超分。花屏或切集闪退可选「mpv · 兼容软解」，保留硬解设置。',
+    '渲染视图' => '下次使用 ExoPlayer 时生效。画面遮挡可试 TextureView，切集闪退或叠层异常可试兼容纹理。部分机型会自动启用兼容纹理，实际模式见播放信息。',
+    '硬解模式' when tvMpv.forceSoftware =>
+      '兼容软解由处理器解码，高清片源可能卡顿，超分辨率暂不可用。改选其他内核后会恢复原硬解设置。',
+    '硬解模式' =>
+      '建议先用硬件优先。遇到花屏或卡顿，可在 ExoPlayer 播放菜单的「音画」中临时切换。兼容硬解使用同步方式，软解更耗处理器。',
     '首选解码格式' => '优先使用此编码，不可用时自动切换。老款电视可优先尝试 AVC。',
     '默认画质' => '尝试选择不超过此画质的最高可用清晰度。',
     '发布/转发动态反诈' => '公开发布或转发后约 5 秒，检查游客能否打开动态详情。仅自己可见的动态会跳过检查。',
     '屏蔽带货动态' => '刷新动态后，隐藏含商品卡片的动态及其转发。',
     '屏蔽带货评论' => '重新打开评论区时过滤含商品链接或商品标记的评论。',
     '发评反诈' => '发送后约 8 秒检查评论是否可见。也可以在「评论记录」里选择「检查评论」。',
-    '记录评论' => '在本机记录新发表的评论。更改此项后，完全退出并重新打开应用生效。',
+    '记录评论' => '在本机记录新发表的评论。更改后立即生效。关闭会隐藏已有记录，重新开启后可以查看。',
     '服务器地址' => Pref.blockServer,
     '跳过次数统计跟踪' => '开启后会向所选服务器报告片段跳过次数。',
     '您的信息' => '按空降助手用户 ID 统计贡献，与哔哩哔哩账号独立。',
@@ -905,7 +989,8 @@ extension _Settings on _TvHomeState {
     final accent = tvAccent(context);
     final section = _section;
     final messages = personal && tab == 6;
-    final option = options[index];
+    if (options.isEmpty) return const SizedBox.shrink();
+    final option = options[index.clamp(0, options.length - 1)];
     rowExtent = 61;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
@@ -920,7 +1005,13 @@ extension _Settings on _TvHomeState {
               final selected = area == _Area.content && i == index;
               final option = options[i];
               return GestureDetector(
-                onTap: option.action,
+                onTap: () {
+                  if (opening) return;
+                  index = i;
+                  area = _Area.content;
+                  _rebuild();
+                  option.action();
+                },
                 child: Container(
                   margin: const EdgeInsets.symmetric(vertical: 3),
                   padding: const EdgeInsets.symmetric(horizontal: 19),
@@ -935,6 +1026,8 @@ extension _Settings on _TvHomeState {
                       Expanded(
                         child: Text(
                           option.label,
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
                           style: TextStyle(
                             color: selected ? ink : TvLook.text,
                           ),
@@ -986,84 +1079,96 @@ extension _Settings on _TvHomeState {
                 colors: [Color.lerp(TvLook.base, accent, .16)!, TvLook.card],
               ),
             ),
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              mainAxisSize: MainAxisSize.min,
-              children: [
-                Icon(
-                  section?.icon ??
-                      (messages
-                          ? Icons.mail_outline
-                          : Icons.account_circle_outlined),
-                  size: 36,
-                  color: tvLabelAccent(context),
-                ),
-                const SizedBox(height: 20),
-                Text(
-                  labels[tab],
-                  style: const TextStyle(
-                    fontSize: 25,
-                    fontWeight: FontWeight.bold,
-                  ),
-                ),
-                const SizedBox(height: 12),
-                Text(
-                  section?.description ??
-                      (messages
-                          ? '按确认键进入消息列表，上下浏览，左右翻页。按返回键回到列表。'
-                          : '上下选择，确认打开。按返回键可回到上次选中的位置。离线缓存可在未登录时使用。'),
-                  style: TextStyle(
-                    color: TvLook.hint,
-                    height: 1.65,
-                    fontSize: 15,
-                  ),
-                ),
-                const SizedBox(height: 24),
-                if (section == TvSettingSection.style) ...[
-                  Wrap(
-                    spacing: 9,
-                    runSpacing: 8,
+            child: LayoutBuilder(
+              builder: (_, size) => FittedBox(
+                alignment: Alignment.topLeft,
+                fit: BoxFit.scaleDown,
+                child: SizedBox(
+                  width: size.maxWidth,
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (final preset in colorThemeTypes)
-                        CircleAvatar(radius: 9, backgroundColor: preset.color),
+                      Icon(
+                        section?.icon ??
+                            (messages
+                                ? Icons.mail_outline
+                                : Icons.account_circle_outlined),
+                        size: 36,
+                        color: tvLabelAccent(context),
+                      ),
+                      const SizedBox(height: 20),
+                      Text(
+                        labels[tab],
+                        style: const TextStyle(
+                          fontSize: 25,
+                          fontWeight: FontWeight.bold,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      Text(
+                        section?.description ??
+                            (messages
+                                ? '按确认键进入消息列表，上下浏览，左右翻页。按返回键回到列表。'
+                                : '上下选择，确认打开。按返回键可回到上次选中的位置。离线缓存可在未登录时使用。'),
+                        style: TextStyle(
+                          color: TvLook.hint,
+                          height: 1.65,
+                          fontSize: 15,
+                        ),
+                      ),
+                      const SizedBox(height: 24),
+                      if (section == TvSettingSection.style) ...[
+                        Wrap(
+                          spacing: 9,
+                          runSpacing: 8,
+                          children: [
+                            for (final preset in colorThemeTypes)
+                              CircleAvatar(
+                                radius: 9,
+                                backgroundColor: preset.color,
+                              ),
+                          ],
+                        ),
+                        const SizedBox(height: 18),
+                        Container(
+                          height: 6,
+                          decoration: BoxDecoration(
+                            borderRadius: BorderRadius.circular(4),
+                            gradient: LinearGradient(
+                              colors: [accent, accent.withValues(alpha: .08)],
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                        Text(
+                          Pref.dynamicColor ? '动态取色' : _chosenColor,
+                          style: TextStyle(color: tvLabelAccent(context)),
+                        ),
+                      ] else ...[
+                        Text(
+                          option.label,
+                          style: TextStyle(
+                            color: tvLabelAccent(context),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          _optionHelp(option),
+                          maxLines: 4,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: TvLook.hint,
+                            height: 1.5,
+                            fontSize: 14,
+                          ),
+                        ),
+                      ],
                     ],
                   ),
-                  const SizedBox(height: 18),
-                  Container(
-                    height: 6,
-                    decoration: BoxDecoration(
-                      borderRadius: BorderRadius.circular(4),
-                      gradient: LinearGradient(
-                        colors: [accent, accent.withValues(alpha: .08)],
-                      ),
-                    ),
-                  ),
-                  const SizedBox(height: 14),
-                  Text(
-                    Pref.dynamicColor ? '动态取色' : _chosenColor,
-                    style: TextStyle(color: tvLabelAccent(context)),
-                  ),
-                ] else ...[
-                  Text(
-                    option.label,
-                    style: TextStyle(
-                      color: tvLabelAccent(context),
-                      fontWeight: FontWeight.w700,
-                    ),
-                  ),
-                  const SizedBox(height: 10),
-                  Text(
-                    _optionHelp(option),
-                    maxLines: 4,
-                    overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                      color: TvLook.hint,
-                      height: 1.5,
-                      fontSize: 14,
-                    ),
-                  ),
-                ],
-              ],
+                ),
+              ),
             ),
           ),
         ),

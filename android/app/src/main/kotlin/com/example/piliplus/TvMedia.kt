@@ -2,18 +2,21 @@ package com.example.piliplus
 
 import android.content.Context
 import android.graphics.Color
-import android.net.Uri
+import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.view.Surface
 import android.view.SurfaceView
 import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
+import androidx.core.net.toUri
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
 import androidx.media3.common.Player
+import androidx.media3.common.Timeline
 import androidx.media3.common.util.UnstableApi
 import androidx.media3.datasource.DefaultDataSource
 import androidx.media3.datasource.okhttp.OkHttpDataSource
@@ -21,6 +24,7 @@ import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
+import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
 import androidx.media3.exoplayer.source.MergingMediaSource
 import androidx.media3.exoplayer.mediacodec.MediaCodecSelector
@@ -29,10 +33,7 @@ import io.flutter.plugin.common.MethodChannel
 import io.flutter.plugin.common.StandardMessageCodec
 import io.flutter.plugin.platform.PlatformView
 import io.flutter.plugin.platform.PlatformViewFactory
-import okhttp3.Dns
-import okhttp3.OkHttpClient
-import java.net.Inet4Address
-import java.net.UnknownHostException
+import io.flutter.view.TextureRegistry
 import java.util.concurrent.atomic.AtomicLong
 
 /** Native video output only. Flutter owns playback controls, subtitles and danmaku. */
@@ -42,12 +43,18 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     private val channel = MethodChannel(engine.dartExecutor.binaryMessenger, "piliplus.tv/media")
     private val handler = Handler(Looper.getMainLooper())
     private var player: ExoPlayer? = null
+    private val clients = TvPlaybackHttp()
+    private val renderer = engine.renderer
+    private var texture: TextureRegistry.SurfaceTextureEntry? = null
+    private var textureSurface: Surface? = null
+    private var frameReady = false
     private var output: View? = null
     private var shutter: View? = null
     private var outputId: Long = 0
     private var session: Long = 0
     private var generation: Long = 0
     private var decoder = ""
+    private var avcCompatibility = false
     private var bytes = AtomicLong()
     private var previousTime = 0L
     private var previousFrames = 0
@@ -59,25 +66,49 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         engine.platformViewsController.registry.registerViewFactory("piliplus.tv/video", this)
         channel.setMethodCallHandler { call, result ->
             val id = call.argument<Number>("id")?.toLong() ?: 0L
-            if (call.method != "open" && id != session) {
+            val requestGeneration = call.argument<Number>("generation")?.toLong() ?: 0L
+            if (call.method != "open" && (id != session || requestGeneration != generation)) {
                 result.success(null)
                 return@setMethodCallHandler
             }
             try {
                 when (call.method) {
                     "open" -> {
-                        release()
-                        session = id
-                        generation = call.argument<Number>("generation")!!.toLong()
                         val live = call.argument<Boolean>("live") == true
+                        val sec = (call.argument<Int>("buffer") ?: 0).takeIf { it > 0 } ?: if (live) 8 else 40
+                        val config = PlaybackConfig(
+                            live, call.argument<Int>("render") ?: 0,
+                            call.argument<Boolean>("software") == true,
+                            call.argument<Boolean>("compatibility") == true,
+                            sec.coerceIn(3, 300) * 1000,
+                            (call.argument<Int>("mb") ?: 0).coerceIn(0, 256)
+                        )
+                        val old = player
+                        if (old != null && session == id && requestGeneration <= generation) {
+                            result.success(null)
+                            return@setMethodCallHandler
+                        }
+                        val reuse = old?.takeIf {
+                            id == session && !live && playbackConfig == config &&
+                                it.playerError == null &&
+                                (it.playbackState == Player.STATE_READY || it.playbackState == Player.STATE_ENDED)
+                        }
+                        handler.removeCallbacks(tick)
+                        if (reuse == null) release()
+                        session = id
+                        generation = requestGeneration
+                        mediaKey = "$session/$generation"
+                        openedAt = SystemClock.elapsedRealtime()
+                        previousFrames = 0
+                        previousTime = openedAt
+                        speed = 0
+                        fps = 0.0
+                        frameReady = false
+                        if (outputId == id) shutter?.visibility = View.VISIBLE
                         val ipv4 = call.argument<Boolean>("ipv4") == true
-                        val client = OkHttpClient.Builder().apply {
-                            if (ipv4) dns(object : Dns {
-                                override fun lookup(hostname: String) =
-                                Dns.SYSTEM.lookup(hostname).filterIsInstance<Inet4Address>()
-                                    .ifEmpty { throw UnknownHostException("No IPv4 address") }
-                            })
-                        }.build()
+                        val client = clients.get(
+                            ipv4, call.argument<String>("proxyHost"), call.argument<Int>("proxyPort")
+                        )
                         val http = OkHttpDataSource.Factory(client)
                             .setUserAgent(call.argument<String>("ua")!!)
                             .setDefaultRequestProperties(mapOf("Referer" to "https://www.bilibili.com/"))
@@ -92,66 +123,36 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                                 }
                                 override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
                             }))
-                        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
-                        if (call.argument<Boolean>("software") == true) {
-                            // Keep software codec input buffers on the playback thread.
-                            // The asynchronous AVC adapter on PLZ110 crashed while
-                            // filling a codec buffer. Leave the hardware path alone.
-                            renderers.forceDisableMediaCodecAsynchronousQueueing()
-                            renderers.setMediaCodecSelector { mime, secure, tunnel ->
-                                val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
-                                if (!mime.startsWith("video/")) all else all.filter { it.softwareOnly }.ifEmpty { all }
-                            }
-                        }
-                        val sec = (call.argument<Int>("buffer") ?: 0).takeIf { it > 0 } ?: if (live) 8 else 40
-                        val maxMs = (sec * 1000).coerceIn(3000, 300000)
-                        val mb = call.argument<Int>("mb") ?: 0
-                        val control = DefaultLoadControl.Builder()
-                            .setBufferDurationsMs(minOf(maxMs, if (live) 2000 else 6000), maxMs, 600, 1250)
-                        if (mb > 0) control.setTargetBufferBytes(mb.coerceIn(2,256) * 1024 * 1024)
-                        val p = ExoPlayer.Builder(context, renderers)
-                            .setLoadControl(control.build())
-                            .build()
-                        player = p
-                        decoder = ""
-                        previousFrames = 0
-                        previousTime = SystemClock.elapsedRealtime()
-                        speed = 0
-                        fps = 0.0
-                        p.addListener(object : Player.Listener {
-                            override fun onRenderedFirstFrame() {
-                                if (this@TvMedia.player === p && outputId == session) {
-                                    shutter?.visibility = View.INVISIBLE
-                                }
-                            }
-
-                            override fun onEvents(player: Player, events: Player.Events) {
-                                if (this@TvMedia.player === p) publish()
-                            }
-                            override fun onPlayerError(error: PlaybackException) {
-                                if (this@TvMedia.player === p) {
-                                    channel.invokeMethod("failure", mapOf("id" to session, "generation" to generation, "error" to error.errorCodeName))
-                                }
-                            }
-                        })
-                        p.addAnalyticsListener(object : AnalyticsListener {
-                            override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
-                                if (player === p) decoder = decoderName
-                            }
-                        })
-                        if (outputId == id) attach(output)
+                        val p = reuse ?: createPlayer(config)
                         val url = call.argument<String>("url")!!
-                        host = Uri.parse(url).host.orEmpty()
-                        fun source(s:String) = factory.createMediaSource(MediaItem.Builder().setUri(s).apply {
+                        host = url.toUri().host.orEmpty()
+                        fun source(s:String) = factory.createMediaSource(MediaItem.Builder().setMediaId(mediaKey).setUri(s).apply {
                             if (s.substringBefore('?').endsWith(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
                         }.build())
                         val audio = call.argument<String>("audio")
-                        val src = if (audio.isNullOrBlank()) source(url) else MergingMediaSource(true, source(url), source(audio))
-                        p.setMediaSource(src, call.argument<Number>("offset")?.toLong() ?: 0L)
+                        val parts = call.argument<List<Map<String, Any>>>("parts")
+                        val src = when {
+                            !parts.isNullOrEmpty() -> ConcatenatingMediaSource2.Builder().apply {
+                                    setMediaItem(MediaItem.Builder().setMediaId(mediaKey).build())
+                                for (part in parts) {
+                                    val clip = source(part["url"] as String)
+                                    val duration = (part["durationMs"] as Number).toLong()
+                                    add(clip, duration.coerceAtLeast(1L))
+                                }
+                            }.build()
+                            !audio.isNullOrBlank() -> MergingMediaSource(true, source(url), source(audio))
+                            else -> source(url)
+                        }
+                        // Retain the owner, display surface and listeners while changing
+                        // compatible on-demand items. A paused item must stay paused.
+                        p.playWhenReady = call.argument<Boolean>("play") == true
+                        // A zero offset on a live HLS timeline starts at its oldest segment.
+                        if (live) p.setMediaSource(src)
+                        else p.setMediaSource(src, call.argument<Number>("offset")?.toLong()?.coerceAtLeast(0) ?: 0L)
                         p.volume = (call.argument<Number>("volume")?.toFloat() ?: 1f).coerceIn(0f, 1f)
                         p.setPlaybackSpeed(call.argument<Number>("rate")?.toFloat() ?: 1f)
                         p.prepare()
-                        p.playWhenReady = call.argument<Boolean>("play") == true
+                        handler.removeCallbacks(tick)
                         handler.post(tick)
                     }
                     "play" -> player?.play()
@@ -174,16 +175,117 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         }
     }
 
+    private data class PlaybackConfig(
+        val live: Boolean, val render: Int, val software: Boolean,
+        val synchronous: Boolean, val maxMs: Int, val mb: Int
+    )
+    private var playbackConfig: PlaybackConfig? = null
+    private var mediaKey = ""
+    private var openedAt = 0L
+    private val guardAvc = Build.VERSION.SDK_INT == 36 &&
+        Build.BOARD.equals("raphael", ignoreCase = true) && Build.HARDWARE == "qcom"
+
+    private fun createPlayer(config: PlaybackConfig): ExoPlayer {
+        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val software = config.software
+        if (software || config.synchronous) {
+            renderers.forceDisableMediaCodecAsynchronousQueueing()
+        }
+        // On the tested Android 16 build, software AVC and its alias can
+        // render corrupt frames. Avoid making assumptions from MODEL alone.
+        if (software || guardAvc) {
+            renderers.setMediaCodecSelector { mime, secure, tunnel ->
+                val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
+                val candidates = if (guardAvc && mime == MimeTypes.VIDEO_H264) {
+                    all.filterNot { it.name == "c2.android.avc.decoder" ||
+                        it.name == "OMX.google.h264.decoder" }
+                        .ifEmpty { all }
+                } else all
+                if (!software || !mime.startsWith("video/")) candidates
+                else candidates.filter { it.softwareOnly }.ifEmpty { candidates }
+            }
+        }
+        val maxMs = config.maxMs
+        val live = config.live
+        val mb = config.mb
+        val control = DefaultLoadControl.Builder()
+            .setBufferDurationsMs(minOf(maxMs, if (live) 2000 else 6000), maxMs, 600, 1250)
+        if (mb > 0) control.setTargetBufferBytes(mb.coerceIn(2,256) * 1024 * 1024)
+        val p = ExoPlayer.Builder(context, renderers)
+            .setLoadControl(control.build())
+            .build()
+        player = p
+        playbackConfig = config
+        avcCompatibility = guardAvc && software
+        decoder = ""
+        p.addListener(object : Player.Listener {
+            override fun onEvents(player: Player, events: Player.Events) {
+                if (this@TvMedia.player === p) {
+                    publish()
+                    if (events.contains(Player.EVENT_IS_PLAYING_CHANGED) ||
+                        events.contains(Player.EVENT_PLAYBACK_STATE_CHANGED)) {
+                        handler.removeCallbacks(tick)
+                        if (p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED) {
+                            handler.postDelayed(tick, if (p.isPlaying) 200L else 1000L)
+                        }
+                    }
+                }
+            }
+        })
+        p.addAnalyticsListener(object : AnalyticsListener {
+            // Media3 can dispatch events for an old timeline after replacing the
+            // item. Never reveal an earlier frame or attribute its error to a
+            // new video, even if the surface and ExoPlayer are the same.
+            private fun current(event: AnalyticsListener.EventTime): Boolean {
+                if (player !== p || p.currentMediaItem?.mediaId != mediaKey) return false
+                val timeline = event.timeline
+                val index = event.windowIndex
+                if (index !in 0 until timeline.windowCount) return event.realtimeMs >= openedAt
+                return timeline.getWindow(index, Timeline.Window()).mediaItem.mediaId == mediaKey
+            }
+
+            override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
+                if (current(eventTime) || (player === p && p.playerError === error)) {
+                    channel.invokeMethod("failure", mapOf("id" to session, "generation" to generation,
+                        "position" to p.currentPosition.coerceAtLeast(0L), "error" to error.errorCodeName))
+                }
+            }
+
+            override fun onVideoDecoderInitialized(eventTime: AnalyticsListener.EventTime, decoderName: String, initializedTimestampMs: Long, initializationDurationMs: Long) {
+                if (current(eventTime)) decoder = decoderName
+            }
+
+            override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
+                if (!current(eventTime) || renderTimeMs < openedAt) return
+                if (texture != null) {
+                    frameReady = true
+                    publish()
+                } else if (outputId == session) {
+                    shutter?.visibility = View.INVISIBLE
+                }
+            }
+        })
+        // Direct textures avoid the HWUI overlay path on the affected build.
+        if (config.render == 2 || (config.render == 0 && guardAvc)) attachTexture(p)
+        if (texture == null && outputId == session) attach(output)
+        return p
+    }
+
     private val tick = object : Runnable {
         override fun run() {
             if (player == null) return
             publish()
-            handler.postDelayed(this, 200)
+            val p = player ?: return
+            // Events already publish play/pause, seek, end and buffer transitions.
+            if (p.playbackState != Player.STATE_IDLE && p.playbackState != Player.STATE_ENDED) {
+                handler.postDelayed(this, if (p.isPlaying) 200L else 1000L)
+            }
         }
     }
 
     private fun publish() {
         val p = player ?: return
+        if (p.currentMediaItem?.mediaId != mediaKey) return
         val counters = p.videoDecoderCounters
         counters?.ensureUpdated()
         val frames = counters?.renderedOutputBufferCount ?: 0
@@ -204,9 +306,36 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
             "buffer" to p.bufferedPosition.coerceAtLeast(0L),
             "duration" to p.duration.coerceAtLeast(0L),
             "width" to p.videoSize.width, "height" to p.videoSize.height,
+            "textureId" to (texture?.id() ?: -1L), "frameReady" to frameReady,
+            "avcCompatibility" to (avcCompatibility &&
+                p.videoFormat?.sampleMimeType == MimeTypes.VIDEO_H264 &&
+                decoder.isNotEmpty() && decoder != "c2.android.avc.decoder" &&
+                decoder != "OMX.google.h264.decoder"),
             "decoder" to decoder, "dropped" to (counters?.droppedBufferCount ?: 0),
             "fps" to fps, "bps" to speed, "host" to host
         ))
+    }
+
+    private fun attachTexture(p: ExoPlayer) {
+        try {
+            val entry = renderer.createSurfaceTexture()
+            texture = entry
+            val surface = Surface(entry.surfaceTexture())
+            textureSurface = surface
+            p.setVideoSurface(surface)
+        } catch (_: RuntimeException) {
+            // Give devices with no usable external texture a platform view.
+            p.clearVideoSurface()
+            releaseTexture()
+        }
+    }
+
+    private fun releaseTexture() {
+        frameReady = false
+        textureSurface?.release()
+        textureSurface = null
+        texture?.release()
+        texture = null
     }
 
     private fun attach(view: View?) {
@@ -232,12 +361,12 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         outputId = (options["id"] as Number).toLong()
         output = view
         shutter = cover
-        if (outputId == session) attach(view)
+        if (outputId == session && texture == null) attach(view)
         return object : PlatformView {
             override fun getView(): View = container
             override fun dispose() {
                 if (output === view) {
-                    if (session == outputId) player?.clearVideoSurface()
+                    if (session == outputId && texture == null) player?.clearVideoSurface()
                     output = null
                     shutter = null
                 }
@@ -245,10 +374,26 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         }
     }
 
-    fun release() {
+    fun close() {
+        channel.setMethodCallHandler(null)
+        try {
+            release()
+        } finally {
+            clients.close()
+        }
+    }
+
+    private fun release() {
         handler.removeCallbacks(tick)
         val old = player
         player = null
-        old?.release()
+        playbackConfig = null
+        mediaKey = ""
+        try {
+            old?.release()
+        } finally {
+            // ExoPlayer must stop feeding buffers before their consumer is freed.
+            releaseTexture()
+        }
     }
 }

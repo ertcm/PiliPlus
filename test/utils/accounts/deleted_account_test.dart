@@ -14,6 +14,8 @@ LoginAccount _account() => LoginAccount(
   }),
   'access-key',
   'refresh-token',
+  null,
+  'test-device-id',
 );
 
 void main() {
@@ -31,6 +33,39 @@ void main() {
   tearDownAll(() async {
     await Hive.close();
     await tempDir.delete(recursive: true);
+  });
+
+  test(
+    'a delayed response cannot resurrect accounts after a local reset',
+    () async {
+      final old = _account();
+      await old.saveLogin();
+      final clearing = Accounts.clearSaved();
+      expect(old.retired, isTrue);
+      await old.onChange();
+      await clearing;
+      expect(Accounts.account.isEmpty, isTrue);
+    },
+  );
+
+  test('same UID renewal survives stale saves and late logout', () async {
+    final old = _account();
+    await old.saveLogin();
+    final renewed = _account();
+    final pending = renewed.saveLogin();
+    await old.onChange();
+    await pending;
+    await old.delete();
+    expect(old.retired, isTrue);
+    expect(Accounts.account.get('123'), same(renewed));
+    expect(renewed.isLogin, isTrue);
+  });
+
+  test('cookie input trims fields and retains embedded equals signs', () {
+    final values = BiliCookieJar.parseHeader(
+      ' DedeUserID=123 ; SESSDATA=a=b=c; ; bili_jct=t; ',
+    );
+    expect(values, {'DedeUserID': '123', 'SESSDATA': 'a=b=c', 'bili_jct': 't'});
   });
 
   test('late account changes cannot recreate a deleted account', () async {

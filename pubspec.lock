@@ -241,11 +241,9 @@ packages:
   canvas_danmaku:
     dependency: "direct main"
     description:
-      path: "."
-      ref: "23246ac7de8bd6b53426999806dfa80ffd10146c"
-      resolved-ref: "23246ac7de8bd6b53426999806dfa80ffd10146c"
-      url: "https://github.com/bggRGjQaUbCoE/canvas_danmaku.git"
-    source: git
+      path: "third_party/canvas_danmaku"
+      relative: true
+    source: path
     version: "0.2.6"
   catcher_2:
     dependency: "direct main"

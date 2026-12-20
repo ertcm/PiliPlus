@@ -8,10 +8,11 @@ class Interaction {
   });
 
   factory Interaction.fromJson(Map<String, dynamic> json) => Interaction(
-    historyNode: json["history_node"] == null
-        ? null
-        : HistoryNode.fromJson(json["history_node"]),
-    graphVersion: json["graph_version"],
+    historyNode: switch (json['history_node']) {
+      final Map<String, dynamic> node => HistoryNode.fromJson(node),
+      _ => null,
+    },
+    graphVersion: int.tryParse(json['graph_version'].toString()),
   );
 }
 
@@ -27,8 +28,8 @@ class HistoryNode {
   });
 
   factory HistoryNode.fromJson(Map<String, dynamic> json) => HistoryNode(
-    nodeId: json["node_id"],
-    title: json["title"],
-    cid: json["cid"],
+    nodeId: int.tryParse(json['node_id'].toString()),
+    title: json['title'] is String ? json['title'] : null,
+    cid: int.tryParse(json['cid'].toString()),
   );
 }

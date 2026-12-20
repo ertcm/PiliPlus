@@ -1,4 +1,5 @@
 import 'package:PiliPlus/common/constants.dart';
+import 'package:PiliPlus/models/member/tags.dart';
 import 'package:dio/dio.dart' show Options, Headers;
 import 'package:PiliPlus/common/widgets/dialog/report.dart' show ReportOptions;
 import 'package:PiliPlus/http/constants.dart';
@@ -22,7 +23,9 @@ import 'package:pretty_qr_code/pretty_qr_code.dart';
 
 Future<void> tvEditProfile(BuildContext ctx) => tvGuard(() async {
   final owner = Accounts.main;
-  if (owner.accessKey?.isNotEmpty != true) {
+  bool current() =>
+      ctx.mounted && identical(owner, Accounts.main) && owner.isLogin;
+  if (!owner.isLogin || owner.accessKey?.isNotEmpty != true) {
     SmartDialog.showToast('此登录方式未提供资料编辑权限，请重新登录');
     return;
   }
@@ -42,6 +45,7 @@ Future<void> tvEditProfile(BuildContext ctx) => tvGuard(() async {
     '${HttpString.appBaseUrl}/x/v2/account/myinfo',
     queryParameters: {...common},
   );
+  if (!current()) return;
   if (response.data['code'] != 0) {
     SmartDialog.showToast('无法读取资料');
     return;
@@ -54,12 +58,12 @@ Future<void> tvEditProfile(BuildContext ctx) => tvGuard(() async {
     '${data["birthday"] ?? ""}',
   ];
   while (true) {
-    if (!ctx.mounted || owner != Accounts.main) return;
+    if (!ctx.mounted || !current()) return;
     final i = await chooseTv(ctx, '编辑资料 · UID ${owner.mid}', [
       for (int n = 0; n < 4; n++)
         '${fields[n]}    ${n == 2 ? gender[int.parse(values[n])] : values[n]}',
     ]);
-    if (!ctx.mounted || i == null) return;
+    if (!ctx.mounted || !current() || i == null) return;
     final String? value;
     if (i == 2) {
       value = (await chooseTv(
@@ -92,7 +96,8 @@ Future<void> tvEditProfile(BuildContext ctx) => tvGuard(() async {
         },
       );
     }
-    if (value == null || !ctx.mounted || values[i] == value) continue;
+    if (!ctx.mounted || !current()) return;
+    if (value == null || values[i] == value) continue;
     final target = i == 2 ? gender[int.parse(value)] : value;
     if (!await tvConfirm(
           ctx,
@@ -100,8 +105,7 @@ Future<void> tvEditProfile(BuildContext ctx) => tvGuard(() async {
           '${i == 0 ? "修改昵称会消耗 6 枚硬币。\n" : ""}UID ${owner.mid}\n$target',
           accept: '确认保存',
         ) ||
-        owner != Accounts.main ||
-        !ctx.mounted) {
+        !current()) {
       continue;
     }
     final body = <String, String>{
@@ -115,23 +119,117 @@ Future<void> tvEditProfile(BuildContext ctx) => tvGuard(() async {
       data: body,
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
+    if (!current()) return;
     if (result.data['code'] != 0) {
       SmartDialog.showToast(result.data['message'] ?? '修改失败');
       continue;
     }
     values[i] = value;
-    if (i == 0 && Accounts.main == owner && Pref.userInfoCache != null) {
-      await GStorage.userInfo.put(
-        'userInfoCache',
-        Pref.userInfoCache!..uname = value,
-      );
+    final cached = Pref.userInfoCache;
+    if (i == 0 && cached != null && cached.mid == owner.mid) {
+      await GStorage.userInfo.put('userInfoCache', cached..uname = value);
     }
+    if (!current()) return;
     SmartDialog.showToast('资料已更新');
   }
 });
 
-Future<void> tvGroups(BuildContext ctx, {int? mid}) => tvGuard(() async {
-  final owner = Accounts.main.mid;
+/// Group membership pages return a bare list, without a total. The number
+/// displayed by the group picker can change during browsing.
+TvShelf tvGroupMembers(
+  MemberTagItemModel group, {
+  ValueChanged<int>? onUnfollow,
+  VoidCallback? onChanged,
+}) {
+  final owner = Accounts.main;
+  final controller = TvShelfController();
+  final id = group.tagid!;
+  const pageSize = 20;
+  bool active() => identical(owner, Accounts.main) && owner.isLogin;
+  void remove(int uid) {
+    if (!active()) return;
+    controller.remove(uid, numbered: true);
+    onChanged?.call();
+  }
+
+  void relation(int uid, int act) {
+    if (!active() || act != 2) return;
+    remove(uid);
+    onUnfollow?.call(uid);
+  }
+
+  return TvShelf(
+    icon: Icons.group_outlined,
+    controller: controller,
+    title: group.name ?? '关注分组',
+    empty: '分组内暂无成员',
+    load: (page) async {
+      if (!active()) throw StateError('账号已切换');
+      final data = (await MemberHttp.followUpGroup(
+        mid: owner.mid,
+        tagid: id,
+        pn: page,
+        ps: pageSize,
+        orderType: Pref.followOrderType.type,
+      )).data;
+      if (!active()) throw StateError('账号已切换');
+      return ShelfBatch(
+        [
+          for (final u in data.list ?? [])
+            if (u.mid > 0)
+              ShelfEntry(
+                u.uname ?? 'UID ${u.mid}',
+                id: u.mid,
+                avatar: true,
+                image: u.face,
+                info: 'UID ${u.mid}',
+                body: u.sign ?? '',
+                verb: '查看主页',
+                open: (c) => openTvMember(
+                  c,
+                  u.mid,
+                  onRelation: (act) => relation(u.mid, act),
+                ),
+                actions: {
+                  '设置分组': (c) => tvGroups(
+                    c,
+                    mid: u.mid,
+                    onSaved: (tags) {
+                      if (id == 0 ? tags.isNotEmpty : !tags.contains(id)) {
+                        remove(u.mid);
+                      } else {
+                        onChanged?.call();
+                      }
+                    },
+                  ),
+                  '关注管理': (c) => tvManageRelation(
+                    c,
+                    u.mid,
+                    onChanged: (act) => relation(u.mid, act),
+                  ),
+                },
+              ),
+        ],
+        more: tvPeopleMore(
+          page: page,
+          pageSize: pageSize,
+          received: data.list?.length ?? 0,
+          total: data.total,
+        ),
+      );
+    },
+  );
+}
+
+Future<void> tvGroups(
+  BuildContext ctx, {
+  int? mid,
+  ValueChanged<Set<int>>? onSaved,
+  ValueChanged<int>? onUnfollow,
+}) => tvGuard(() async {
+  final account = Accounts.main;
+  final owner = account.mid;
+  bool current() => identical(account, Accounts.main) && account.isLogin;
   if (!Accounts.main.isLogin) {
     SmartDialog.showToast('请先登录');
     return;
@@ -139,25 +237,41 @@ Future<void> tvGroups(BuildContext ctx, {int? mid}) => tvGuard(() async {
   final tags = <int>{};
   if (mid != null) {
     final relation = (await UserHttp.userRelation(mid)).data;
-    tags.addAll((relation.tag ?? []).whereType<int>().where((v) => v != 0));
+    tags.addAll((relation.tag ?? const <int>[]).where((v) => v != 0));
   }
-  while (ctx.mounted && owner == Accounts.main.mid) {
-    final groups = (await MemberHttp.followUpTags()).data
+  final original = Set<int>.of(tags);
+  var focus = 0;
+  List<MemberTagItemModel>? cache;
+  while (ctx.mounted && current()) {
+    final groups = cache ??= (await MemberHttp.followUpTags()).data
         .where((v) => v.tagid != null && (mid == null || v.tagid != 0))
         .toList();
-    if (!ctx.mounted) return;
+    if (!ctx.mounted || !current()) return;
+    int size(MemberTagItemModel group) {
+      final delta =
+          (tags.contains(group.tagid) ? 1 : 0) -
+          (original.contains(group.tagid) ? 1 : 0);
+      return ((group.count ?? 0) + delta).clamp(0, 1 << 53);
+    }
+
     final i = await chooseTv(ctx, mid == null ? '关注分组管理' : '设置分组 · UID $mid', [
       if (mid != null) '保存分组',
       '新建分组',
       for (final g in groups)
-        '${tags.contains(g.tagid) ? "✓  " : ""}${g.name}    ${g.count ?? 0}',
-    ]);
-    if (!ctx.mounted || i == null) return;
+        '${tags.contains(g.tagid) ? "✓  " : ""}${g.name}    ${size(g)}',
+    ], initial: focus);
+    if (!ctx.mounted || !current() || i == null) return;
+    focus = i;
     if (mid != null && i == 0) {
+      if (tags.length == original.length && tags.containsAll(original)) return;
       final selected = [
         for (final v in groups)
           if (tags.contains(v.tagid)) v,
       ];
+      if (selected.length != tags.length) {
+        SmartDialog.showToast('关注分组已变化，请返回后重新打开');
+        return;
+      }
       final names = selected.map((e) => e.name).join('、');
       if (await tvWrite(
         ctx,
@@ -169,21 +283,23 @@ Future<void> tvGroups(BuildContext ctx, {int? mid}) => tvGuard(() async {
         ),
         owner: owner,
       )) {
+        if (current()) onSaved?.call(Set.unmodifiable(tags));
         return;
       }
       continue;
     }
     final index = i - (mid == null ? 1 : 2);
     if (index < 0) {
-      final name = await tvInput(ctx, '新建分组', maxLength: 16);
-      if (ctx.mounted && name != null && name.trim().isNotEmpty) {
-        await tvWrite(
+      final name = (await tvInput(ctx, '新建分组', maxLength: 16))?.trim();
+      if (ctx.mounted && current() && name != null && name.isNotEmpty) {
+        final created = await tvWrite(
           ctx,
           '新建分组',
           name,
           () => MemberHttp.createFollowTag(name),
           owner: owner,
         );
+        if (created) cache = null;
       }
       continue;
     }
@@ -197,61 +313,56 @@ Future<void> tvGroups(BuildContext ctx, {int? mid}) => tvGuard(() async {
       '查看成员',
       if (id > 0) ...['重命名', '删除分组'],
     ]);
-    if (!ctx.mounted || cmd == null) continue;
+    if (!ctx.mounted || !current() || cmd == null) continue;
     if (cmd == 0) {
       await openShelf(
         ctx,
-        TvShelf(
-          title: name,
-          load: (page) async {
-            final data = (await MemberHttp.followUpGroup(
-              mid: owner,
-              tagid: id,
-              pn: page,
-            )).data;
-            return ShelfBatch([
-              for (final u in data.list ?? [])
-                ShelfEntry(
-                  u.uname ?? 'UID ${u.mid}',
-                  avatar: true,
-                  image: u.face,
-                  info: u.sign ?? '',
-                  verb: '查看主页',
-                  open: (c) => openTvMember(c, u.mid),
-                  actions: {'设置分组': (c) => tvGroups(c, mid: u.mid)},
-                ),
-            ], more: page * 20 < (data.total ?? 0));
+        tvGroupMembers(
+          group,
+          onUnfollow: onUnfollow,
+          onChanged: () {
+            cache = null;
           },
         ),
       );
     } else if (cmd == 1) {
-      final text = await tvInput(ctx, '重命名', initial: name, maxLength: 16);
+      final text = (await tvInput(
+        ctx,
+        '重命名',
+        initial: name,
+        maxLength: 16,
+      ))?.trim();
       if (ctx.mounted &&
+          current() &&
           text != null &&
-          text.trim().isNotEmpty &&
+          text.isNotEmpty &&
           text != name) {
-        await tvWrite(
+        final renamed = await tvWrite(
           ctx,
           '重命名',
           '$name → $text',
           () => MemberHttp.updateFollowTag(id, text),
           owner: owner,
         );
+        if (renamed) cache = null;
       }
     } else {
-      await tvWrite(
+      final deleted = await tvWrite(
         ctx,
         '删除分组',
         '将删除分组「$name」，保留关注关系。',
         () => MemberHttp.delFollowTag(id),
         owner: owner,
       );
+      if (deleted) cache = null;
     }
   }
 });
 
 Future<void> tvReportMember(BuildContext ctx, int mid) => tvGuard(() async {
-  final owner = Accounts.main.mid;
+  final session = Accounts.mainSession;
+  bool current() =>
+      ctx.mounted && Accounts.main.isLogin && session == Accounts.mainSession;
   if (!Accounts.main.isLogin) {
     SmartDialog.showToast('请先登录');
     return;
@@ -259,16 +370,16 @@ Future<void> tvReportMember(BuildContext ctx, int mid) => tvGuard(() async {
   const fields = ['头像违规', '昵称违规', '签名违规'];
   const reasons = ['色情低俗', '不实信息', '违禁', '人身攻击', '赌博诈骗', '违规引流外链'];
   final field = await chooseTv(ctx, '举报用户 · UID $mid', fields);
-  if (!ctx.mounted || field == null) return;
+  if (!ctx.mounted || !current() || field == null) return;
   final reason = await chooseTv(ctx, '举报理由', reasons);
-  if (reason == null || !ctx.mounted) return;
+  if (reason == null || !ctx.mounted || !current()) return;
   if (await tvConfirm(
         ctx,
         '举报用户',
         'UID $mid\n${fields[field]} · ${reasons[reason]}',
         accept: '确认举报',
       ) &&
-      owner == Accounts.main.mid) {
+      current()) {
     await MemberHttp.reportMember(
       mid,
       reason: '${field + 1}',
@@ -285,7 +396,11 @@ Future<void> tvReport(
   Object? author,
   int type = 1,
 }) async {
-  final owner = Accounts.main.mid;
+  final owner = Accounts.main.mid, session = Accounts.mainSession;
+  if (!Accounts.main.isLogin) {
+    SmartDialog.showToast('请先登录');
+    return;
+  }
   final isReply = rpid != null;
   final options =
       (isReply ? ReportOptions.commentReport : ReportOptions.dynamicReport)
@@ -295,7 +410,7 @@ Future<void> tvReport(
   final i = await chooseTv(ctx, '举报${isReply ? "评论" : "动态"}', [
     for (final opt in options) opt.value,
   ]);
-  if (!ctx.mounted || i == null) return;
+  if (!ctx.mounted || i == null || session != Accounts.mainSession) return;
   final opt = options[i];
   String? desc;
   if (opt.value.contains('*')) {
@@ -328,6 +443,7 @@ Future<void> tvReport(
     '${opt.value}  ${desc ?? ""}\n\n$target',
     send,
     owner: owner,
+    current: () => session == Accounts.mainSession,
   );
 }
 

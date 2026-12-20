@@ -84,7 +84,18 @@ abstract final class WbiSign {
             Utils.getFileName(wbiUrls['sub_url'], fileExt: false),
       );
 
-      _localCache.put(LocalCacheKey.mixinKey, mixinKey);
+      // Publish a successful result and its timestamp as a single update.
+      // A failed refresh must leave yesterday's entry expired.
+      if (mixinKey.isNotEmpty) {
+        try {
+          await _localCache.putAll({
+            LocalCacheKey.mixinKey: mixinKey,
+            LocalCacheKey.timeStamp: DateTime.now().millisecondsSinceEpoch,
+          });
+        } catch (_) {
+          // The current response is usable even if storage is unavailable.
+        }
+      }
 
       return mixinKey;
     } catch (_) {
@@ -93,19 +104,18 @@ abstract final class WbiSign {
   }
 
   static FutureOr<String> getWbiKeys() {
-    final nowDate = DateTime.now();
-    if (DateTime.fromMillisecondsSinceEpoch(
-          _localCache.get(LocalCacheKey.timeStamp, defaultValue: 0) as int,
-        ).day ==
-        nowDate.day) {
-      final String? mixinKey = _localCache.get(LocalCacheKey.mixinKey);
-      if (mixinKey != null) return mixinKey;
-      return _future ??= _getWbiKeys();
-    } else {
-      return _future = _localCache
-          .put(LocalCacheKey.timeStamp, nowDate.millisecondsSinceEpoch)
-          .then((_) => _getWbiKeys());
+    final now = DateTime.now();
+    final stamp = _localCache.get(LocalCacheKey.timeStamp);
+    if (stamp is int &&
+        stamp >=
+            DateTime(now.year, now.month, now.day).millisecondsSinceEpoch &&
+        stamp <= now.millisecondsSinceEpoch) {
+      final cached = _localCache.get(LocalCacheKey.mixinKey);
+      if (cached is String && cached.isNotEmpty) return cached;
     }
+    // Coalesce requests only while the metadata fetch is in progress.
+    // Do not retain an empty or failed Future after a transient outage.
+    return _future ??= _getWbiKeys().whenComplete(() => _future = null);
   }
 
   static Future<Map<String, Object>> makSign(

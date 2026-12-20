@@ -7,6 +7,7 @@ mixin _LiveDataMixin on GetxController {
   int get roomId;
   String get liveUrl => 'https://live.bilibili.com/$roomId';
   late final int mid;
+  late final Object _accountSession;
   late final bool isMainLogin;
   late final Account heartbeat;
   bool get isHeartbeatLogin => heartbeat.isLogin;
@@ -23,6 +24,16 @@ mixin _LiveDataMixin on GetxController {
         : .fromCode(Pref.liveQuality),
   );
 
+  bool tvCovered = false;
+  bool tvInBackground = false;
+  bool get _visibleRoom => !isClosed && !tvCovered && !tvInBackground;
+  bool get _sameUser =>
+      _visibleRoom &&
+      isMainLogin &&
+      _accountSession == Accounts.mainSession &&
+      Accounts.main.mid == mid &&
+      Accounts.main.isLogin;
+
   bool? isPlaying;
   String? videoUrl;
   late bool isFullScreen = false;
@@ -31,6 +42,7 @@ mixin _LiveDataMixin on GetxController {
   void onInit() {
     final mainAccount = Accounts.main;
     heartbeat = Accounts.heartbeat;
+    _accountSession = Accounts.mainSession;
     isMainLogin = mainAccount.isLogin;
     mid = mainAccount.mid;
     super.onInit();

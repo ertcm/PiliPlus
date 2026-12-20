@@ -1,3 +1,4 @@
+import 'package:PiliPlus/utils/parse_int.dart';
 import 'package:PiliPlus/models_new/reply/pagination_reply.dart';
 import 'package:PiliPlus/utils/extension/iterable_ext.dart';
 
@@ -30,8 +31,8 @@ class ReplyCursor {
 
   factory ReplyCursor.fromJson(Map<String, dynamic> json) => ReplyCursor(
     isBegin: json['is_begin'] as bool?,
-    prev: json['prev'] as int?,
-    next: json['next'] as int?,
+    prev: safeToInt(json['prev']),
+    next: safeToInt(json['next']),
     isEnd: json['is_end'] as bool?,
     paginationReply: json['pagination_reply'] == null
         ? null
@@ -39,9 +40,9 @@ class ReplyCursor {
             json['pagination_reply'] as Map<String, dynamic>,
           ),
     sessionId: json['session_id'] as String?,
-    mode: json['mode'] as int?,
+    mode: safeToInt(json['mode']),
     modeText: json['mode_text'] as String?,
-    allCount: json['all_count'] as int?,
+    allCount: safeToInt(json['all_count']),
     supportMode: (json['support_mode'] as List?)?.fromCast(),
     name: json['name'] as String?,
   );

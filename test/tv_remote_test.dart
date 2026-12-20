@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:PiliPlus/pages/tv/update_manifest.dart';
 import 'package:PiliPlus/pages/tv/update_page.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:flutter/services.dart';
@@ -7,6 +8,209 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  test('update metadata rejects missing fields and dates outside the platform range', () {
+    final now = DateTime.utc(2026, 12, 16);
+    expect(tvCheckDue(now, 9223372036854775807), isTrue);
+    expect(tvCheckDue(now, -9223372036854775808), isTrue);
+    final valid = {
+      'versionName': '1.0',
+      'package': 'tv',
+      'versionCode': 12,
+      'sha256': 'a' * 64,
+      'apk': 'tv.apk',
+    };
+    for (final change in [
+      {'apk': '  '},
+      {'versionCode': 0},
+      {'versionName': ''},
+      {'size': 536870913},
+    ]) {
+      expect(
+        () => TvRelease.from(
+          {...valid, ...change},
+          Uri.parse(tvGithubFeed),
+          'tv',
+        ),
+        throwsFormatException,
+      );
+    }
+    expect(
+      const TvDownloadProgress(1048576, 0, copying: true).message,
+      contains('读取安装包'),
+    );
+  });
+  testWidgets(
+    'large text and disabled notifications still show background controls',
+    (tester) async {
+      final task = Completer<TvVerifiedApk>();
+      TvLook.font = 1.15;
+      addTearDown(() => TvLook.font = 1);
+      await tester.pumpWidget(
+        MaterialApp(
+          home: TvUpdatePage(
+            title: '正在更新',
+            notes: '',
+            online: true,
+            resume: true,
+            background: true,
+            abort: () {},
+            install: (_, _) async => null,
+            prepare: (report, _) {
+              report(
+                TvDownloadProgress(
+                  1048576,
+                  73400320,
+                  speed: 131072,
+                  running: true,
+                  detail: '4 秒后切换下载源并重试（3/3）',
+                  source: 'a' * 120,
+                  notifications: false,
+                ),
+              );
+              return task.future;
+            },
+          ),
+        ),
+      );
+      await tester.pump(const Duration(milliseconds: 600));
+      expect(tester.takeException(), isNull);
+      expect(find.textContaining('通知未开启'), findsOneWidget);
+      expect(find.text('暂停并保留进度'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox());
+      task.complete((version: '2', path: '/tmp/file', sha: 'test'));
+      await tester.pump();
+    },
+  );
+  test('only official feeds derive Releases URLs and modes respect selection', () {
+    final release = TvRelease.from(
+      {
+        'package': 'tv',
+        'versionName': '2.2.1',
+        'versionCode': 16,
+        'apk': 'https://raw.example/PiliPlus-TV-2.2.1-16.apk',
+        'sha256': 'a' * 64,
+        'mirrors': [
+          'http://unsafe/x',
+          'https://mirror.example/x',
+          'https://mirror.example/x',
+        ],
+      },
+      Uri.parse(tvGithubFeed),
+      'tv',
+    );
+    List<Uri> sources(int mode, {bool official = true}) => tvDownloadUrls(
+      release,
+      mode,
+      'https://user.example/releases/',
+      official: official,
+    );
+    final automatic = sources(0);
+    expect(automatic.map((u) => u.host), [
+      'github.com',
+      'raw.example',
+      'mirror.example',
+    ]);
+    expect(
+      automatic.first.path,
+      '/ertcm/PiliPlus/releases/download/tv-v2.2.1-16/PiliPlus-TV-2.2.1-16.apk',
+    );
+    expect(sources(1), [release.apk]);
+    expect(sources(2), [automatic.first]);
+    expect(
+      sources(3).first.toString(),
+      'https://user.example/releases/PiliPlus-TV-2.2.1-16.apk',
+    );
+    expect(sources(0, official: false), automatic.skip(1));
+    expect(
+      tvDownloadUrls(release, 3, 'http://unsafe', official: false),
+      automatic.skip(1),
+    );
+  });
+
+  testWidgets('short menu refreshes once, held menu only opens shortcuts', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Remote(
+          onKey: (key) => events.add(key.name),
+          onMenuHold: () => events.add('held'),
+          child: const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+    await tester.sendKeyDownEvent(LogicalKeyboardKey.keyM);
+    await tester.pump(const Duration(milliseconds: 700));
+    await tester.sendKeyUpEvent(LogicalKeyboardKey.keyM);
+    expect(events, ['menu', 'held']);
+  });
+
+  for (final pause in [false, true]) {
+    testWidgets('active update reports rate and ETA, pause=$pause', (
+      tester,
+    ) async {
+      final file = Completer<TvVerifiedApk>();
+      var aborted = false, background = false, installed = false;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => TextButton(
+              onPressed: () => showDialog<void>(
+                context: context,
+                builder: (_) => TvUpdatePage(
+                  title: '更新',
+                  notes: '',
+                  online: true,
+                  resume: true,
+                  background: true,
+                  onBackground: () => background = true,
+                  abort: () => aborted = true,
+                  prepare: (report, _) {
+                    report(
+                      const TvDownloadProgress(
+                        1048576,
+                        4194304,
+                        speed: 524288,
+                        source: 'example.org',
+                        running: true,
+                      ),
+                    );
+                    return file.future;
+                  },
+                  install: (_, _) async {
+                    installed = true;
+                    return null;
+                  },
+                ),
+              ),
+              child: const Text('打开'),
+            ),
+          ),
+        ),
+      );
+      await tester.tap(find.text('打开'));
+      await tester.pumpAndSettle();
+      expect(find.textContaining('512.0 KB/s'), findsOneWidget);
+      expect(find.textContaining('预计还需 6 秒'), findsOneWidget);
+      expect(find.textContaining('example.org'), findsOneWidget);
+      if (pause) {
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+      } else {
+        await tester.sendKeyEvent(LogicalKeyboardKey.escape);
+      }
+      file.complete((path: 'next.apk', version: '16', sha: 'verified'));
+      await tester.pumpAndSettle();
+      expect(aborted, pause);
+      expect(background, !pause);
+      expect(installed, isFalse);
+      expect(find.byType(TvUpdatePage), findsNothing);
+    });
+  }
+
   testWidgets('narrow bylines preserve the date beside a long author', (
     tester,
   ) async {
@@ -215,7 +419,11 @@ void main() {
     addTearDown(() => TvLook.font = before);
     for (final font in [.85, 1.0, 1.15]) {
       TvLook.font = font;
-      for (final size in [const Size(1024, 576), const Size(1092, 504)]) {
+      for (final size in [
+        const Size(1024, 576),
+        const Size(1092, 504),
+        const Size(1086, 458),
+      ]) {
         for (final columns in [3, 4, 5]) {
           final width = (size.width - 107 - 16 - 17 * (columns - 1)) / columns;
           final fit = tvShowcaseFit(size.height - 68, width);
@@ -297,6 +505,35 @@ void main() {
     }
   });
 
+  testWidgets('system overlays cancel a held key without a stray tap', (
+    tester,
+  ) async {
+    final events = <String>[];
+    await tester.pumpWidget(
+      MaterialApp(
+        home: Remote(
+          onKey: (key) => events.add(key.name),
+          onHold: () => events.add('held'),
+          onRepeat: (_) => events.add('repeat'),
+          onRelease: () => events.add('released'),
+          child: const SizedBox(),
+        ),
+      ),
+    );
+    await tester.pumpAndSettle();
+    for (final key in [
+      LogicalKeyboardKey.enter,
+      LogicalKeyboardKey.arrowRight,
+    ]) {
+      await tester.sendKeyDownEvent(key);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      await tester.pump(const Duration(seconds: 1));
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.sendKeyUpEvent(key);
+    }
+    expect(events, ['right', 'released']);
+  });
+
   testWidgets('back cancels a pending long press', (tester) async {
     final keys = <TvKey>[];
     await tester.pumpWidget(
@@ -373,6 +610,61 @@ void main() {
     },
   );
 
+  testWidgets(
+    'a dense danmaku list builds visible labels and jumps to a time group',
+    (tester) async {
+      await tester.binding.setSurfaceSize(const Size(1080, 480));
+      addTearDown(() => tester.binding.setSurfaceSize(null));
+      final built = <int>{};
+      int? result;
+      await tester.pumpWidget(
+        MaterialApp(
+          home: Builder(
+            builder: (context) => Remote(
+              onKey: (k) async {
+                if (k == TvKey.ok) {
+                  result = await chooseTvIndexed(
+                    context,
+                    '弹幕列表',
+                    9122,
+                    (i) {
+                      built.add(i);
+                      return 'message $i';
+                    },
+                    initial: 520,
+                    jumps: const [
+                      (index: 0, title: '00:00'),
+                      (index: 500, title: '00:10'),
+                      (index: 7013, title: '02:00'),
+                    ],
+                  );
+                }
+              },
+              child: const SizedBox.expand(),
+            ),
+          ),
+        ),
+      );
+      Future<void> press(LogicalKeyboardKey key) async {
+        await tester.sendKeyEvent(key);
+        await tester.pumpAndSettle();
+      }
+
+      await tester.pump();
+      await press(LogicalKeyboardKey.enter);
+      expect(find.text('message 520'), findsOneWidget);
+      await press(LogicalKeyboardKey.contextMenu);
+      expect(find.text('按时间定位'), findsOneWidget);
+      await press(LogicalKeyboardKey.arrowDown);
+      await press(LogicalKeyboardKey.enter);
+      expect(find.text('message 7013'), findsOneWidget);
+      expect(find.textContaining('7014 / 9122'), findsOneWidget);
+      expect(built.length, lessThan(80));
+      await press(LogicalKeyboardKey.enter);
+      expect(result, 7013);
+    },
+  );
+
   testWidgets('a long picker scrolls to selection and hands focus back', (
     tester,
   ) async {
@@ -406,6 +698,14 @@ void main() {
     await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
     await tester.pumpAndSettle();
     expect(find.text('Episode 29'), findsOneWidget);
+    expect(find.textContaining('30 / 40'), findsOneWidget);
+    await tester.sendKeyEvent(LogicalKeyboardKey.arrowRight);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('30 / 40'), findsNothing);
+    await tester.sendKeyEvent(LogicalKeyboardKey.pageUp);
+    await tester.pumpAndSettle();
+    expect(find.textContaining('30 / 40'), findsOneWidget);
+    expect(keys, [TvKey.ok]);
     await tester.sendKeyEvent(LogicalKeyboardKey.enter);
     await tester.pumpAndSettle();
     expect(result, 29);

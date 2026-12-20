@@ -39,10 +39,17 @@ class DynamicsDataModel {
     return title ?? '';
   }
 
-  static RegExp banWordForDyn = RegExp(
-    Pref.banWordForDyn,
-    caseSensitive: false,
-  );
+  static RegExp _savedFilter() {
+    try {
+      final pattern = RegExp(Pref.banWordForDyn, caseSensitive: false);
+      if (!pattern.hasMatch('')) return pattern;
+    } on FormatException {
+      // An invalid older setting must not disable the entire feed.
+    }
+    return RegExp('');
+  }
+
+  static RegExp banWordForDyn = _savedFilter();
   static bool enableFilter = banWordForDyn.pattern.isNotEmpty;
 
   static bool antiGoodsDyn = Pref.antiGoodsDyn;
@@ -52,7 +59,11 @@ class DynamicsDataModel {
     DynamicsTabType type = DynamicsTabType.all,
     Set<int>? tempBannedList,
   }) {
-    hasMore = json['has_more'];
+    hasMore = switch (json['has_more']) {
+      true || 1 || '1' => true,
+      false || 0 || '0' => false,
+      _ => null,
+    };
 
     List? list = json['items'] as List?;
     if (list != null && list.isNotEmpty) {
@@ -60,7 +71,18 @@ class DynamicsDataModel {
       late final filterBan =
           type != DynamicsTabType.up && tempBannedList?.isNotEmpty == true;
       for (final e in list) {
-        DynamicItemModel item = DynamicItemModel.fromJson(e);
+        if (e is! Map<String, dynamic> ||
+            e['modules'] is! Map<String, dynamic>) {
+          continue;
+        }
+        final DynamicItemModel item;
+        try {
+          item = DynamicItemModel.fromJson(e);
+        } on FormatException {
+          continue;
+        } on TypeError {
+          continue;
+        }
         if (antiGoodsDyn &&
             (item.orig?.modules.moduleDynamic?.additional?.type ==
                     'ADDITIONAL_TYPE_GOODS' ||
@@ -90,7 +112,11 @@ class DynamicsDataModel {
       }
     }
 
-    offset = json['offset'];
+    offset = switch (json['offset']) {
+      String s => s,
+      int i => i.toString(),
+      _ => null,
+    };
     total = safeToInt(json['total']);
   }
 }
@@ -1022,6 +1048,20 @@ class SubscriptionNew {
       );
 }
 
+Map<String, dynamic>? _liveData(Object? raw) {
+  if (raw is String) {
+    try {
+      raw = jsonDecode(raw);
+    } on FormatException {
+      return null;
+    }
+  }
+  return raw is Map<String, dynamic> &&
+          raw['live_play_info'] is Map<String, dynamic>
+      ? raw
+      : null;
+}
+
 class LiveRcmd {
   LiveRcmdContent? content;
 
@@ -1029,11 +1069,12 @@ class LiveRcmd {
     this.content,
   });
 
-  factory LiveRcmd.fromJson(Map<String, dynamic> json) => LiveRcmd(
-    content: json["content"] == null
-        ? null
-        : LiveRcmdContent.fromJson(jsonDecode(json["content"])),
-  );
+  factory LiveRcmd.fromJson(Map<String, dynamic> json) {
+    final content = _liveData(json['content']);
+    return LiveRcmd(
+      content: content == null ? null : LiveRcmdContent.fromJson(content),
+    );
+  }
 }
 
 class LiveRcmdContent {
@@ -1128,7 +1169,7 @@ class DynamicArchiveModel {
     id = safeToInt(json['id']);
     aid = safeToInt(json['aid']);
     badge = json['badge'] == null ? null : Badge.fromJson(json['badge']);
-    bvid = json['bvid'] ?? json['epid'].toString() ?? ' ';
+    bvid = json['bvid'] as String? ?? json['epid']?.toString();
     cover = json['cover'];
     durationText = json['duration_text'];
     jumpUrl = json['jump_url'];
@@ -1222,7 +1263,7 @@ class RichTextNodeItem {
     origText = json['orig_text'];
     text = json['text'];
     type = json['type'];
-    rid = json['rid'];
+    rid = json['rid']?.toString();
     pics = (json['pics'] as List?)
         ?.map((e) => OpusPicModel.fromJson(e))
         .toList();
@@ -1240,7 +1281,7 @@ class Emoji {
         nonNullOrEmptyString(json['webp_url']) ??
         nonNullOrEmptyString(json['gif_url']) ??
         nonNullOrEmptyString(json['icon_url']);
-    size = json['size'] ?? 1;
+    size = safeToInt(json['size']) ?? 1;
     jumpUrl = json['jump_url'];
   }
 }
@@ -1309,8 +1350,7 @@ class DynamicLiveModel {
   WatchedShow? watchedShow;
 
   DynamicLiveModel.fromJson(Map<String, dynamic> json) {
-    if (json['content'] != null) {
-      Map<String, dynamic> data = jsonDecode(json['content']);
+    if (_liveData(json['content']) case final data?) {
       Map livePlayInfo = data['live_play_info'];
 
       roomId = safeToInt(livePlayInfo['room_id']);

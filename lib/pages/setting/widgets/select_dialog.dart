@@ -80,9 +80,11 @@ class CdnSelectDialog extends StatefulWidget {
   @override
   State<CdnSelectDialog> createState() => _CdnSelectDialogState();
 
+  static const sampleCid = 196018899;
+
   static Future<List<String>> sampleUrls() async {
     final result = await VideoHttp.videoUrl(
-      cid: 196018899,
+      cid: sampleCid,
       bvid: 'BV1fK4y1t7hj',
       qn: VideoQuality.high1080.code,
       tryLook: false,

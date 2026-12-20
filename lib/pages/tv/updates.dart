@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:PiliPlus/pages/tv/local_network.dart';
 import 'package:PiliPlus/pages/tv/update_page.dart';
 import 'package:PiliPlus/utils/permission_handler.dart';
 
@@ -20,21 +21,22 @@ import 'package:flutter/services.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:package_info_plus/package_info_plus.dart';
-import 'package:path_provider/path_provider.dart';
+import 'package:PiliPlus/utils/path_utils.dart' show tmpDirPath;
 import 'package:PiliPlus/pages/tv/update_manifest.dart';
 
 const _device = MethodChannel('piliplus.tv/device');
 
 Future<void> tvCapabilities(BuildContext ctx) => tvGuard(() async {
   final lines = await _device.invokeListMethod<String>('capabilities');
-  final exo = tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false);
-  final render = tvPref('tv.render', 0) == 0 ? 'SurfaceView' : 'TextureView';
-  final engine = exo ? 'ExoPlayer · $render' : 'mpv · media_kit';
+  final mpv = tvMpv.ensureLoaded() ? '可用 · API ${tvMpv.version}' : '未能加载';
+  final exo = tvUsesExo;
+  final render = tvRenderName;
+  final engine = exo ? 'ExoPlayer · $render' : tvMpv.engineLabel;
   if (!ctx.mounted) return;
   await readOnTv(
     ctx,
     '设备解码能力',
-    ['播放内核    $engine', ...?lines].join('\n'),
+    ['播放内核    $engine', 'mpv    $mpv', ...?lines].join('\n'),
     note: '系统声明的规格上限。实际帧率和掉帧请在播放信息中查看。',
   );
 });
@@ -145,7 +147,168 @@ Future<void> tvAutoUpdate(BuildContext ctx) async {
   }
 }
 
-Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
+void bindTvUpdates(BuildContext context) {
+  Future<bool> fromNotification() async {
+    if (await _device.invokeMethod<bool>('consumeUpdateTap') != true) {
+      return false;
+    }
+    if (context.mounted) await tvUpdate(context, fromNotice: true);
+    return true;
+  }
+
+  _device.setMethodCallHandler((call) async {
+    if (call.method == 'updateTap') await fromNotification();
+  });
+  WidgetsBinding.instance.addPostFrameCallback((_) async {
+    if (!context.mounted || await fromNotification() || !context.mounted) {
+      return;
+    }
+    if ((await _state())['phase'] == 'active' || !context.mounted) return;
+    await tvAutoUpdate(context);
+  });
+}
+
+void unbindTvUpdates() => _device.setMethodCallHandler(null);
+
+Future<Map<String, dynamic>> _state() async =>
+    await _device.invokeMapMethod<String, dynamic>('updateState') ?? {};
+
+int get _mode =>
+    tvPref('tv.downloadMode', 0).clamp(0, tvDownloadModes.length - 1);
+
+Future<void> _changeSource(BuildContext context) async {
+  final index = await chooseTv(
+    context,
+    '下载源    自动模式优先使用 GitHub Releases',
+    tvDownloadModes,
+    initial: _mode,
+  );
+  if (index == null || !context.mounted) return;
+  if (index == 3) {
+    final text = await tvInput(
+      context,
+      '镜像目录（自动追加 APK 文件名）',
+      hint: 'https://example.org/apks/',
+      initial: tvPref('tv.downloadMirror', ''),
+      validate: (s) {
+        final uri = Uri.tryParse(s.trim());
+        return tvSecureUpdate(uri) && !uri!.hasQuery
+            ? null
+            : '请填写不含查询参数的 HTTPS 目录';
+      },
+    );
+    if (text == null || !context.mounted) return;
+    if (!await tvAllowLocalEndpoint(context, Uri.parse(text.trim()).host) ||
+        !context.mounted) {
+      return;
+    }
+    await GStorage.setting.put('tv.downloadMirror', text.trim());
+  }
+  await GStorage.setting.put('tv.downloadMode', index);
+  SmartDialog.showToast('下载源已设为「${tvDownloadModes[index]}」');
+}
+
+File _partial(Directory dir, TvRelease r) =>
+    File('${dir.path}/resume-${r.sha}.apk');
+
+TvRelease? _saved(File task, String source, PackageInfo app) {
+  try {
+    final json = jsonDecode(task.readAsStringSync());
+    if (json['feed'] != source) return null;
+    final release = TvRelease.from(json, Uri.parse(source), app.packageName);
+    if (release.code > int.parse(app.buildNumber)) return release;
+  } catch (_) {}
+  return null;
+}
+
+Future<TvVerifiedApk> _online({
+  required TvRelease? release,
+  required List<Uri> urls,
+  required bool attach,
+  required ValueChanged<TvDownloadProgress> report,
+  required bool Function() cancelled,
+  required File task,
+  required String location,
+  required PackageInfo app,
+}) async {
+  if (!attach) {
+    if (release == null) throw const FormatException('请重新检查更新');
+    try {
+      await Permission.notification.request();
+    } catch (_) {}
+    if (cancelled()) throw const FormatException('已取消');
+    await task.parent.create(recursive: true);
+    final staged = File('${task.path}.new');
+    await staged.writeAsString(
+      jsonEncode({
+        'package': app.packageName,
+        'feed': location,
+        'versionCode': release.code,
+        'versionName': release.name,
+        'sha256': release.sha,
+        'size': release.size,
+        'apk': release.apk.toString(),
+        'mirrors': release.mirrors.map((v) => v.toString()).toList(),
+        'notes': release.notes,
+      }),
+      flush: true,
+    );
+    if (cancelled()) {
+      if (staged.existsSync()) await staged.delete();
+      throw const FormatException('已取消');
+    }
+    await staged.rename(task.path);
+    if (cancelled()) throw const FormatException('已取消');
+    await _device.invokeMethod<void>('updateStart', {
+      'urls': urls.map((v) => v.toString()).toList(),
+      'sha': release.sha,
+      'code': release.code,
+      'size': release.size ?? 0,
+    });
+  }
+  while (!cancelled()) {
+    final s = await _state();
+    if (cancelled()) break;
+    final String text = s['message'] ?? '';
+    switch (s['phase']) {
+      case 'done':
+        if (release != null && !release.matchesPackage(s)) {
+          throw const FormatException('下载的安装包与更新清单不符，请重新检查更新');
+        }
+        try {
+          if (task.existsSync()) await task.delete();
+        } catch (_) {}
+        return (
+          version: '${s["version"]}+${s["code"]}',
+          path: s['path'] as String,
+          sha: s['sha256'] as String,
+        );
+      case 'active':
+        report(
+          TvDownloadProgress(
+            s['bytes'] ?? 0,
+            s['total'] ?? 0,
+            speed: s['speed'] ?? 0,
+            detail: text,
+            source: s['source'] ?? '',
+            running: true,
+            notifications: s['notifications'] != false,
+            verifying: text == '正在校验安装包',
+          ),
+        );
+        await Future<void>.delayed(const Duration(milliseconds: 350));
+      default:
+        throw FormatException(text.isEmpty ? '下载已中断，可重新检查更新后续传' : text);
+    }
+  }
+  throw const FormatException('已离开下载页');
+}
+
+Future<void> tvUpdate(
+  BuildContext ctx, {
+  TvRelease? pending,
+  bool fromNotice = false,
+}) async {
   if (_checking) return;
   _checking = true;
   HttpClient? client;
@@ -153,23 +316,59 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
     final app = await PackageInfo.fromPlatform();
     if (!ctx.mounted) return;
     final current = int.parse(app.buildNumber);
-    final dir = Directory('${(await getTemporaryDirectory()).path}/tv-updates');
+    final dir = Directory('$tmpDirPath/tv-updates');
     final finalFile = File('${dir.path}/next.apk');
     if (!ctx.mounted) return;
     const key = 'tv.updateFeed';
     final location = tvUpdateSource(tvPref(key, ''));
+    final task = File('${dir.path}/task.json');
+    final saved = _saved(task, location, app);
+    final part = saved == null ? null : _partial(dir, saved);
+    final offset = part != null && part.existsSync() ? part.lengthSync() : 0;
+    final state = await _state();
     final hasFile = finalFile.existsSync();
-    final options = [
-      location == tvGithubFeed ? '在线检查    GitHub · android-tv' : '在线检查    自定义源',
-      '选择本地 APK',
-      '更新地址',
-      if (hasFile) '检查已下载的安装包',
-      if (hasFile) '删除已下载的安装包',
-    ];
-    final i = pending != null
-        ? 0
-        : await chooseTv(ctx, '检查更新    ${app.version}+$current', options);
-    if (!ctx.mounted || i == null) return;
+    final active = state['phase'] == 'active';
+    if (!ctx.mounted) return;
+    final options = <int, String>{
+      0: location == tvGithubFeed
+          ? '在线检查    GitHub · android-tv'
+          : '在线检查    自定义源',
+      if (offset > 0)
+        5: '继续下载    +${saved!.code} · ${(offset / 1048576).toStringAsFixed(1)} MB 已保存',
+      if (hasFile) 3: '检查已下载的安装包',
+      6: '下载源    ${tvDownloadModes[_mode]}',
+      1: '选择本地 APK',
+      2: '更新地址',
+      if (offset > 0) 7: '删除未完成的下载',
+      if (hasFile) 4: '删除已下载的安装包',
+    };
+    final int i;
+    if (active) {
+      i = 8;
+    } else if (fromNotice && hasFile && state['phase'] != 'error') {
+      i = 3;
+    } else if (pending != null) {
+      i = 0;
+    } else {
+      final choice = await chooseTv(
+        ctx,
+        '检查更新    ${app.version}+$current',
+        options.values.toList(),
+      );
+      if (!ctx.mounted || choice == null) return;
+      i = options.keys.elementAt(choice);
+    }
+    if (i == 6) {
+      await _changeSource(ctx);
+      return;
+    }
+    if (i == 7) {
+      if (await tvConfirm(ctx, '删除未完成的下载', '将删除已保存的下载进度。', accept: '删除')) {
+        if (part != null && part.existsSync()) await part.delete();
+        if (task.existsSync()) await task.delete();
+      }
+      return;
+    }
     if (i == 4) {
       if (await tvConfirm(
         ctx,
@@ -178,6 +377,7 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
         accept: '清理',
       )) {
         await finalFile.delete();
+        await _device.invokeMethod<void>('updateDismiss');
       }
       return;
     }
@@ -206,6 +406,10 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
       if (value.trim().isEmpty) {
         await GStorage.setting.delete(key);
       } else {
+        if (!await tvAllowLocalEndpoint(ctx, Uri.parse(value.trim()).host) ||
+            !ctx.mounted) {
+          return;
+        }
         await GStorage.setting.put(key, value.trim());
       }
       SmartDialog.showToast('已保存');
@@ -215,11 +419,20 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
     TvRelease? info;
     Stream<List<int>> Function()? local;
     if (i == 0) {
+      if (pending == null &&
+          (!await tvAllowLocalEndpoint(ctx, Uri.parse(location).host) ||
+              !ctx.mounted)) {
+        return;
+      }
       client = _updateClient(12);
       if (pending == null) SmartDialog.showToast('正在检查更新');
       info =
           pending ??
-          await _fetchRelease(client, Uri.parse(location), app.packageName);
+          await _fetchRelease(
+            client,
+            Uri.parse(location),
+            app.packageName,
+          ).timeout(const Duration(seconds: 35));
       if (!ctx.mounted) return;
       if (info.code <= current) {
         SmartDialog.showToast('当前已是最新版本    ${app.version}+$current');
@@ -234,33 +447,91 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
       local = () => files.first.readAsByteStream();
     }
     if (!ctx.mounted) return;
-    final release = info;
+    // Service state does not survive a process restart. Validate the file
+    // again with PackageManager and the digest from the current manifest.
+    TvVerifiedApk? ready;
+    if (info != null && hasFile && !active) {
+      try {
+        final details = await _device.invokeMapMethod<String, dynamic>(
+          'checkPackage',
+          {'staged': false},
+        );
+        if (info.matchesPackage(details)) {
+          ready = (
+            version: '${details!["version"]}+${info.code}',
+            path: finalFile.path,
+            sha: info.sha,
+          );
+        }
+      } catch (_) {
+        // Missing, older and invalid files can be replaced by a new download.
+      }
+    }
+    if (!ctx.mounted) return;
+    final cached = ready != null;
+    final release = i == 5 || active
+        ? saved
+        : cached
+        ? null
+        : info;
+    final online = release != null || active;
+    final urls = release == null
+        ? <Uri>[]
+        : tvDownloadUrls(
+            release,
+            _mode,
+            tvPref('tv.downloadMirror', ''),
+            official: location == tvGithubFeed,
+          );
+    var attach = active;
+    if (i == 3 || cached) await _device.invokeMethod<void>('updateDismiss');
+    if (!ctx.mounted || (!fromNotice && ModalRoute.isCurrentOf(ctx) != true)) {
+      return;
+    }
     await showDialog<void>(
       context: ctx,
       barrierDismissible: false,
       builder: (_) => TvUpdatePage(
-        title: release == null
+        title: active
+            ? '正在更新    +${state['code']}'
+            : release == null
             ? '检查安装包'
             : '发现新版本    ${release.name}+${release.code}',
         notes: release == null
             ? ''
-            : '${release.notes}\n\n下载来源    ${release.apk.host}\n校验通过后自动打开系统安装器。',
-        online: release != null,
-        abort: () => client?.close(force: true),
-        prepare: (progress, cancelled) => _prepareUpdate(
-          client,
-          dir,
-          finalFile,
-          release,
-          local,
-          progress,
-          cancelled,
-        ),
-        install: (sha, chooser) =>
-            _device.invokeMethod<String>('installPackage', {
-              'sha256': sha,
-              'chooser': chooser,
-            }),
+            : '${release.notes}\n\n下载来源    ${urls.first.host}${urls.length > 1 ? '    ·    失败自动切换' : ''}\n校验通过后自动打开系统安装器。',
+        online: online,
+        background: online,
+        resume: active || i == 5,
+        onBackground: () => SmartDialog.showToast('正在后台下载，可从「检查更新」查看进度'),
+        abort: () {
+          if (online) unawaited(_device.invokeMethod<void>('updatePause'));
+        },
+        prepare: (report, cancelled) {
+          if (ready case final file?) return Future.value(file);
+          if (!online) {
+            return _localPackage(dir, finalFile, local, cancelled, report);
+          }
+          final resume = attach;
+          attach = false;
+          return _online(
+            release: release,
+            urls: urls,
+            attach: resume,
+            report: report,
+            cancelled: cancelled,
+            task: task,
+            location: location,
+            app: app,
+          );
+        },
+        install: (sha, chooser) async {
+          await _device.invokeMethod<void>('updateDismiss');
+          return _device.invokeMethod<String>('installPackage', {
+            'sha256': sha,
+            'chooser': chooser,
+          });
+        },
       ),
     );
   } on PlatformException catch (e) {
@@ -275,75 +546,37 @@ Future<void> tvUpdate(BuildContext ctx, {TvRelease? pending}) async {
   }
 }
 
-Future<void> _notifyUpdate(TvDownloadProgress? p) async {
-  try {
-    await _device.invokeMethod<void>('updateProgress', {
-      'percent': p?.percent,
-      'message': p?.message,
-    });
-  } catch (_) {
-    // A TV without system notifications can still use the download page.
-  }
-}
-
-Future<TvVerifiedApk> _prepareUpdate(
-  HttpClient? client,
+Future<TvVerifiedApk> _localPackage(
   Directory dir,
   File target,
-  TvRelease? release,
   Stream<List<int>> Function()? local,
-  ValueChanged<TvDownloadProgress> progress,
   bool Function() cancelled,
+  ValueChanged<TvDownloadProgress> report,
 ) async {
   void checkActive() {
     if (cancelled()) throw const FormatException('已取消');
   }
 
-  var notify = false;
-  void report(TvDownloadProgress p) {
-    progress(p);
-    if (notify) unawaited(_notifyUpdate(p));
-  }
-
   File? staged;
   try {
-    if (release != null || local != null) {
+    if (local != null) {
       await dir.create(recursive: true);
-      checkActive();
-      Stream<List<int>> source;
-      var length = -1;
-      if (release != null) {
-        try {
-          notify = (await Permission.notification.request()).isGranted;
-        } catch (_) {}
-        checkActive();
-        report(const TvDownloadProgress(0, 0));
-        final response = await _get(client!, release.apk);
-        length = response.contentLength > 0
-            ? response.contentLength
-            : release.size ?? -1;
-        source = response.timeout(const Duration(seconds: 35));
-      } else {
-        source = local!();
-      }
-      checkActive();
-      const limit = 512 * 1024 * 1024;
-      if (length > limit) throw const FormatException('安装包过大');
       staged = File('${dir.path}/incoming.apk');
       final output = staged.openWrite();
       var received = 0;
       final clock = Stopwatch()..start();
-      if (release != null) report(TvDownloadProgress(0, length));
+      report(const TvDownloadProgress(0, 0, copying: true));
       try {
         await output.addStream(
-          source.map((chunk) {
+          local().timeout(const Duration(seconds: 30)).map((chunk) {
             checkActive();
             received += chunk.length;
-            if (received > limit) throw const FormatException('安装包过大');
-            if (release != null &&
-                (clock.elapsedMilliseconds >= 400 || received == length)) {
+            if (received > 512 * 1024 * 1024) {
+              throw const FormatException('安装包过大');
+            }
+            if (clock.elapsedMilliseconds >= 250) {
+              report(TvDownloadProgress(received, 0, copying: true));
               clock.reset();
-              report(TvDownloadProgress(received, length));
             }
             return chunk;
           }),
@@ -351,24 +584,15 @@ Future<TvVerifiedApk> _prepareUpdate(
       } finally {
         await output.close();
       }
-      checkActive();
-      if (received == 0 || (length > 0 && length != received)) {
-        throw const FormatException('安装包下载不完整');
-      }
-      report(TvDownloadProgress(received, length, verifying: true));
     }
+    checkActive();
+    report(const TvDownloadProgress(0, 0, verifying: true));
     final details = await _device.invokeMapMethod<String, dynamic>(
       'checkPackage',
       {'staged': staged != null},
     );
     checkActive();
-    if (details == null ||
-        (release != null &&
-            (details['code'] != release.code ||
-                details['sha256'] != release.sha))) {
-      throw const FormatException('文件校验未通过，已取消更新');
-    }
-    // Never replace a previously verified APK with a partial or invalid file.
+    if (details == null) throw const FormatException('无法检查安装包');
     if (staged != null) await staged.rename(target.path);
     return (
       version: '${details["version"]}+${details["code"]}',
@@ -376,7 +600,6 @@ Future<TvVerifiedApk> _prepareUpdate(
       sha: details['sha256'] as String,
     );
   } finally {
-    if (notify) await _notifyUpdate(null);
     if (staged != null && staged.existsSync()) {
       try {
         await staged.delete();

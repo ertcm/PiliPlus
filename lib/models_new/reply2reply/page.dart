@@ -1,3 +1,5 @@
+import 'package:PiliPlus/utils/parse_int.dart';
+
 class ReplyPage {
   int? num;
   int? size;
@@ -6,8 +8,8 @@ class ReplyPage {
   ReplyPage({this.num, this.size, this.count});
 
   factory ReplyPage.fromJson(Map<String, dynamic> json) => ReplyPage(
-    num: json['num'] as int?,
-    size: json['size'] as int?,
-    count: json['count'] as int?,
+    num: safeToInt(json['num']),
+    size: safeToInt(json['size']),
+    count: safeToInt(json['count']),
   );
 }

@@ -12,14 +12,17 @@ String? tvArticleCover(List<String>? urls) {
 }
 
 String? tvArticleImage(String? url) {
-  if (url == null || url.isEmpty) return null;
-  final src = url.startsWith('//')
-      ? 'https:$url'
-      : url.replaceFirst('http://', 'https://');
+  final path = url?.trim() ?? '';
+  if (path.isEmpty) return null;
+  final src = path.startsWith('//')
+      ? 'https:$path'
+      : path.replaceFirst('http://', 'https://');
   final uri = Uri.tryParse(src);
   if (uri == null ||
       uri.scheme != 'https' ||
-      !uri.host.endsWith('.hdslb.com')) {
+      uri.userInfo.isNotEmpty ||
+      uri.port != 443 ||
+      !(uri.host.endsWith('.hdslb.com') || uri.host.endsWith('.biliimg.com'))) {
     return null;
   }
   return src;
@@ -58,9 +61,10 @@ List<TvArticlePart> tvArticleHtml(String source) {
       return;
     }
     if (tag == 'img') {
-      final image = tvArticleImage(
-        node.attributes['data-src'] ?? node.attributes['src'],
-      );
+      final image = tvArticleCover([
+        for (final key in ['data-src', 'data-original', 'src'])
+          ?node.attributes[key],
+      ]);
       if (image != null) {
         flush();
         parts.add((
@@ -87,6 +91,8 @@ List<TvArticlePart> tvArticleHtml(String source) {
           'tr',
         }.contains(tag);
     if (block) flush();
+    if ((tag == 'td' || tag == 'th') && buffer.isNotEmpty) buffer.write('    ');
+    if (tag == 'li') buffer.write('•  ');
     final old = heading;
     if (title) heading = true;
     for (final child in node.nodes) {

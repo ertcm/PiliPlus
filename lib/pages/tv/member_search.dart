@@ -19,13 +19,16 @@ typedef TvMemberSearchHit = ({
 });
 
 class TvMemberSearch {
-  TvMemberSearch(this.mid, this.keyword);
+  TvMemberSearch(this.mid, this.keyword, {this.fixedWeb});
 
   final int mid;
   final String keyword;
   static const _appPageSize = 20;
   static const _webPageSize = 30;
-  bool _useWeb = false;
+  final bool? fixedWeb;
+  bool get web => _useWeb;
+  late bool _useWeb = fixedWeb ?? false;
+  int pageCount = 1;
   Future<({Set<int> aids, bool complete})>? _chargingUploads;
   final _chargingByAid = <int, bool>{};
 
@@ -34,7 +37,7 @@ class TvMemberSearch {
     bool includeBadges = true,
   }) async {
     if (page == 1) {
-      _useWeb = false;
+      _useWeb = fixedWeb ?? false;
       _chargingUploads = null;
       _chargingByAid.clear();
     }
@@ -46,6 +49,7 @@ class TvMemberSearch {
           pn: page,
           ps: Int64(_appPageSize),
         )).data;
+        pageCount = (data.total.toInt() + _appPageSize - 1) ~/ _appPageSize;
         final charging = includeBadges
             ? await _findCharging({
                 for (final item in data.archives)
@@ -58,7 +62,9 @@ class TvMemberSearch {
         return (
           entries: [
             for (final item in data.archives)
-              if (item.archive case final archive when archive.aid > Int64.ZERO)
+              if (item.archive case final archive
+                  when archive.aid > Int64.ZERO &&
+                      archive.aid.toInt() < IdUtils.MAX_AID)
                 (
                   video: TvQueueEntry(
                     IdUtils.av2bv(archive.aid.toInt()),
@@ -85,7 +91,7 @@ class TvMemberSearch {
         );
       } catch (_) {
         // Page numbers from the two sources refer to different results.
-        if (page != 1) rethrow;
+        if (page != 1 || fixedWeb != null) rethrow;
         _useWeb = true;
       }
     }
@@ -96,11 +102,12 @@ class TvMemberSearch {
       ps: _webPageSize,
       keyword: keyword,
     )).data;
+    pageCount = ((data.page?.count ?? 0) + _webPageSize - 1) ~/ _webPageSize;
     return (
       entries: [
         if (data.list?.vlist case final videos?)
           for (final video in videos)
-            if (video.bvid case final bvid?)
+            if (IdUtils.videoId(video.bvid) case final bvid?)
               (
                 video: TvQueueEntry(
                   bvid,
@@ -162,8 +169,7 @@ class TvMemberSearch {
           for (final item in items)
             if (int.tryParse(item.param ?? '') case final aid? when aid > 0)
               aid
-            else if (item.bvid case final bvid?
-                when IdUtils.bvRegexExact.hasMatch(bvid))
+            else if (IdUtils.videoId(item.bvid) case final bvid?)
               IdUtils.bv2av(bvid),
       };
       return (

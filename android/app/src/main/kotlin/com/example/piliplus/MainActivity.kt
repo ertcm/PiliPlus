@@ -6,15 +6,19 @@ import android.os.Bundle
 import android.view.WindowManager.LayoutParams
 import com.ryanheise.audioservice.AudioServiceActivity
 
-@androidx.media3.common.util.UnstableApi
+@androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : AudioServiceActivity() {
     private var tvDevice: TvDevice? = null
+    private var updateChannel: io.flutter.plugin.common.MethodChannel? = null
     private var tvMedia: TvMedia? = null
+    private var lifecycleChannel: io.flutter.plugin.common.MethodChannel? = null
 
     override fun cleanUpFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
         tvDevice?.close()
         tvDevice = null
-        tvMedia?.release()
+        updateChannel = null
+        lifecycleChannel = null
+        tvMedia?.close()
         tvMedia = null
         super.cleanUpFlutterEngine(flutterEngine)
     }
@@ -22,10 +26,21 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         tvMedia = TvMedia(applicationContext, flutterEngine)
+        lifecycleChannel = io.flutter.plugin.common.MethodChannel(
+            flutterEngine.dartExecutor.binaryMessenger, "piliplus.tv/lifecycle")
         tvDevice = TvDevice(this).also {
-            it.bind(io.flutter.plugin.common.MethodChannel(
-                flutterEngine.dartExecutor.binaryMessenger, "piliplus.tv/device"
-            ))
+            val channel = io.flutter.plugin.common.MethodChannel(
+                flutterEngine.dartExecutor.binaryMessenger, "piliplus.tv/device")
+            updateChannel = channel
+            it.bind(channel)
+        }
+    }
+
+    override fun onNewIntent(intent: android.content.Intent) {
+        super.onNewIntent(intent)
+        if (intent.action == TvUpdateService.OPEN) {
+            setIntent(intent)
+            updateChannel?.invokeMethod("updateTap", null)
         }
     }
 
@@ -46,6 +61,9 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
+        // onStop can be deferred until the launcher animation has finished.
+        // Distinguish an explicit departure from a transient focus change.
+        lifecycleChannel?.invokeMethod("leaving", null)
         AndroidHelper.ToDart.onUserLeaveHint?.run()
     }
 

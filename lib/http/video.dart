@@ -38,12 +38,11 @@ import 'package:PiliPlus/utils/request_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/pages/tv/verification.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:PiliPlus/utils/wbi_sign.dart';
 import 'package:dio/dio.dart';
-import 'package:flutter/foundation.dart' show compute;
-import 'package:protobuf/protobuf.dart';
 
 /// view层根据 status 判断渲染逻辑
 abstract final class VideoHttp {
@@ -250,7 +249,15 @@ abstract final class VideoHttp {
     String? language,
     bool voiceBalance = false,
     bool fallback = false,
+    bool allowVerification = true,
+    CancelToken? cancelToken,
   }) async {
+    if (cancelToken?.isCancelled == true) return const Error('已取消');
+    // A speculative quality lookup must not replace a real playback challenge
+    // for the same CID or make a successful player prompt for verification.
+    final verification = allowVerification && PlatformUtils.isTV
+        ? TvVerification.play(cid)
+        : null;
     final dmImgStr = Utils.base64EncodeRandomString(16, 64);
     final dmCoverImgStr = Utils.base64EncodeRandomString(32, 128);
     final params = await WbiSign.makSign({
@@ -288,10 +295,12 @@ abstract final class VideoHttp {
       final res = await Request().get(
         fallback ? videoType.fallbackApi : videoType.api,
         queryParameters: params,
+        cancelToken: cancelToken,
       );
+      if (cancelToken?.isCancelled == true) return const Error('已取消');
 
-      if (TvVerification.offer(res.data['data'], playback: true) ||
-          TvVerification.offer(res.data['result'], playback: true)) {
+      if (verification?.offer(res.data['data']) == true ||
+          verification?.offer(res.data['result']) == true) {
         return const Error('需要风控验证，请按确认键或进入网络设置');
       }
       if (res.data['code'] == 0) {
@@ -324,14 +333,16 @@ abstract final class VideoHttp {
                 videoType: videoType,
                 language: language,
                 voiceBalance: voiceBalance,
+                cancelToken: cancelToken,
                 fallback: true,
+                allowVerification: allowVerification,
               );
             } else {
               final reason = result['not_playable_reason'];
               if (reason != null) {
-                return Error(_parseVideoErr(reason['code'], reason['message']));
+                return _videoError(reason['code'], reason['message']);
               } else {
-                return Error(result.toString());
+                return const Error('当前节目暂无可用播放地址');
               }
             }
 
@@ -347,6 +358,7 @@ abstract final class VideoHttp {
               ..lastPlayTime =
                   result['play_view_business_info']?['user_status']?['watch_progress']?['current_watch_progress'];
         }
+        verification?.resolved();
         return Success(data);
       } else if (epid != null && videoType == .ugc) {
         return await videoUrl(
@@ -360,30 +372,39 @@ abstract final class VideoHttp {
           videoType: .pgc,
           language: language,
           voiceBalance: voiceBalance,
+          cancelToken: cancelToken,
           fallback: fallback,
+          allowVerification: allowVerification,
         );
       }
-      return Error(_parseVideoErr(res.data['code'], res.data['message']));
-    } catch (e, s) {
-      return Error('$e\n\n$s');
+      return _videoError(res.data['code'], res.data['message']);
+    } catch (_) {
+      return const Error('播放地址加载失败，请检查网络后重试');
     }
   }
 
-  static String _parseVideoErr(int? code, String? msg) {
-    return switch (code) {
+  static Error _videoError(Object? rawCode, Object? rawMessage) {
+    final code = int.tryParse(rawCode.toString());
+    final message = rawMessage is String && rawMessage.trim().isNotEmpty
+        ? rawMessage
+        : '视频暂时无法播放';
+    return Error(switch (code) {
       -404 => '视频不存在或已被删除',
-      87008 => '当前视频可能是专属视频，可能需包月充电观看($msg})',
-      _ => '错误($code): $msg',
-    };
+      87008 => '当前视频可能需要包月充电后观看',
+      null => message,
+      _ => '错误($code): $message',
+    }, code: code);
   }
 
   // 视频信息 标题、简介
   static Future<LoadingState<VideoDetailData>> videoIntro({
     required String bvid,
     Account? account,
+    CancelToken? cancelToken,
   }) async {
     final res = await Request().get(
       Api.videoIntro,
+      cancelToken: cancelToken,
       queryParameters: await WbiSign.makSign({'bvid': bvid}),
       options: account == null ? null : Options(extra: {'account': account}),
     );
@@ -640,6 +661,7 @@ abstract final class VideoHttp {
     bool syncToDynamic = false,
     Map<String, int>? atNameToMid,
   }) async {
+    final owner = Accounts.main;
     final data = {
       'type': type,
       'oid': oid,
@@ -658,20 +680,39 @@ abstract final class VideoHttp {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     if (res.data['code'] == 0) {
-      try {
-        final replyInfo = RequestUtils.replyCast(res.data['data']['reply']);
-        GStorage.reply?.put(
-          replyInfo.id.toString(),
-          (replyInfo.deepCopy()
-                ..unknownFields.clear()
-                ..clearTrackInfo())
-              .writeToBuffer(),
-        );
-        return Success(replyInfo);
-      } catch (e, s) {
-        Utils.reportError(e, s);
+      if (!identical(owner, Accounts.main) || !owner.isLogin) {
         return const Success(null);
       }
+      final payload = res.data['data'];
+      if (payload is! Map) return const Success(null);
+      final reply = payload['reply'];
+      final replyInfo = RequestUtils.replyCast(
+        reply is Map ? reply : const {},
+        fallbackId: payload['rpid_str'] ?? payload['rpid'],
+        oid: oid,
+        type: type,
+        mid: owner.mid,
+        message: message,
+        parent: parent,
+        root: root,
+        pictures: pictures,
+        mentions: atNameToMid,
+      );
+      if (replyInfo.id.toInt() <= 0 ||
+          replyInfo.mid.toInt() != owner.mid ||
+          replyInfo.oid.toInt() != oid ||
+          replyInfo.type.toInt() != type) {
+        return const Success(null);
+      }
+      try {
+        await GStorage.reply?.put(
+          replyInfo.id.toString(),
+          replyInfo.writeToBuffer(),
+        );
+      } catch (_) {
+        // Optional history must not hide a successful post or its ID.
+      }
+      return Success(replyInfo);
     } else {
       return Error(res.data['message']);
     }
@@ -693,10 +734,14 @@ abstract final class VideoHttp {
       options: Options(contentType: Headers.formUrlEncodedContentType),
     );
     if (res.data['code'] == 0) {
-      GStorage.reply?.delete(rpid.toString());
+      try {
+        await GStorage.forgetReply(rpid);
+      } catch (_) {
+        // The server has already confirmed the deletion.
+      }
       return const Success(null);
     } else {
-      return const Error('请退出账号后重新登录');
+      return Error(res.data['message'] ?? '删除失败，请稍后重试');
     }
   }
 
@@ -755,10 +800,13 @@ abstract final class VideoHttp {
   }
 
   static Future<void> roomEntryAction({required Object roomId}) {
+    final owner = Accounts.heartbeat;
+    if (!owner.isLogin || Pref.historyPause) return Future.value();
     return Request().post(
       Api.roomEntryAction,
-      queryParameters: {'csrf': Accounts.heartbeat.csrf},
+      queryParameters: {'csrf': owner.csrf},
       data: {'room_id': roomId, 'platform': 'pc'},
+      options: Options(extra: {'account': owner}),
     );
   }
 
@@ -766,15 +814,21 @@ abstract final class VideoHttp {
     required Object aid,
     required Object type,
   }) {
+    final owner = Accounts.heartbeat;
+    if (!owner.isLogin || Pref.historyPause) return Future.value();
     return Request().post(
       Api.historyReport,
-      data: {'aid': aid, 'type': type, 'csrf': Accounts.heartbeat.csrf},
-      options: Options(contentType: Headers.formUrlEncodedContentType),
+      data: {'aid': aid, 'type': type, 'csrf': owner.csrf},
+      options: Options(
+        extra: {'account': owner},
+        contentType: Headers.formUrlEncodedContentType,
+      ),
     );
   }
 
   // 视频播放进度
   static Future<void> heartBeat({
+    required Account account,
     Object? aid,
     Object? bvid,
     required Object cid,
@@ -785,20 +839,33 @@ abstract final class VideoHttp {
     required VideoType videoType,
   }) {
     final isPugv = videoType == VideoType.pugv;
-    return Request().post(
-      Api.heartBeat,
-      data: {
-        if (isPugv) 'aid': ?aid else 'bvid': ?bvid,
-        'cid': cid,
-        'epid': ?epid,
-        'sid': ?seasonId,
-        'type': videoType.type,
-        'sub_type': ?subType,
-        'played_time': progress,
-        'csrf': Accounts.heartbeat.csrf,
-      },
-      options: Options(contentType: Headers.formUrlEncodedContentType),
-    );
+    return Request()
+        .post(
+          Api.heartBeat,
+          data: {
+            if (isPugv) 'aid': ?aid else 'bvid': ?bvid,
+            'cid': cid,
+            'epid': ?epid,
+            'sid': ?seasonId,
+            'type': videoType.type,
+            'sub_type': ?subType,
+            'played_time': progress,
+            'csrf': account.csrf,
+          },
+          options: Options(
+            extra: {'account': account},
+            contentType: Headers.formUrlEncodedContentType,
+          ),
+        )
+        .then<void>((res) {
+          // Request.post translates transport errors to a response. Only an
+          // acknowledged heartbeat should trigger a history or library update.
+          if (res.statusCode != 200 ||
+              res.data is! Map ||
+              res.data['code'] != 0) {
+            throw StateError('播放进度上报未确认');
+          }
+        });
   }
 
   static Future<void> medialistHistory({
@@ -806,15 +873,20 @@ abstract final class VideoHttp {
     required Object oid,
     required Object upperMid,
   }) {
+    final owner = Accounts.heartbeat;
+    if (!owner.isLogin || Pref.historyPause) return Future.value();
     return Request().post(
       Api.mediaListHistory,
       data: {
         'desc': desc,
         'oid': oid,
         'upper_mid': upperMid,
-        'csrf': Accounts.heartbeat.csrf,
+        'csrf': owner.csrf,
       },
-      options: Options(contentType: Headers.formUrlEncodedContentType),
+      options: Options(
+        extra: {'account': owner},
+        contentType: Headers.formUrlEncodedContentType,
+      ),
     );
   }
 
@@ -914,10 +986,12 @@ abstract final class VideoHttp {
     required int cid,
     dynamic seasonId,
     dynamic epId,
+    CancelToken? cancelToken,
   }) async {
     assert(aid != null || bvid != null);
     final res = await Request().get(
       Api.playInfo,
+      cancelToken: cancelToken,
       queryParameters: await WbiSign.makSign({
         'aid': ?aid,
         'bvid': ?bvid,
@@ -926,29 +1000,30 @@ abstract final class VideoHttp {
         'ep_id': ?epId,
       }),
     );
-    if (res.data['code'] == 0) {
-      return Success(PlayInfoData.fromJson(res.data['data']));
-    } else {
-      return Error(res.data['message']);
+    if (res.data case {'code': 0, 'data': final Map<String, dynamic> body}) {
+      return Success(PlayInfoData.fromJson(body));
     }
+    if (res.data case {'message': final String message}
+        when message.isNotEmpty) {
+      return Error(message);
+    }
+    return const Error('播放信息暂时不可用');
   }
 
   static Future<String?> getSubtitles(
     String subtitleUrl, {
     SubtitleFormat format = .vtt,
+    CancelToken? cancelToken,
   }) async {
-    final res = await Request().get(subtitleUrl.http2https);
-    if (res.data?['body'] case List list) {
-      switch (format) {
-        case .json:
-          throw UnimplementedError();
-        case .vtt:
-          return compute<List, String>(SubtitleUtils.json2Vtt, list);
-        case .srt:
-          return compute<List, String>(SubtitleUtils.json2Srt, list);
-      }
+    final bytes = await SubtitleUtils.getSubtitle(
+      subtitleUrl,
+      cancelToken: cancelToken,
+    );
+    if (bytes == null || bytes.isEmpty || cancelToken?.isCancelled == true) {
+      return null;
     }
-    return null;
+    final text = await SubtitleUtils.decode(bytes, format: format);
+    return cancelToken?.isCancelled == true ? null : text;
   }
 
   // 视频排行

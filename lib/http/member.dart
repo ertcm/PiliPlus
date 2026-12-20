@@ -470,8 +470,12 @@ abstract final class MemberHttp {
     if (res.data['code'] == 0) {
       try {
         DynamicsDataModel data = DynamicsDataModel.fromJson(res.data['data']);
-        if (data.loadNext == true) {
-          return await memberDynamic(offset: data.offset, mid: mid);
+        // TV and mobile loaders own pagination. A repeated cursor must stop
+        // even when every returned entry is filtered.
+        if (data.offset?.isNotEmpty != true || data.offset == offset) {
+          data
+            ..hasMore = false
+            ..loadNext = false;
         }
         return Success(data);
       } catch (e, s) {
@@ -727,6 +731,13 @@ abstract final class MemberHttp {
   }) async {
     final res = await Request().get(
       Api.spaceOpus,
+      options: Options(
+        headers: {
+          'user-agent': BrowserUa.pc,
+          'origin': 'https://space.bilibili.com',
+          'referer': 'https://space.bilibili.com/$hostMid/opus',
+        },
+      ),
       queryParameters: await WbiSign.makSign({
         'host_mid': hostMid,
         'page': page,
@@ -735,11 +746,24 @@ abstract final class MemberHttp {
         'web_location': 333.1387,
       }),
     );
-    if (res.data['code'] == 0) {
-      return Success(SpaceOpusData.fromJson(res.data['data']));
-    } else {
-      return Error(res.data['message']);
+    final payload = res.data;
+    final status = res.statusCode ?? 0;
+    if (status >= 400) return Error('图文请求失败（HTTP $status）', code: status);
+    if (payload is! Map) return const Error('图文响应格式异常');
+    final code = int.tryParse('${payload["code"]}');
+    if (code != 0) {
+      final msg = payload['message'];
+      return Error(
+        code == null ? (msg is String ? msg : '图文请求失败') : '图文加载失败（$code）',
+        code: code,
+      );
     }
+    final data = payload['data'];
+    if (data is! Map<String, dynamic> ||
+        data['items'] != null && data['items'] is! List) {
+      return const Error('图文列表格式异常');
+    }
+    return Success(SpaceOpusData.fromJson(data));
   }
 
   static Future<LoadingState<UpowerRankData>> upowerRank({

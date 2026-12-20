@@ -6,8 +6,13 @@ import 'package:PiliPlus/utils/accounts.dart';
 import 'package:dio/dio.dart';
 
 abstract final class DanmakuFilterHttp {
-  static Future<LoadingState<DanmakuBlockDataModel>> danmakuFilter() async {
-    final res = await Request().get(Api.danmakuFilter);
+  static Future<LoadingState<DanmakuBlockDataModel>> danmakuFilter({
+    CancelToken? cancelToken,
+  }) async {
+    final res = await Request().get(
+      Api.danmakuFilter,
+      cancelToken: cancelToken,
+    );
     if (res.data['code'] == 0) {
       return Success(DanmakuBlockDataModel.fromJson(res.data['data']));
     } else {

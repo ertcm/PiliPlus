@@ -13,12 +13,12 @@ Future<TvSeriesChange?> manageTvSeries(
   String title,
   String type,
 ) async {
-  final owner = Accounts.main.mid;
+  final owner = Accounts.mainSession;
   bool active() =>
       context.mounted &&
       ModalRoute.isCurrentOf(context) == true &&
       Accounts.main.isLogin &&
-      Accounts.main.mid == owner;
+      owner == Accounts.mainSession;
   if (season <= 0 || !active()) return null;
   try {
     final info = await PgcHttp.seasonStatus(season);
@@ -59,8 +59,9 @@ Future<TvSeriesChange?> manageTvSeries(
         status: action.status,
       ),
     };
+    if (!active()) return null;
     await result.toast();
-    return result.isSuccess ? action : null;
+    return result.isSuccess && active() ? action : null;
   } catch (_) {
     if (context.mounted) SmartDialog.showToast('暂时无法更新$type状态，请稍后重试');
     return null;

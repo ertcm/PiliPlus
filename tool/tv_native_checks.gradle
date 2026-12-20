@@ -1,0 +1,30 @@
+// Optional init script. Run the two host-JVM checks against the release
+// classes and the same resolved libraries that go into the Android app.
+// No changes to the shipping classpath or to the user's Gradle configuration.
+import org.gradle.api.artifacts.component.ModuleComponentIdentifier
+
+gradle.beforeProject { project ->
+    if (project.path != ':app') return
+    def checks = ['TvApkTransferCheck', 'TvPlaybackHttpCheck'].collect { check ->
+        project.tasks.register("run$check", JavaExec) { spec ->
+            def compiled = project.tasks.named('compileReleaseKotlin')
+            def runtime = project.configurations.getByName('releaseRuntimeClasspath')
+            def jars = runtime.incoming.artifactView {
+                componentFilter { id ->
+                    id instanceof ModuleComponentIdentifier &&
+                        id.module in ['kotlin-stdlib', 'okhttp', 'okio-jvm'] &&
+                        id.group in ['org.jetbrains.kotlin', 'com.squareup.okhttp3', 'com.squareup.okio']
+                }
+            }.files
+            spec.group = 'verification'
+            spec.dependsOn(compiled)
+            spec.classpath(compiled.map { it.outputs.files }, jars)
+            spec.mainClass.set(project.rootProject.file("../tool/${check}.java").absolutePath)
+        }
+    }
+    project.tasks.register('tvNativeChecks') {
+        group = 'verification'
+        description = 'Verify the TV update transfer and playback HTTP client on the host JVM.'
+        dependsOn(checks)
+    }
+}

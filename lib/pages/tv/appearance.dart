@@ -27,10 +27,10 @@ extension _Appearance on _TvHomeState {
   }
 
   void _readAppearance() {
-    TvLook.mode = tvPref('tv.mode', 0);
-    TvLook.font = tvPref('tv.font', 1.0);
-    TvLook.scale = tvPref('tv.scale', 1.0);
-    TvLook.images = tvPref('tv.images', 1);
+    TvLook.mode = tvPref('tv.mode', 0).clamp(0, 2);
+    TvLook.font = tvPref('tv.font', 1.0).clamp(.85, 1.15);
+    TvLook.scale = tvPref('tv.scale', 1.0).clamp(.85, 1.1);
+    TvLook.images = tvPref('tv.images', 1).clamp(0, 2);
   }
 
   void _look(String key, Object value) {

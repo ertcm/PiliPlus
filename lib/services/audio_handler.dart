@@ -19,6 +19,7 @@ import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/device_utils.dart';
 import 'package:PiliPlus/utils/image_utils.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:audio_service/audio_service.dart';
 import 'package:audio_service_mpris/audio_service_mpris.dart';
@@ -96,7 +97,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     }
   }
 
-  static final List<MediaItem> _item = [];
+  // Keep one media item per player route even through long "play all" sessions.
+  final _item = <String, MediaItem>{};
   bool enableBackgroundPlay = Pref.enableBackgroundPlay;
 
   bool Function()? isPlaying;
@@ -155,6 +157,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   @override
   Future<void> seek(Duration position) {
+    if (_lastConfig?.$3 == true) return Future.syncValue(null);
     return onSeek?.call(position) ??
         PlPlayerController.seekToIfExists(position) ??
         Future.syncValue(null);
@@ -204,14 +207,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     if (onPlay != null && debugLabel == 'onVideoPaused') return;
 
     final newConfig = (status, isBuffering, isLive, speed);
-    if (_lastConfig == newConfig) {
-      if (_lastPos != null) {
-        final pos = position.inSeconds;
-        final lastPos = _lastPos!.inSeconds;
-        _lastPos = position;
-        if (pos == lastPos && pos != 0) return;
-      }
-    }
+    if (_lastConfig == newConfig && _lastPos == position) return;
+    _lastPos = position;
     _lastConfig = newConfig;
 
     final AudioProcessingState processingState;
@@ -224,8 +221,8 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
         playing = true;
         processingState = isBuffering ? .buffering : .ready;
       case .paused:
-        playing = isBuffering;
-        processingState = isBuffering ? .buffering : .ready;
+        playing = !PlatformUtils.isTV && isBuffering;
+        processingState = playing ? .buffering : .ready;
     }
     _updateState(
       processingState,
@@ -261,7 +258,7 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
           if (hasEpisodes) _skipToNext,
         ],
         playing: playing,
-        systemActions: const {.seek},
+        systemActions: isLive ? const {} : const {.seek},
       ),
     );
     if (Platform.isAndroid &&
@@ -364,18 +361,24 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
       default:
         return;
     }
-    _item.add(mediaItem);
+    _item.remove(herotag);
+    _item[herotag] = mediaItem;
+    _lastConfig = null;
     setMediaItem(mediaItem);
+    if (PlPlayerController.playOwner?.tag == herotag) {
+      PlPlayerController.instance?.syncTvMediaState();
+    }
   }
 
   void onVideoDetailDispose(String herotag) {
     if (!enableBackgroundPlay) return;
 
-    if (_item.isNotEmpty) {
-      _item.removeWhere((item) => item.id.endsWith(herotag));
-    }
-    if (_item.isNotEmpty) {
-      setMediaItem(_item.last);
+    if (_item.isEmpty) return;
+    final active = _item.keys.last == herotag;
+    _item.remove(herotag);
+    if (active && _item.isNotEmpty) {
+      _lastConfig = null;
+      setMediaItem(_item.values.last);
       playbackState.add(
         playbackState.value.copyWith(processingState: .ready, playing: false),
       );

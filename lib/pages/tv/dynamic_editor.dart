@@ -3,12 +3,13 @@ import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
-typedef TvDynAccount = ({int mid, String name});
+typedef TvDynAccount = ({int mid, String name, Object session});
 typedef TvDynDraft = ({
   String text,
   bool private,
   int reply,
   int owner,
+  Object session,
   String? source,
 });
 
@@ -127,9 +128,15 @@ Future<TvDynDraft?> tvComposeDraft(
       await login();
       continue;
     }
-    if (account()?.mid != user.mid) continue;
+    final latest = account();
+    if (latest == null ||
+        latest.mid != user.mid ||
+        latest.session != user.session) {
+      continue;
+    }
     return (
       owner: user.mid,
+      session: user.session,
       text: text,
       private: private,
       reply: reply,

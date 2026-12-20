@@ -1,3 +1,5 @@
+import 'dart:convert' show jsonEncode;
+
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/http/init.dart';
@@ -32,11 +34,10 @@ abstract final class ReplyHttp {
             queryParameters: {
               'oid': oid,
               'type': type,
-              'pagination_str':
-                  '{"offset":"${nextOffset.replaceAll('"', '\\"')}"}',
+              'pagination_str': jsonEncode({'offset': nextOffset}),
               'mode': sort + 2, //2:按时间排序；3：按热度排序
             },
-            options: !isLogin ? options : null,
+            options: options,
           )
         : await Request().get(
             Api.replyList,
@@ -47,7 +48,6 @@ abstract final class ReplyHttp {
               'pn': page,
               'ps': 20,
             },
-            options: !isLogin ? options : null,
           );
     if (res.data['code'] == 0) {
       return Success(ReplyData.fromJson(res.data['data']));

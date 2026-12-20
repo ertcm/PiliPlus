@@ -2,68 +2,68 @@ package com.example.piliplus
 
 import android.app.Activity
 import android.app.ActivityManager
-import android.app.Notification
-import android.app.NotificationChannel
-import android.app.NotificationManager
+import android.app.ApplicationExitInfo
 import android.content.ClipData
 import android.content.Intent
-import android.content.pm.PackageInfo
-import android.content.pm.PackageManager
 import android.media.MediaCodecList
-import android.net.Uri
 import android.os.Build
 import android.os.StatFs
 import android.provider.Settings
 import androidx.core.content.FileProvider
+import androidx.core.net.toUri
 import io.flutter.plugin.common.MethodChannel
 import java.io.File
-import java.security.MessageDigest
 import java.util.concurrent.Executors
 import kotlin.math.floor
 
 @Suppress("DEPRECATION")
 internal class TvDevice(private val activity: Activity) {
     private val worker = Executors.newSingleThreadExecutor()
-    private val notifications = activity.getSystemService(NotificationManager::class.java)
-    private val updateId = 24014
-    private var progress: Notification.Builder? = null
-    private fun clearProgress() {
-        progress = null
-        runCatching { notifications.cancel(updateId) }
+    // Never pass a media identifier, URL, stack trace or arbitrary text
+    // into a system exit record. The only supported values are two tags.
+    private var marked = false
+    private fun markPlayer(name: String?) {
+        if (Build.VERSION.SDK_INT < 30) return
+        runCatching {
+            val tag = when (name) {
+                "exo" -> "pptv1:exo"
+                "mpv" -> "pptv1:mpv"
+                else -> null
+            }
+            activity.getSystemService(ActivityManager::class.java)
+                .setProcessStateSummary(tag?.toByteArray())
+            marked = tag != null
+        }
     }
     fun close() {
-        clearProgress()
         worker.shutdownNow()
-    }
-
-    private fun reportProgress(message: String, percent: Int?) {
-        val channelId = "tv_updates"
-        val builder = progress ?: run {
-            val builder = if (Build.VERSION.SDK_INT >= 26) {
-                notifications.createNotificationChannel(NotificationChannel(
-                    channelId, "版本更新", NotificationManager.IMPORTANCE_LOW))
-                Notification.Builder(activity, channelId)
-            } else Notification.Builder(activity)
-            builder.setSmallIcon(android.R.drawable.stat_sys_download)
-                .setContentTitle("PiliPlus TV · 版本更新")
-                .setOngoing(true).setOnlyAlertOnce(true).setShowWhen(false)
-                .setCategory(Notification.CATEGORY_PROGRESS)
-            progress = builder
-            builder
-        }
-        notifications.notify(updateId, builder.setContentText(message)
-            .setProgress(100, percent ?: 0, percent == null).build())
+        if (marked) markPlayer(null)
     }
 
     fun bind(channel: MethodChannel) {
         channel.setMethodCallHandler { call, result ->
             when(call.method) {
-                "updateProgress" -> {
-                    // TV firmware may disable notifications. Keep the in-app download usable.
-                    val message = call.argument<String>("message")
-                    if (message == null) clearProgress()
-                    else runCatching { reportProgress(message, call.argument<Int>("percent")) }
+                "updateStart" -> {
+                    try {
+                        TvUpdateService.begin(activity, call.arguments as Map<*, *>)
+                        result.success(null)
+                    } catch (_: Exception) {
+                        result.error("UPDATE","无法启动下载，请在前台重试",null)
+                    }
+                }
+                "updateState" -> result.success(TvUpdateService.state)
+                "updatePause" -> {
+                    TvUpdateService.pause()
                     result.success(null)
+                }
+                "updateDismiss" -> {
+                    TvUpdateService.dismiss(activity)
+                    result.success(null)
+                }
+                "consumeUpdateTap" -> {
+                    val open = activity.intent?.action == TvUpdateService.OPEN
+                    if (open) activity.intent.action = Intent.ACTION_MAIN
+                    result.success(open)
                 }
                 "networkDiagnostic" -> {
                     // Only receive the bounded, redacted summary from the TV diagnostic build.
@@ -73,12 +73,49 @@ internal class TvDevice(private val activity: Activity) {
                     }
                     result.success(null)
                 }
+                "exitPlayer" -> {
+                    // One update on entry and one on exit, never per frame.
+                    markPlayer(call.arguments as? String)
+                    result.success(null)
+                }
+                "exitHistory" -> worker.execute {
+                    // Android retains a small, cross-version history. No traces, names or
+                    // free-form descriptions leave this process through this channel.
+                    val rows = runCatching {
+                        if (Build.VERSION.SDK_INT < 30) return@runCatching null
+                        val manager = activity.getSystemService(ActivityManager::class.java)
+                        manager.getHistoricalProcessExitReasons(activity.packageName, 0, 64)
+                            .asSequence()
+                            .filter { it.processName == activity.packageName && it.timestamp > 0 }
+                            .mapNotNull { info ->
+                                val kind = when (info.reason) {
+                                    ApplicationExitInfo.REASON_CRASH -> "crash"
+                                    ApplicationExitInfo.REASON_CRASH_NATIVE -> "native"
+                                    ApplicationExitInfo.REASON_ANR -> "anr"
+                                    ApplicationExitInfo.REASON_LOW_MEMORY -> "memory"
+                                    ApplicationExitInfo.REASON_INITIALIZATION_FAILURE -> "init"
+                                    else -> return@mapNotNull null
+                                }
+                                val engine = when (runCatching { info.processStateSummary?.decodeToString() }.getOrNull()) {
+                                    "pptv1:exo" -> "exo"
+                                    "pptv1:mpv" -> "mpv"
+                                    else -> null
+                                }
+                                mapOf("kind" to kind, "time" to info.timestamp, "engine" to engine)
+                            }.take(12).toList()
+                    }.getOrNull()
+                    activity.runOnUiThread { result.success(rows) }
+                }
                 "capabilities", "decoders" -> {
-                    val screen = screenInfo()
                     worker.execute {
                         val data = runCatching {
                             if (call.method == "decoders") decoders()
-                            else screen + capabilities()
+                            else {
+                                val screen = runCatching { screenInfo() }
+                                    .getOrDefault(listOf("显示信息暂不可用"))
+                                screen + runCatching { capabilities() }
+                                    .getOrDefault(listOf("解码能力暂不可用"))
+                            }
                         }
                         activity.runOnUiThread {
                             data.fold(result::success) {result.error("DEVICE","无法获取硬件能力",null)}
@@ -88,7 +125,7 @@ internal class TvDevice(private val activity: Activity) {
                 "checkPackage", "installPackage" -> worker.execute {
                     val staged = call.method == "checkPackage" && call.argument<Boolean>("staged") == true
                     val file = File(activity.cacheDir, if (staged) "tv-updates/incoming.apk" else "tv-updates/next.apk")
-                    val data = runCatching { inspect(file) }
+                    val data = runCatching { inspectTvApk(activity, file) }
                     activity.runOnUiThread {
                         data.fold({ details ->
                             if (call.method == "checkPackage") result.success(details)
@@ -101,7 +138,7 @@ internal class TvDevice(private val activity: Activity) {
                                     // enforces the install permission when installation is requested.
                                     if (!choose && Build.VERSION.SDK_INT >= 26 && !activity.packageManager.canRequestPackageInstalls()) {
                                         activity.startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES,
-                                            Uri.parse("package:" + activity.packageName)))
+                                            ("package:" + activity.packageName).toUri()))
                                         result.success("请在系统授权后返回，再次选择安装")
                                     } else {
                                         val uri = FileProvider.getUriForFile(activity, activity.packageName+".tvupdates",file)
@@ -122,32 +159,6 @@ internal class TvDevice(private val activity: Activity) {
         }
     }
 
-    private fun inspect(file:File): Map<String,Any> {
-        require(file.isFile && file.length() in 1..536870912L) {"安装包不存在或过大"}
-        val pm=activity.packageManager
-        val flags=if(Build.VERSION.SDK_INT>=28) PackageManager.GET_SIGNING_CERTIFICATES else PackageManager.GET_SIGNATURES
-        val app=pm.getPackageInfo(activity.packageName,flags)
-        val apk=pm.getPackageArchiveInfo(file.absolutePath,flags) ?: error("无法读取 APK")
-        fun signers(info:PackageInfo) = if(Build.VERSION.SDK_INT>=28)
-            info.signingInfo?.apkContentsSigners?.toSet() else info.signatures?.toSet()
-        fun code(info:PackageInfo) = if(Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()
-        require(apk.packageName==app.packageName) {"此安装包不属于本电视版"}
-        require(!signers(app).isNullOrEmpty() && signers(apk)==signers(app)) {"签名不一致，已停止更新"}
-        require(code(apk)>code(app)) {"安装包没有比当前版本更新"}
-        require((apk.applicationInfo?.minSdkVersion ?: 24)<=Build.VERSION.SDK_INT) {"此版本需要更高版本的 Android"}
-        val sha=MessageDigest.getInstance("SHA-256")
-        file.inputStream().buffered().use {stream ->
-            val buf=ByteArray(65536)
-            while(true) {
-                val n=stream.read(buf)
-                if(n<=0) break
-                sha.update(buf,0,n)
-            }
-        }
-        return mapOf("code" to code(apk), "version" to (apk.versionName?:""),
-            "sha256" to sha.digest().joinToString("") {"%02x".format(it)})
-    }
-
     private fun screenInfo():List<String> {
         val display=activity.windowManager.defaultDisplay
         val mode=display.mode
@@ -156,17 +167,22 @@ internal class TvDevice(private val activity: Activity) {
         }}.getOrDefault(emptyList())
         val info=ActivityManager.MemoryInfo()
         activity.getSystemService(ActivityManager::class.java).getMemoryInfo(info)
-        val rates=display.supportedModes.map { it.refreshRate.toInt() }.distinct().sorted()
+        val rates=display.supportedModes.map { it.refreshRate }.sorted()
+            .map { "%.2f".format(java.util.Locale.ROOT,it).trimEnd('0').trimEnd('.') }.distinct()
         val soc = (if (Build.VERSION.SDK_INT >= 31) {
             listOf(Build.SOC_MANUFACTURER, Build.SOC_MODEL)
         } else listOf(Build.HARDWARE)).filter { it.isNotBlank() && !it.equals("unknown", true) }
-            .distinct().joinToString(" ").ifEmpty { "芯片未报告" }
+            .distinct().joinToString(" ").ifEmpty {
+                Build.HARDWARE.takeIf { it.isNotBlank() && !it.equals("unknown",true) }
+                    ?.let { "硬件平台 $it" } ?: "芯片未报告"
+            }
         val rotated = display.rotation == android.view.Surface.ROTATION_90 ||
             display.rotation == android.view.Surface.ROTATION_270
         val width = if (rotated) mode.physicalHeight else mode.physicalWidth
         val height = if (rotated) mode.physicalWidth else mode.physicalHeight
         return listOf(
             "设备    ${Build.MANUFACTURER} ${Build.MODEL}   ·   $soc",
+            "主板    ${Build.BOARD}   ·   硬件平台    ${Build.HARDWARE}",
             "当前输出    $width × $height   ${"%.2f".format(mode.refreshRate)} Hz",
             "显示模式刷新率    ${rates.joinToString(" / ")} Hz",
             "显示器 HDR    ${hdr.joinToString(" / ").ifEmpty { "系统未报告" }}",

@@ -3,6 +3,56 @@ import 'dart:async';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
+class TvPlaybackFailure extends StatelessWidget {
+  const TvPlaybackFailure({
+    super.key,
+    required this.message,
+    required this.action,
+    required this.retry,
+    required this.focused,
+  });
+  final String message, action;
+  final VoidCallback retry;
+  final bool focused;
+
+  @override
+  Widget build(BuildContext context) => TvStage(
+    child: Center(
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 560),
+        padding: const EdgeInsets.symmetric(vertical: 18, horizontal: 24),
+        decoration: BoxDecoration(
+          color: const Color(0xe61a1a1a),
+          borderRadius: BorderRadius.circular(16),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(
+              message,
+              textAlign: TextAlign.center,
+              maxLines: 2,
+              overflow: TextOverflow.ellipsis,
+              style: const TextStyle(
+                color: Colors.white,
+                fontSize: 18,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+            const SizedBox(height: 12),
+            TvButton(
+              action,
+              icon: Icons.refresh_rounded,
+              focused: focused,
+              onTap: retry,
+            ),
+          ],
+        ),
+      ),
+    ),
+  );
+}
+
 /// Media initialization, decoder readiness and buffering can each change
 /// independently. Don't restart the animation for those brief transitions.
 class TvBuffering extends StatefulWidget {

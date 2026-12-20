@@ -11,16 +11,34 @@ import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
+import 'package:dio/dio.dart' show CancelToken;
 
 abstract final class DownloadHttp {
   static const String referer = "https://www.bilibili.com/";
   static const String userAgent = "Bilibili Freedoooooom/MarkII";
+
+  /// The detail API rounds UGC durations to whole seconds. Use the media
+  /// clock when available, including files whose part metadata is missing.
+  static int mediaDuration(PlayUrlModel response, int fallback) {
+    final length = response.timeLength;
+    if (length != null && length > 0) return length;
+    final parts = response.durl;
+    if (parts != null &&
+        parts.isNotEmpty &&
+        parts.every((f) => (f.length ?? 0) > 0)) {
+      return parts.fold<int>(0, (total, f) => total + f.length!);
+    }
+    if (fallback > 0) return fallback;
+    final seconds = response.dash?.duration;
+    return seconds != null && seconds > 0 ? seconds * 1000 : 0;
+  }
 
   static Future<BiliDownloadMediaInfo> getVideoUrl({
     required BiliDownloadEntryInfo entry,
     SourceInfo? source,
     PageInfo? pageData,
     EpInfo? ep,
+    CancelToken? cancelToken,
   }) async {
     final isLogin = Accounts.get(AccountType.video).isLogin;
     final res = await VideoHttp.videoUrl(
@@ -37,16 +55,22 @@ abstract final class DownloadHttp {
         _ => VideoType.ugc,
       },
       voiceBalance: true,
+      cancelToken: cancelToken,
     );
+    // Cancellation can also arrive after the HTTP response, before resuming
+    // this function. Never patch a paused or restarted entry in that case.
+    if (cancelToken?.isCancelled == true) throw cancelToken!.cancelError!;
     if (res case Success(:final response)) {
       final dash = response.dash;
 
       // segments
-      if (ep != null) entry.segments = response.clipInfoList;
-      // volume
-      entry.volume = response.volume;
+      if (ep != null && response.clipInfoList != null) {
+        entry.segments = response.clipInfoList;
+      }
+      if (response.volume != null) entry.volume = response.volume;
+      entry.totalTimeMilli = mediaDuration(response, entry.totalTimeMilli);
 
-      if (dash != null) {
+      if (dash != null && dash.video?.isNotEmpty == true) {
         final (
           int targetQuality,
           FormatItem targetFormat,
@@ -56,12 +80,16 @@ abstract final class DownloadHttp {
           dash.video!,
           entry.preferedVideoQuality,
           response.acceptQuality,
-          response.supportFormats!,
+          response.supportFormats ?? const [],
           Pref.preferCodecs,
         );
         final videoUrl = VideoUtils.getCdnUrl(videoDash.playUrls);
 
         entry
+          ..mediaType = 2
+          ..hasDashAudio = false
+          ..audioQuality = null
+          ..progressiveDurations = const []
           ..typeTag = targetQuality.toString()
           ..videoQuality = targetQuality
           ..preferedVideoQuality = targetQuality
@@ -110,37 +138,55 @@ abstract final class DownloadHttp {
               dashDrmType: 0,
             ),
           ];
-          entry.hasDashAudio = true;
+          entry
+            ..hasDashAudio = true
+            ..audioQuality = audioDash.id;
         }
         return Type2(
-          duration: dash.duration!,
+          duration:
+              dash.duration ?? ((response.timeLength ?? 0) / 1000).round(),
           video: [videoFile],
           audio: audioFileList,
           referer: referer,
           userAgent: userAgent,
         );
       } else {
-        final first = response.durl!.first;
+        final files = response.durl;
+        if (files == null ||
+            files.isEmpty ||
+            files.any((file) => file.playUrls.isEmpty)) {
+          throw const FormatException('没有可供缓存的视频流');
+        }
         final List<Type1Segment> segmentList = [
-          Type1Segment(
-            backupUrls: [],
-            bytes: first.size ?? 0,
-            duration: first.length ?? 0,
-            md5: '',
-            metaUrl: '',
-            order: first.order ?? 0,
-            url: VideoUtils.getCdnUrl(first.playUrls),
-          ),
+          for (final (index, file) in files.indexed)
+            Type1Segment(
+              backupUrls: [],
+              bytes: file.size ?? 0,
+              duration: file.length ?? 0,
+              md5: '',
+              metaUrl: '',
+              order: file.order ?? index + 1,
+              url: VideoUtils.getCdnUrl(file.playUrls),
+            ),
         ];
         final FormatItem? formatItem = response.supportFormats
             ?.firstWhereOrNull((e) => e.quality == response.quality);
-        final String description =
-            formatItem?.displayDesc ?? VideoQuality.clear480.shortDesc;
-        final int targetVideoQa =
-            formatItem?.quality ?? VideoQuality.clear480.code;
+        final targetVideoQa =
+            formatItem?.quality ??
+            response.quality ??
+            VideoQuality.clear480.code;
+        final description =
+            formatItem?.displayDesc ??
+            VideoQuality.safeFromCode(targetVideoQa)?.shortDesc ??
+            '原始画质';
 
         entry
           ..mediaType = 1
+          ..hasDashAudio = false
+          ..audioQuality = null
+          ..progressiveDurations = [
+            for (final part in segmentList) part.duration,
+          ]
           ..typeTag = targetVideoQa.toString()
           ..videoQuality = targetVideoQa
           ..preferedVideoQuality = targetVideoQa
@@ -168,11 +214,11 @@ abstract final class DownloadHttp {
           availablePeriodMilli: 0,
           isDownloaded: false,
           isResolved: true,
-          timeLength: 0,
+          timeLength: entry.totalTimeMilli,
           marlinToken: '',
           videoCodecId: 0,
           videoProject: true,
-          format: response.format!,
+          format: response.format ?? 'mp4',
           playerError: 0,
           needVip: false,
           needLogin: false,

@@ -66,7 +66,8 @@ class Pic {
   String? comment;
 
   Pic.fromJson(Map<String, dynamic> json) {
-    url = json['url'];
+    url =
+        nonNullOrEmptyString(json['url']) ?? nonNullOrEmptyString(json['src']);
     width = parseDimension(json['width']);
     height = parseDimension(json['height']);
     if (json['size'] case num size) {

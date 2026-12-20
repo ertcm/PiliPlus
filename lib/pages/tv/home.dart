@@ -1,5 +1,7 @@
 import 'package:PiliPlus/common/widgets/color_palette.dart';
+import 'package:PiliPlus/pages/tv/later.dart';
 import 'package:PiliPlus/pages/tv/color_wheel.dart';
+import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/extension/theme_ext.dart' show ColorExtension;
 import 'package:PiliPlus/pages/tv/social.dart';
 import 'package:PiliPlus/pages/tv/pictures.dart' show tvMediaUrl;
@@ -24,6 +26,7 @@ import 'package:PiliPlus/pages/tv/saved_queue.dart';
 import 'package:PiliPlus/pages/tv/search_board.dart';
 
 import 'package:PiliPlus/http/pgc.dart';
+import 'package:PiliPlus/pages/tv/cinema_data.dart';
 import 'package:PiliPlus/pages/tv/shelf.dart'
     show openShelf, TvShelf, ShelfBatch, ShelfEntry;
 
@@ -31,6 +34,7 @@ import 'package:PiliPlus/models/common/video/cdn_type.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/pages/tv/cdn_probe.dart';
+import 'package:PiliPlus/pages/tv/comment_editor.dart' show TvCommentReader;
 import 'package:PiliPlus/pages/setting/widgets/select_dialog.dart'
     show CdnSelectDialog;
 import 'package:PiliPlus/utils/video_utils.dart';
@@ -65,6 +69,7 @@ import 'package:PiliPlus/pages/tv/dynamic_actions.dart';
 import 'package:PiliPlus/models/dynamics/result.dart' show DynamicsDataModel;
 import 'package:PiliPlus/grpc/reply.dart';
 import 'package:PiliPlus/pages/tv/library_panel.dart';
+import 'package:PiliPlus/pages/tv/local_network.dart';
 import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/pages/tv/live_guide.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
@@ -121,6 +126,8 @@ class _TvHomeState extends State<TvHome> {
   late final _profileUpdates = GStorage.userInfo.watch(key: 'userInfoCache');
   Channel channel = Channel.home;
   int rail = Channel.home.index, cursor = 0, index = 0;
+  int? _railFocus;
+  int get _highlight => area == _Area.rail ? _railFocus ?? rail : rail;
   _Area area = _Area.content;
   String keyword = '';
   final searchBoard = GlobalKey<TvSearchBoardState>();
@@ -131,6 +138,15 @@ class _TvHomeState extends State<TvHome> {
     _selectTab(1);
   }
 
+  Future<List<String>> _suggest(String word) async {
+    if (!Pref.searchSuggestion) return const [];
+    final data = (await SearchHttp.searchSuggest(term: word)).data;
+    return [
+      for (final v in data.tag ?? [])
+        if (v.term?.isNotEmpty == true) v.term!,
+    ];
+  }
+
   Widget _searchBoard() => TvSearchBoard(
     key: searchBoard,
     position: searchPos,
@@ -138,6 +154,7 @@ class _TvHomeState extends State<TvHome> {
     exit: () => setState(() => area = _custom ? _Area.tabs : _Area.rail),
     search: _search,
     input: _input,
+    edit: _input,
     history: () => TvFeed.searchHistory,
     clear: (word) async {
       if (await tvConfirm(
@@ -146,24 +163,10 @@ class _TvHomeState extends State<TvHome> {
         word ?? '删除这台设备上全部搜索历史。',
         accept: '确认删除',
       )) {
-        if (word == null) {
-          await GStorage.setting.delete('tvSearchHistory');
-        } else {
-          await GStorage.setting.put(
-            'tvSearchHistory',
-            TvFeed.searchHistory..remove(word),
-          );
-        }
+        await TvFeed.forgetSearch(word);
       }
     },
-    suggest: (word) async {
-      if (!Pref.searchSuggestion) return [];
-      final data = (await SearchHttp.searchSuggest(term: word)).data;
-      return [
-        for (final v in data.tag ?? [])
-          if (v.term?.isNotEmpty == true) v.term!,
-      ];
-    },
+    suggest: _suggest,
     trending: () async {
       final data = (await SearchHttp.searchTrending(
         limit: 30,
@@ -190,6 +193,10 @@ class _TvHomeState extends State<TvHome> {
       : const [];
   TvFeed feed = TvFeed(Channel.home, 0);
   TvFeed? parent;
+  late final StreamSubscription<TvHistoryChange> _watchChanges;
+  TvFeed? _historyDirty;
+  Timer? _historyTimer;
+  bool _historySyncing = false, _front = false;
   int parentIndex = 0;
   double parentOffset = 0;
   final grid = ScrollController();
@@ -200,7 +207,6 @@ class _TvHomeState extends State<TvHome> {
   TvSearchFilters _normalFilters = const TvSearchFilters();
   DateTime? backAt;
   bool opening = false;
-  late final Timer timer;
   int get tab => feed.tab;
   List<String> get labels => channel.tabs(keyword);
   bool get seriesShelf => channel == Channel.mine && (tab == 3 || tab == 4);
@@ -234,9 +240,9 @@ class _TvHomeState extends State<TvHome> {
       : words
       ? 3
       : posters
-      ? tvPref('tv.filmCols', 5)
+      ? tvPref('tv.filmCols', 5).clamp(3, 6)
       : dynamicFeed
-      ? tvPref('tv.dynCols', density)
+      ? tvPref('tv.dynCols', 4).clamp(3, 6)
       : density;
   int get length => settings ? _settings.length : feed.items.length;
   double rowExtent = 0, gridStart = 0;
@@ -250,14 +256,13 @@ class _TvHomeState extends State<TvHome> {
       : 0;
   int get position => index - featured;
   bool get onFeature => index < featured;
-  int get density => GStorage.setting.get('tvColumns', defaultValue: 4) as int;
+  int get density => tvPref('tvColumns', 4).clamp(3, 5);
 
   @override
   void initState() {
     super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) unawaited(tvAutoUpdate(context));
-    });
+    bindTvUpdates(context);
+    _watchChanges = TvHistoryWrites.shared.changes.listen(_historyChanged);
     _readAppearance();
     // Use the same disk cache with a synchronous, stable ImageProvider key.
     // Rebuilding the grid must not replay a fade or wait for a layout pass.
@@ -279,13 +284,28 @@ class _TvHomeState extends State<TvHome> {
       keyword: keyword,
     );
     _load();
-    timer = Timer.periodic(const Duration(seconds: 30), (_) => setState(() {}));
     grid.addListener(_nearEnd);
   }
 
   @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    final wasFront = _front;
+    _front = ModalRoute.isCurrentOf(context) == true;
+    if (_front) _scheduleHistory();
+    if (!wasFront && _front && feed.channel == Channel.mine && feed.tab == 1) {
+      final source = feed;
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (_validLibrary(source) && _front) _syncLater(source);
+      });
+    }
+  }
+
+  @override
   void dispose() {
-    timer.cancel();
+    _watchChanges.cancel();
+    _historyTimer?.cancel();
+    unbindTvUpdates();
     grid.dispose();
     tabScroll.dispose();
     super.dispose();
@@ -301,18 +321,40 @@ class _TvHomeState extends State<TvHome> {
     }
   }
 
-  Future<void> _load() async {
-    if (words || settings || feed.busy || !feed.more || feed.loginRequired) {
+  Future<void> _load({bool explicit = false}) async {
+    if (words ||
+        settings ||
+        feed.busy ||
+        !feed.more ||
+        feed.loginRequired ||
+        (!explicit && feed.filteredPage)) {
+      return;
+    }
+    if (explicit && _searchBlocked) {
+      await _verifySearch();
       return;
     }
     final loading = feed;
-    await loading.load();
+    final result = loading.load();
+    if (loading.items.isNotEmpty) {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && feed == loading && loading.busy) setState(() {});
+      });
+    }
+    await result;
     if (!mounted || feed != loading) return;
     setState(() {});
+    if (explicit &&
+        feed.error != null &&
+        ModalRoute.isCurrentOf(context) == true) {
+      SmartDialog.showToast('加载失败，按下键重试');
+    }
   }
 
-  void _selectChannel(int next, {bool enter = false}) {
-    if (rail != next) {
+  void _selectChannel(int next, {bool enter = false, int? jumpTo}) {
+    _cancelCard();
+    _railFocus = null;
+    if (rail != next || jumpTo != null) {
       if (_custom) {
         keyword = _normalKeyword;
         filters = _normalFilters;
@@ -325,7 +367,7 @@ class _TvHomeState extends State<TvHome> {
         _normalFilters = filters;
         _showPage(_tabs.first);
       } else {
-        _selectTab(search ? 1 : _tabs.first);
+        _selectTab(jumpTo ?? (search ? 1 : _tabs.first));
       }
     }
     setState(() {
@@ -347,11 +389,14 @@ class _TvHomeState extends State<TvHome> {
     Map<String, String>? indexFilters,
     Map<String, String>? indexLabels,
   }) {
+    _cancelCard();
     final sameList =
         channel == feed.channel &&
         next == tab &&
         folder?.folder == feed.folder?.folder;
     if (grid.hasClients) grid.jumpTo(0);
+    _historyDirty = null;
+    _historyTimer?.cancel();
     setState(() {
       cursor = _custom ? customCursor : next;
       index = slide = 0;
@@ -381,9 +426,13 @@ class _TvHomeState extends State<TvHome> {
     _load();
   }
 
+  bool _tabRevealPending = false;
   void _showTab() {
+    if (_tabRevealPending) return;
+    _tabRevealPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (!mounted) return;
+      _tabRevealPending = false;
+      if (!mounted || !tabScroll.hasClients) return;
       final ctx = tabKeys[cursor]?.currentContext;
       if (ctx != null) {
         Scrollable.ensureVisible(
@@ -397,12 +446,20 @@ class _TvHomeState extends State<TvHome> {
   }
 
   void _goBack() {
+    if (area == _Area.rail && _highlight != rail) {
+      setState(() => _railFocus = null);
+      return;
+    }
     if (!_custom && search && area != _Area.rail) {
       if (words) {
         setState(() => area = _Area.rail);
       } else {
         _returnToSearch();
       }
+      return;
+    }
+    if (_listSearch && area != _Area.rail) {
+      _clearListSearch();
       return;
     }
     if (parent != null) {
@@ -450,7 +507,37 @@ class _TvHomeState extends State<TvHome> {
 
   void _setOpening(bool value) => setState(() => opening = value);
 
+  void _activateRail(int target, {bool stay = false}) {
+    final refresh = target == rail;
+    _selectChannel(target, enter: !stay);
+    if (refresh) _refreshColumn();
+  }
+
+  void _menuHold() {
+    if (opening) return;
+    if (words && area != _Area.rail) {
+      _input();
+    } else if (!_custom && channel == Channel.cinema && area != _Area.rail) {
+      _pickCinema(0);
+    } else {
+      _quickMenu();
+    }
+  }
+
   void _key(TvKey key) {
+    if (_openingCard != null) {
+      if (key == TvKey.ok || key == TvKey.play || key == TvKey.toggle) return;
+      _cancelCard();
+      if (key == TvKey.back) return;
+    }
+    if (key == TvKey.menu) {
+      if (area == _Area.rail) {
+        _activateRail(_highlight, stay: true);
+      } else {
+        _refreshColumn();
+      }
+      return;
+    }
     if (words && area != _Area.rail && (!_custom || area == _Area.content)) {
       searchBoard.currentState?.key(key);
       return;
@@ -461,14 +548,6 @@ class _TvHomeState extends State<TvHome> {
       return;
     }
     backAt = null;
-    if (key == TvKey.menu) {
-      if (!_custom && channel == Channel.cinema) {
-        _pickCinema(0);
-        return;
-      }
-      _quickMenu();
-      return;
-    }
     final dx = key == TvKey.left
         ? -1
         : key == TvKey.right
@@ -483,14 +562,14 @@ class _TvHomeState extends State<TvHome> {
     switch (area) {
       case _Area.rail:
         if (dy != 0) {
-          _selectChannel(
-            _channels[(_channels.indexOf(rail) + dy).clamp(
-              0,
-              _channels.length - 1,
-            )],
+          final ids = _channels;
+          setState(
+            () => _railFocus =
+                ids[(ids.indexOf(_highlight) + dy).clamp(0, ids.length - 1)],
           );
         }
-        if (ok || dx > 0) _selectChannel(rail, enter: true);
+        if (ok) _activateRail(_highlight);
+        if (dx > 0) _selectChannel(rail, enter: true);
       case _Area.tabs:
         if (dx < 0 && cursor == _tabs.first) {
           setState(() => area = _Area.rail);
@@ -539,20 +618,25 @@ class _TvHomeState extends State<TvHome> {
       case _Area.content:
         if (ok) {
           if (settings) {
-            _settings[index].action();
+            final options = _settings;
+            if (options.isNotEmpty) {
+              options[index.clamp(0, options.length - 1)].action();
+            }
           } else if (feed.loginRequired) {
             _login();
           } else if (length > 0) {
             _open(feed.items[index]);
           } else if (!feed.busy) {
-            if (search &&
-                feed.error != null &&
-                TvVerification.current?.playback == false) {
+            if (_searchBlocked) {
               _verifySearch();
+            } else if (feed.filteredPage) {
+              _load(explicit: true);
+            } else if (_noListMatches) {
+              _librarySearch();
             } else if (words && feed.error == null) {
               _input();
             } else {
-              _selectTab(tab, folder: feed.folder);
+              _selectTab(tab, folder: feed.folder); // Retain active filters.
             }
           }
           return;
@@ -595,8 +679,7 @@ class _TvHomeState extends State<TvHome> {
           if (dy > 0 &&
               position ~/ columns == (length - featured - 1) ~/ columns) {
             if (!settings) {
-              _load();
-              if (feed.error != null) SmartDialog.showToast('继续加载失败，请重试');
+              _load(explicit: true);
             }
             return;
           }
@@ -604,7 +687,9 @@ class _TvHomeState extends State<TvHome> {
             () => index = (index + dx + dy * columns).clamp(0, length - 1),
           );
           _reveal();
-          if (!settings && length - index < columns * 3) _load();
+          if (!settings && feed.error == null && length - index < columns * 3) {
+            _load();
+          }
         }
     }
   }
@@ -631,20 +716,34 @@ class _TvHomeState extends State<TvHome> {
   }
 
   Future<void> _refreshColumn() async {
+    if (opening || feed.busy && feed.items.isEmpty) return;
+    if (words) {
+      searchBoard.currentState?.refresh();
+      return;
+    }
+    if (settings) {
+      _readAppearance();
+      _refreshOptions();
+      SmartDialog.showToast('已刷新当前页面');
+      return;
+    }
     final source = feed;
     if (channel != Channel.home ||
         tab != 0 ||
         !Pref.enableSaveLastData ||
+        !source.currentAccount ||
         source.items.isEmpty) {
       _selectTab(tab, folder: source.folder);
       return;
     }
-    if (opening) return;
     _setOpening(true);
     final latest = TvFeed(channel, tab);
     try {
       await latest.load();
-      if (!mounted || feed != source || source.account != Accounts.main.mid) {
+      if (!mounted ||
+          feed != source ||
+          !source.currentAccount ||
+          !latest.currentAccount) {
         return;
       }
       if (latest.items.isEmpty) {
@@ -665,7 +764,7 @@ class _TvHomeState extends State<TvHome> {
         feed = latest;
         index = slide = 0;
         gridStart = 0;
-        area = _Area.content;
+        if (area != _Area.rail) area = _Area.content;
       });
     } finally {
       if (mounted) _setOpening(false);
@@ -683,10 +782,25 @@ class _TvHomeState extends State<TvHome> {
     _reveal();
   }
 
+  bool get _searchBlocked =>
+      search &&
+      feed.error != null &&
+      TvVerification.forSearch(feed.searchVerification) != null;
   Future<void> _verifySearch() async {
     final source = feed;
-    if (await TvVerification.verify(context) && mounted && source == feed) {
-      _selectTab(tab);
+    final pending = TvVerification.forSearch(source.searchVerification);
+    if (pending == null || source.busy || opening) return;
+    _setOpening(true);
+    try {
+      if (await TvVerification.verify(context, challenge: pending) &&
+          mounted &&
+          source == feed &&
+          source.accountSession == Accounts.mainSession &&
+          ModalRoute.isCurrentOf(context) != false) {
+        await _load(explicit: true);
+      }
+    } finally {
+      if (mounted) _setOpening(false);
     }
   }
 
@@ -705,7 +819,16 @@ class _TvHomeState extends State<TvHome> {
   void _rebuild() => setState(() {});
 
   void _refreshOptions() {
-    setState(() => index = index.clamp(0, _settings.length - 1));
+    if (!mounted || !settings) return;
+    final source = feed;
+    setState(() => index = index.clamp(0, math.max(0, _settings.length - 1)));
+    _showTab();
+    // Applying a new scale can shrink the viewport without changing index.
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && feed == source && area == _Area.content && settings) {
+        _reveal();
+      }
+    });
   }
 
   Future<void> _login() async {
@@ -722,10 +845,14 @@ class _TvHomeState extends State<TvHome> {
     }
   }
 
-  Future<void> _input() async {
-    final word = await showDialog<String>(
-      context: context,
-      builder: (_) => _SearchInput(words ? searchPos.query : keyword),
+  Future<void> _input([String? initial]) async {
+    final word = await tvInput(
+      context,
+      '搜索',
+      initial: initial ?? (words ? searchPos.query : keyword),
+      hint: '输入关键词或 BV 号',
+      search: true,
+      suggest: _suggest,
     );
     if (mounted && word != null && word.trim().isNotEmpty) _search(word.trim());
   }
@@ -795,10 +922,10 @@ class _TvHomeState extends State<TvHome> {
               onTap: () => _liveFilter(1),
             ),
           const SizedBox(width: 18),
-          const Flexible(
+          Flexible(
             child: Text(
-              '菜单键编辑我的分区',
-              style: TextStyle(fontSize: 14, color: soft),
+              '长按菜单键编辑我的分区',
+              style: TextStyle(fontSize: 14, color: TvLook.hint),
             ),
           ),
         ],
@@ -835,14 +962,21 @@ class _TvHomeState extends State<TvHome> {
   void _search(String word) {
     if (_custom) _selectChannel(Channel.search.index, enter: true);
     filters = const TvSearchFilters();
-    searchPos.query = word;
+    searchPos
+      ..query = word
+      ..middle = 0;
     keyword = word;
     TvFeed.remember(word);
     area = _Area.content;
     _selectTab(1);
   }
 
+  bool _detailsFirst(TvItem item) =>
+      item.queueEntry != null &&
+      (channel == Channel.home ? _homeDetails : tvPref('tv.detail', false));
+
   Future<void> _open(TvItem item, {bool direct = false}) async {
+    if (_openingCard != null) _cancelCard();
     if (opening) return;
     if (item.profile case final mid?) {
       await openTvMember(context, mid);
@@ -874,44 +1008,55 @@ class _TvHomeState extends State<TvHome> {
       _selectTab(tab, folder: item);
       return;
     }
-    if (!direct && item.queueEntry != null && tvPref('tv.detail', false)) {
+    if (!direct && _detailsFirst(item)) {
       await _details(item);
       return;
     }
     if (item.room != null) {
-      if (item.historyKey != null && item.badge == '未开播') {
+      if (item.badge == '未开播') {
         SmartDialog.showToast('直播未开播');
         return;
       }
       PageUtils.toLiveRoom(item.room);
       return;
     }
-    if ((item.season ?? 0) > 0 || (item.ep ?? 0) > 0) {
-      await PageUtils.viewPgc(
-        seasonId: item.season,
-        epId: item.ep,
-        progress: item.progress,
-      );
+    final redirect = item.redirect;
+    final destination = redirect != null ? PageUtils.pgcTarget(redirect) : null;
+    if ((item.season ?? 0) > 0 || (item.ep ?? 0) > 0 || destination != null) {
+      await _resolveCard((current) async {
+        final season = (item.season ?? 0) > 0
+            ? item.season
+            : destination?.season;
+        final ep = (item.ep ?? 0) > 0 ? item.ep : destination?.episode;
+        if (item.course || redirect?.contains('/cheese/') == true) {
+          await PageUtils.viewPugv(
+            seasonId: season,
+            epId: ep,
+            aid: item.course ? item.aid : null,
+            progress: item.autoProgress,
+            current: current,
+          );
+        } else {
+          await PageUtils.viewPgc(
+            seasonId: season,
+            epId: ep,
+            progress: item.autoProgress,
+            current: current,
+          );
+        }
+      });
       return;
     }
-    if (item.redirect != null &&
-        PageUtils.viewPgcFromUri(item.redirect!, progress: item.progress)) {
-      return;
-    }
-    final bvid = item.bvid;
-    if (bvid == null || !bvid.startsWith('BV')) {
+    final bvid = IdUtils.videoId(item.bvid, aid: item.aid);
+    if (bvid == null) {
       SmartDialog.showToast('该内容暂时不能播放');
       return;
     }
-    final source = feed;
-    try {
-      setState(() => opening = true);
+    await _resolveCard((current) async {
       final cid = (item.cid ?? 0) > 0
           ? item.cid
-          : await SearchHttp.ab2c(bvid: bvid);
-      if (!mounted || source != feed || !ModalRoute.of(context)!.isCurrent) {
-        return;
-      }
+          : await SearchHttp.ab2c(bvid: bvid, part: item.partNumber);
+      if (!current()) return;
       if (cid == null || cid <= 0) {
         SmartDialog.showToast('没有获取到视频分集，请重试');
         return;
@@ -921,12 +1066,40 @@ class _TvHomeState extends State<TvHome> {
         cid: cid,
         title: item.title,
         cover: item.cover,
-        progress: item.progress,
+        progress: item.autoProgress,
       );
+    });
+  }
+
+  // Navigating away while resolving a CID or season cancels the pending jump.
+  // A delayed response must never open the old video over the new selection.
+  Object? _openingCard;
+
+  void _cancelCard() {
+    if (_openingCard == null) return;
+    _openingCard = null;
+    _setOpening(false);
+  }
+
+  Future<void> _resolveCard(
+    Future<void> Function(bool Function() current) resolve,
+  ) async {
+    if (opening) return;
+    final token = _openingCard = Object();
+    final source = feed;
+    bool current() =>
+        mounted &&
+        token == _openingCard &&
+        feed == source &&
+        source.accountSession == Accounts.mainSession &&
+        ModalRoute.isCurrentOf(context) == true;
+    _setOpening(true);
+    try {
+      await resolve(current);
     } catch (_) {
-      SmartDialog.showToast('打开失败，请稍后重试');
+      if (current()) SmartDialog.showToast('打开失败，请稍后重试');
     } finally {
-      if (mounted) setState(() => opening = false);
+      if (mounted && token == _openingCard) _cancelCard();
     }
   }
 
@@ -938,10 +1111,10 @@ class _TvHomeState extends State<TvHome> {
   Future<void> _startQueue(TvItem item, String choice) async {
     if (opening) return;
     final source = feed;
-    setState(() => opening = true);
-    try {
+    await _resolveCard((current) async {
       var queue = source.playlistFor(item);
       if (choice == '倒序播放') queue = await queue.flipped();
+      if (!current()) return;
       final start = choice == '继续播放'
           ? item.queueEntry
           : queue.entries.firstOrNull;
@@ -950,11 +1123,7 @@ class _TvHomeState extends State<TvHome> {
         return;
       }
       final cid = start.cid ?? await SearchHttp.ab2c(bvid: start.bvid);
-      if (!mounted ||
-          source != feed ||
-          ModalRoute.of(context)?.isCurrent != true) {
-        return;
-      }
+      if (!current()) return;
       if (cid == null || cid <= 0) {
         SmartDialog.showToast('视频不可用，请选择其它条目继续播放');
         return;
@@ -967,11 +1136,7 @@ class _TvHomeState extends State<TvHome> {
         progress: choice == '继续播放' ? start.progress : null,
         extraArguments: {'tvPlaylist': queue},
       );
-    } catch (_) {
-      SmartDialog.showToast('无法打开播放列表，请稍后重试');
-    } finally {
-      if (mounted) setState(() => opening = false);
-    }
+    });
   }
 
   Future<void> _filterSeries() async {
@@ -1026,12 +1191,14 @@ class _TvHomeState extends State<TvHome> {
       await _login();
       return;
     }
-    final result = await UserHttp.toViewLater(bvid: item.bvid);
-    if (result.isSuccess) {
-      SmartDialog.showToast('已加入稍后再看');
-    } else {
-      await result.toast();
-    }
+    final video = IdUtils.videoId(item.bvid, aid: item.aid);
+    if (video == null) return;
+    await tvChangeLater(
+      context,
+      aid: IdUtils.bv2av(video),
+      title: item.title,
+      remove: false,
+    );
   }
 
   bool _canDismiss(TvItem item) =>
@@ -1060,7 +1227,7 @@ class _TvHomeState extends State<TvHome> {
     if (!mounted ||
         choice == null ||
         source != feed ||
-        source.recommender != Accounts.get(.recommend)) {
+        !source.currentAccount) {
       return;
     }
     if (choice > 0) {
@@ -1076,7 +1243,7 @@ class _TvHomeState extends State<TvHome> {
         return;
       }
     }
-    if (!mounted || source != feed) return;
+    if (!mounted || source != feed || !source.currentAccount) return;
     source.dismissed.add(item.identity);
     setState(() {
       source.items.remove(item);
@@ -1086,6 +1253,10 @@ class _TvHomeState extends State<TvHome> {
     if (source.items.length < 8) _load();
     SmartDialog.showToast(choice == 0 ? '已在本次使用期间隐藏' : '已提交反馈');
   });
+
+  // The OK hold can be remapped to a direct action. Menu hold continues
+  // to expose the list tools and the current video's other actions.
+  String get _moreHold => tvPref('tv.holdCard', 0) == 0 ? '长按确认' : '长按菜单';
 
   void _longCard(TvItem v) {
     switch (tvPref('tv.holdCard', 0)) {
@@ -1108,6 +1279,9 @@ class _TvHomeState extends State<TvHome> {
   Future<void> _actions(TvItem item, {bool fromDetails = false}) async {
     final source = feed;
     final later = channel == Channel.mine && tab == 1;
+    final candidate = IdUtils.videoId(item.bvid, aid: item.aid);
+    final laterId = candidate == null ? null : IdUtils.bv2av(candidate);
+    final inLater = TvLater.current[laterId] == true;
     final remove = item.historyKey != null
         ? '删除记录'
         : later && item.aid != null
@@ -1117,19 +1291,23 @@ class _TvHomeState extends State<TvHome> {
         : null;
     final library = {..._libraryActions(item), ..._historyActions(item)};
     final options = [
-      item.folder != null ? '打开收藏夹' : '播放',
+      item.folder != null
+          ? '打开收藏夹'
+          : item.article != null
+          ? '阅读专栏'
+          : '播放',
       if (!fromDetails && item.queueEntry != null) '查看详情',
       ...library.keys,
       ..._queueActions(item),
       if (item.hasSeries) item.series!,
       if (seriesShelf) '筛选',
-      if (!later && item.bvid != null) '加入稍后再看',
+      if (!later && item.queueEntry != null) inLater ? '移出稍后再看' : '加入稍后再看',
       if (_canDismiss(item)) '不感兴趣',
       if ((item.mid ?? 0) > 0) '查看主页',
       ?remove,
     ];
     final i = await chooseTv(context, item.title, options);
-    if (!mounted || i == null) return;
+    if (!mounted || i == null || source != feed) return;
     final action = library[options[i]];
     if (action != null) {
       await action();
@@ -1138,7 +1316,7 @@ class _TvHomeState extends State<TvHome> {
     switch (options[i]) {
       case '查看详情':
         await _details(item);
-      case '打开收藏夹' || '播放':
+      case '打开收藏夹' || '阅读专栏' || '播放':
         await _open(item, direct: true);
       case '播放全部' || '继续播放' || '倒序播放':
         await _startQueue(item, options[i]);
@@ -1149,7 +1327,24 @@ class _TvHomeState extends State<TvHome> {
       case '查看主页':
         await openTvMember(context, item.mid!);
       case '加入稍后再看':
-        await _addLater(item);
+        if (source.accountSession == Accounts.mainSession) {
+          await _addLater(item);
+        }
+      case '移出稍后再看':
+        if (laterId == null || source.accountSession != Accounts.mainSession) {
+          return;
+        }
+        if (await tvChangeLater(
+              context,
+              aid: laterId,
+              title: item.title,
+              remove: true,
+              current: () => source == feed,
+            ) &&
+            later &&
+            _validLibrary(source)) {
+          _syncLater(source);
+        }
       case '不感兴趣':
         await _dismissVideo(item);
       default:
@@ -1158,11 +1353,16 @@ class _TvHomeState extends State<TvHome> {
             !mounted) {
           return;
         }
+        if (source != feed ||
+            item.historyKey == null && !_validLibrary(source)) {
+          SmartDialog.showToast('列表或账号已切换，请刷新');
+          return;
+        }
         try {
           final LoadingState<void> result;
           if (item.historyKey != null) {
             if (source != feed ||
-                source.historyOwner != Accounts.history ||
+                !source.currentAccount ||
                 !source.historyOwner.isLogin) {
               SmartDialog.showToast('观看记录账号已切换，请刷新');
               return;
@@ -1171,8 +1371,6 @@ class _TvHomeState extends State<TvHome> {
               item.historyKey!,
               account: source.historyOwner,
             );
-          } else if (later) {
-            result = await UserHttp.toViewDel(aids: item.aid!);
           } else {
             result = await FavHttp.favVideo(
               resources: item.favResource!,
@@ -1183,12 +1381,19 @@ class _TvHomeState extends State<TvHome> {
             await result.toast();
             return;
           }
-          if (mounted && source == feed) {
+          if (mounted && source == feed && source.currentAccount) {
             setState(() {
               feed.items.remove(item);
+              if (item.historyKey != null && source.librarySearch.isNotEmpty) {
+                // Search uses page numbers. Re-read the overlap after a removal.
+                feed.accountForRemoval([item.historyKey!]);
+              }
+              if (item.historyKey == null && item.favResource != null) {
+                feed.accountForRemoval([item.favResource!]);
+              }
               index = index.clamp(0, math.max(0, feed.items.length - 1));
             });
-            if (length == 0) _load();
+            if (length - index < columns * 3 && feed.more) _load();
             _reveal();
           }
         } catch (_) {
@@ -1199,9 +1404,9 @@ class _TvHomeState extends State<TvHome> {
 
   @override
   Widget build(BuildContext context) {
-    final now = DateTime.now();
     return Remote(
       onKey: _key,
+      onMenuHold: _menuHold,
       onHold: words && area != _Area.rail && (!_custom || area == _Area.content)
           ? () => searchBoard.currentState?.hold()
           : area == _Area.content &&
@@ -1209,6 +1414,12 @@ class _TvHomeState extends State<TvHome> {
                 feed.items.isNotEmpty &&
                 feed.items[index].hasActions
           ? () => _longCard(feed.items[index])
+          : area == _Area.content &&
+                channel == Channel.mine &&
+                !feed.loginRequired &&
+                feed.items.isEmpty &&
+                (tab == 0 || tab == 8 || _inLibrary)
+          ? _quickMenu
           : null,
 
       child: TvBackdrop(
@@ -1230,7 +1441,7 @@ class _TvHomeState extends State<TvHome> {
                   ),
                   child: Column(
                     children: [
-                      _header(now),
+                      _header(),
                       if (channel == Channel.cinema) _cinemaBar(),
                       if (_liveChannels) _liveBar(),
                       if (fields.isNotEmpty)
@@ -1264,17 +1475,26 @@ class _TvHomeState extends State<TvHome> {
     );
   }
 
-  String get ifLoggedInLabel =>
-      Accounts.main.isLogin ? Pref.userInfoCache?.uname ?? '已登录' : '游客模式';
+  String get ifLoggedInLabel => !Accounts.main.isLogin
+      ? '游客模式'
+      : Accounts.main.mid == Pref.userInfoCache?.mid
+      ? Pref.userInfoCache?.uname ?? '已登录'
+      : 'UID ${Accounts.main.mid}';
 
-  Widget _header(DateTime now) {
+  Widget _header() {
     final accent = tvLabelAccent(context);
     return SizedBox(
       height: 68,
       child: Row(
         children: [
           const SizedBox(width: 7),
-          Opacity(opacity: area == _Area.rail ? 0 : 1, child: const TvBrand()),
+          Opacity(
+            opacity: area == _Area.rail ? 0 : 1,
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 151),
+              child: const FittedBox(fit: BoxFit.scaleDown, child: TvBrand()),
+            ),
+          ),
           Container(
             width: 1,
             height: 21,
@@ -1305,100 +1525,119 @@ class _TvHomeState extends State<TvHome> {
             )
           else
             Expanded(
-              child: SingleChildScrollView(
-                controller: tabScroll,
-                scrollDirection: Axis.horizontal,
-                child: Row(
-                  children: [
-                    for (final (i, label) in [
-                      for (final id in _tabs) (id, _pageName(id)),
-                    ])
-                      Padding(
-                        key: tabKeys.putIfAbsent(i, GlobalKey.new),
-                        padding: EdgeInsets.only(right: search ? 3 : 8),
-                        child: _NavigationTab(
-                          label,
-                          active:
-                              _activeTab == i && !(_commandTab(i) && search),
-                          focus: area == _Area.tabs && cursor == i,
-                          search: !_custom && search && i == 0,
-                          compact: search && keyword.isNotEmpty,
-                          onTap: () {
-                            if (_commandTab(i)) {
-                              if (search) {
-                                _returnToSearch();
-                              } else {
-                                _postDynamic();
-                              }
-                              return;
-                            }
-                            area = _Area.content;
-                            _showPage(i);
-                          },
-                        ),
+              child: LayoutBuilder(
+                builder: (_, box) {
+                  // Materialize custom tabs once, including potentially long pinned queries.
+                  final pages = _custom ? _customPages : null;
+                  final names = pages == null
+                      ? labels
+                      : [for (final page in pages) page.$3];
+                  final order = pages == null
+                      ? _tabOrder(channel)
+                      : _order('tv.pages', pages.length);
+                  return _TabViewport(
+                    controller: tabScroll,
+                    onResize: _showTab,
+                    child: SingleChildScrollView(
+                      controller: tabScroll,
+                      scrollDirection: Axis.horizontal,
+                      child: Row(
+                        children: [
+                          for (final i in order)
+                            Padding(
+                              key: tabKeys.putIfAbsent(i, GlobalKey.new),
+                              padding: EdgeInsets.only(right: search ? 3 : 8),
+                              child: _NavigationTab(
+                                names[i],
+                                maxWidth: math.min(
+                                  300,
+                                  math.max(100, box.maxWidth - 54),
+                                ),
+                                active:
+                                    _activeTab == i &&
+                                    !(_commandTab(i) && search),
+                                focus: area == _Area.tabs && cursor == i,
+                                search: !_custom && search && i == 0,
+                                compact: search && keyword.isNotEmpty,
+                                onTap: () {
+                                  if (_commandTab(i)) {
+                                    if (search) {
+                                      _returnToSearch();
+                                    } else {
+                                      _postDynamic();
+                                    }
+                                    return;
+                                  }
+                                  area = _Area.content;
+                                  _showPage(i);
+                                },
+                              ),
+                            ),
+                        ],
                       ),
-                  ],
-                ),
+                    ),
+                  );
+                },
               ),
             ),
           const SizedBox(width: 10),
           if (channel == Channel.mine &&
-              (tab == 0 || tab == 8) &&
-              feed.historyOwner.isLogin &&
-              feed.historyOwner != Accounts.main)
-            Padding(
-              padding: const EdgeInsets.only(right: 12),
-              child: Text(
-                '记录观看 · UID ${feed.historyOwner.mid}',
-                style: TextStyle(color: accent, fontSize: 13),
-              ),
-            ),
-          if (_inLibrary && Accounts.main.isLogin)
-            Container(
-              constraints: const BoxConstraints(maxWidth: 210),
-              margin: const EdgeInsets.only(right: 12),
-              child: Text(
-                _libraryHint,
-                maxLines: 1,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: feed.customLibrary ? accent : soft,
-                  fontSize: 13,
-                ),
-              ),
-            )
+              !feed.loginRequired &&
+              (tab == 0 || tab == 8 || _inLibrary))
+            _libraryStatus(accent)
           else if (area == _Area.content &&
               !settings &&
               feed.supportsPlaylist &&
               feed.items.isNotEmpty &&
               feed.items[index].queueEntry != null)
-            const Padding(
-              padding: EdgeInsets.only(right: 14),
+            Padding(
+              padding: const EdgeInsets.only(right: 14),
               child: Text(
-                '长按确认 · 播放全部',
-                style: TextStyle(color: soft, fontSize: 13),
+                '$_moreHold · 播放全部',
+                style: TextStyle(color: TvLook.hint, fontSize: 13),
               ),
             ),
           if (seriesShelf && Accounts.main.isLogin)
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Text(
-                '菜单筛选 · ${tvWatchStates[feed.watchStatus]}',
+                '长按菜单筛选 · ${tvWatchStates[feed.watchStatus]}',
                 style: TextStyle(color: accent, fontSize: 13),
               ),
             )
           else if (area == _Area.content &&
               !settings &&
               feed.items.isNotEmpty &&
-              feed.items[index].hasSeries)
+              feed.items[index].hasSeries &&
+              !_listSearch &&
+              !_inLibrary &&
+              channel != Channel.mine)
             Padding(
               padding: const EdgeInsets.only(right: 12),
               child: Text(
-                '长按确认 · ${feed.items[index].series}',
-                style: const TextStyle(color: soft, fontSize: 13),
+                '$_moreHold · ${feed.items[index].series}',
+                style: TextStyle(color: TvLook.hint, fontSize: 13),
               ),
             ),
-          if (feed.busy || opening && ModalRoute.of(context)!.isCurrent)
+          if (feed.items.isNotEmpty &&
+              (feed.error != null || feed.filteredPage) &&
+              !feed.busy)
+            GestureDetector(
+              onTap: () => _load(explicit: true),
+              child: Padding(
+                padding: const EdgeInsets.symmetric(horizontal: 8),
+                child: Text(
+                  _searchBlocked
+                      ? '需要验证 · ↓ 开始'
+                      : feed.filteredPage
+                      ? '暂无新内容 · ↓ 继续'
+                      : '加载失败 · ↓ 重试',
+                  style: TextStyle(color: accent, fontSize: 13),
+                ),
+              ),
+            ),
+          if (feed.busy && feed.items.isNotEmpty ||
+              opening && ModalRoute.of(context)!.isCurrent)
             SizedBox.square(
               dimension: 16,
               child: CircularProgressIndicator(color: accent, strokeWidth: 2),
@@ -1427,9 +1666,8 @@ class _TvHomeState extends State<TvHome> {
               ),
             ),
           const SizedBox(width: 14),
-          Text(
-            '${now.hour.toString().padLeft(2, '0')}:${now.minute.toString().padLeft(2, '0')}',
-            style: const TextStyle(
+          const TvSystemClock(
+            style: TextStyle(
               fontSize: 18,
               fontWeight: FontWeight.w600,
               fontFeatures: [FontFeature.tabularFigures()],
@@ -1496,12 +1734,7 @@ class _TvHomeState extends State<TvHome> {
                 flex: 4,
                 child: Center(
                   child: GestureDetector(
-                    onTap: () {
-                      _selectChannel(i, enter: true);
-                      if (ch == Channel.search && keyword.isNotEmpty) {
-                        _returnToSearch();
-                      }
-                    },
+                    onTap: () => _activateRail(i),
                     behavior: HitTestBehavior.opaque,
                     child: Row(
                       children: [
@@ -1511,8 +1744,10 @@ class _TvHomeState extends State<TvHome> {
                           height: 42,
                           width: open ? 158 : 43,
                           decoration: BoxDecoration(
-                            color: rail != i
-                                ? Colors.transparent
+                            color: _highlight != i
+                                ? rail == i
+                                      ? accent.withValues(alpha: .15)
+                                      : Colors.transparent
                                 : open
                                 ? accent
                                 : accent.withValues(alpha: .16),
@@ -1530,7 +1765,7 @@ class _TvHomeState extends State<TvHome> {
                                   child: Icon(
                                     ch.icon,
                                     size: 23,
-                                    color: rail == i
+                                    color: _highlight == i
                                         ? (open ? ink : tvLabelAccent(context))
                                         : TvLook.hint,
                                   ),
@@ -1541,7 +1776,7 @@ class _TvHomeState extends State<TvHome> {
                                   style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w600,
-                                    color: rail == i && open
+                                    color: _highlight == i && open
                                         ? ink
                                         : TvLook.text,
                                   ),
@@ -1576,19 +1811,28 @@ class _TvHomeState extends State<TvHome> {
           mainAxisSize: MainAxisSize.min,
           children: [
             Icon(
-              locked ? Icons.qr_code_rounded : Icons.video_library_outlined,
+              locked
+                  ? Icons.qr_code_rounded
+                  : _noListMatches
+                  ? Icons.search_off_rounded
+                  : Icons.video_library_outlined,
               size: 58,
-              color: soft,
+              color: TvLook.hint,
             ),
             const SizedBox(height: 17),
             Text(
               locked
                   ? '登录后查看${labels[tab]}'
+                  : _noListMatches
+                  ? '没有找到匹配的内容，按返回键清除搜索'
+                  : feed.filteredPage
+                  ? '这几页没有匹配的内容'
                   : feed.error ??
                         (channel == Channel.home && tab == 0
                             ? '没有匹配的推荐，请刷新或检查推荐流设置'
                             : '这里暂时没有内容'),
-              style: const TextStyle(color: soft, fontSize: 17),
+              textAlign: TextAlign.center,
+              style: TextStyle(color: TvLook.hint, fontSize: 17),
             ),
             const SizedBox(height: 22),
             TvButton(
@@ -1596,6 +1840,12 @@ class _TvHomeState extends State<TvHome> {
                   ? '登录'
                   : words && feed.error == null
                   ? '输入关键词'
+                  : _noListMatches
+                  ? '重新搜索'
+                  : _searchBlocked
+                  ? '开始验证'
+                  : feed.filteredPage
+                  ? '继续加载'
                   : '重新加载',
               focused: area == _Area.content,
               onTap: () {
@@ -1634,6 +1884,8 @@ class _TvHomeState extends State<TvHome> {
                           height: height,
                           child: _Showcase(
                             item: feed.items[slide],
+                            moreHold: _moreHold,
+                            detailsFirst: _detailsFirst(feed.items[slide]),
                             count: count,
                             slide: slide,
                             focused: area == _Area.content && onFeature,
@@ -1677,10 +1929,10 @@ class _TvHomeState extends State<TvHome> {
                               Text(
                                 onFeature
                                     ? '左右切换精选    ·    下键浏览视频'
-                                    : '长按确认查看更多操作',
-                                style: const TextStyle(
+                                    : '$_moreHold查看更多操作',
+                                style: TextStyle(
                                   fontSize: 13,
-                                  color: soft,
+                                  color: TvLook.hint,
                                 ),
                               ),
                             ],
@@ -1761,7 +2013,7 @@ class _TvHomeState extends State<TvHome> {
                             previous: i == feed.previousStart,
                             focused: focused,
                             portrait: posters,
-                            lines: count > 0 && cell < columns ? fit.lines : 2,
+                            lines: onFeature && cell < columns ? fit.lines : 2,
                           ),
                   );
                 },
@@ -1774,16 +2026,70 @@ class _TvHomeState extends State<TvHome> {
   }
 }
 
+/// A clipped label indicates more tabs. Fade just that edge, including after
+/// a resize caused by the library hint, and never fade the outermost tab.
+class _TabViewport extends StatelessWidget {
+  const _TabViewport({
+    required this.controller,
+    required this.onResize,
+    required this.child,
+  });
+  final ScrollController controller;
+  final VoidCallback onResize;
+  final Widget child;
+
+  @override
+  Widget build(BuildContext context) =>
+      NotificationListener<ScrollMetricsNotification>(
+        onNotification: (event) {
+          if (event.depth == 0 && event.metrics.axis == Axis.horizontal) {
+            onResize();
+          }
+          return false;
+        },
+        child: RepaintBoundary(
+          child: ListenableBuilder(
+            listenable: controller,
+            child: child,
+            builder: (_, tabs) => ShaderMask(
+              blendMode: BlendMode.dstIn,
+              shaderCallback: (rect) {
+                final pos = controller.hasClients ? controller.position : null;
+                final ready = pos != null && pos.hasContentDimensions;
+                final fade = math.min(.18, 36 / math.max(1, rect.width));
+                return LinearGradient(
+                  colors: [
+                    ready && pos.extentBefore > 1
+                        ? Colors.transparent
+                        : Colors.white,
+                    Colors.white,
+                    Colors.white,
+                    ready && pos.extentAfter > 1
+                        ? Colors.transparent
+                        : Colors.white,
+                  ],
+                  stops: [0, fade, 1 - fade, 1],
+                ).createShader(rect);
+              },
+              child: tabs,
+            ),
+          ),
+        ),
+      );
+}
+
 class _NavigationTab extends StatelessWidget {
   const _NavigationTab(
     this.label, {
     required this.active,
+    required this.maxWidth,
     required this.focus,
     required this.search,
     required this.compact,
     required this.onTap,
   });
   final String label;
+  final double maxWidth;
   final bool active, focus, search, compact;
   final VoidCallback onTap;
   @override
@@ -1797,6 +2103,7 @@ class _NavigationTab extends StatelessWidget {
           color: focus ? accent : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
         ),
+        constraints: BoxConstraints(maxWidth: maxWidth),
         padding: EdgeInsets.symmetric(horizontal: compact ? 9 : 13),
         height: 40,
         child: Stack(
@@ -1808,23 +2115,27 @@ class _NavigationTab extends StatelessWidget {
                 if (search) ...[
                   Icon(
                     Icons.search_rounded,
-                    color: focus ? ink : soft,
+                    color: focus ? ink : TvLook.hint,
                     size: 20,
                   ),
                   const SizedBox(width: 6),
                 ],
-                Text(
-                  label,
-                  style: TextStyle(
-                    fontSize: 17,
-                    fontWeight: active || focus
-                        ? FontWeight.w800
-                        : FontWeight.w500,
-                    color: focus
-                        ? ink
-                        : active
-                        ? TvLook.text
-                        : TvLook.hint,
+                Flexible(
+                  child: Text(
+                    label,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: active || focus
+                          ? FontWeight.w800
+                          : FontWeight.w500,
+                      color: focus
+                          ? ink
+                          : active
+                          ? TvLook.text
+                          : TvLook.hint,
+                    ),
                   ),
                 ),
               ],
@@ -1863,7 +2174,10 @@ class _Card extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
-    final duration = item.duration ?? 0;
+    final focusColor = focused ? tvLabelAccent(context) : TvLook.text;
+    final duration = item.durationLabel;
+    final watched = tvHistoryStamp(item.viewedAt);
+    final metric = watched ?? item.views;
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1876,7 +2190,7 @@ class _Card extends StatelessWidget {
               borderRadius: BorderRadius.circular(13),
               border: Border.all(
                 width: 3,
-                color: focused ? accent : Colors.transparent,
+                color: focused ? focusColor : Colors.transparent,
               ),
             ),
             child: ClipRRect(
@@ -1930,7 +2244,7 @@ class _Card extends StatelessWidget {
                         right: 8,
                         child: Container(
                           decoration: BoxDecoration(
-                            color: item.room != null
+                            color: item.room != null && item.badge != '未开播'
                                 ? const Color(0xffdc355e)
                                 : const Color(0xaa000000),
                             borderRadius: BorderRadius.circular(5),
@@ -1942,10 +2256,13 @@ class _Card extends StatelessWidget {
                           child: Text(
                             previous
                                 ? '上次看到这里'
-                                : item.room != null
+                                : item.room != null && item.badge != '未开播'
                                 ? '● 直播'
                                 : item.badge!,
-                            style: const TextStyle(fontSize: 11),
+                            style: const TextStyle(
+                              fontSize: 11,
+                              color: Colors.white,
+                            ),
                           ),
                         ),
                       ),
@@ -1955,39 +2272,57 @@ class _Card extends StatelessWidget {
                       right: 10,
                       child: Row(
                         children: [
-                          if (item.views != null) ...[
+                          if (metric != null && metric.isNotEmpty) ...[
                             Icon(
-                              item.room == null
+                              watched != null
+                                  ? Icons.history_rounded
+                                  : item.room == null
                                   ? Icons.smart_display_outlined
                                   : Icons.people_outline_rounded,
                               size: 14,
                               color: Colors.white,
                             ),
                             const SizedBox(width: 4),
-                            Text(
-                              item.views!,
-                              style: const TextStyle(fontSize: 12),
+                            Expanded(
+                              child: Text(
+                                metric,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: const TextStyle(
+                                  fontSize: 12,
+                                  color: Colors.white,
+                                ),
+                              ),
                             ),
-                          ],
-                          const Spacer(),
-                          if (duration > 0)
-                            Text(
-                              DurationUtils.formatDuration(duration),
-                              style: const TextStyle(fontSize: 12),
+                          ] else
+                            const Spacer(),
+                          if (duration.isNotEmpty)
+                            ConstrainedBox(
+                              constraints: BoxConstraints(
+                                maxWidth: watched != null ? 135 : 156,
+                              ),
+                              child: FittedBox(
+                                fit: BoxFit.scaleDown,
+                                child: Text(
+                                  duration,
+                                  maxLines: 1,
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Colors.white,
+                                  ),
+                                ),
+                              ),
                             ),
                         ],
                       ),
                     ),
-                    if (duration > 0 && (item.progress ?? 0) > 0)
+                    if (item.progressRatio > 0)
                       Positioned(
                         left: 0,
                         right: 0,
                         bottom: 0,
                         child: LinearProgressIndicator(
-                          value: math.min(
-                            1.0,
-                            item.progress! / (duration * 1000),
-                          ),
+                          value: item.progressRatio,
                           color: accent,
                           backgroundColor: Colors.black38,
                           minHeight: 4,
@@ -2007,7 +2342,7 @@ class _Card extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             style: TextStyle(
               fontSize: 15.3,
-              color: focused && !TvLook.light ? accent : TvLook.text,
+              color: focusColor,
               height: 1.23,
               fontWeight: FontWeight.w600,
             ),
@@ -2017,82 +2352,4 @@ class _Card extends StatelessWidget {
       ],
     );
   }
-}
-
-class _SearchInput extends StatefulWidget {
-  const _SearchInput(this.word);
-  final String word;
-  @override
-  State<_SearchInput> createState() => _SearchInputState();
-}
-
-class _SearchInputState extends State<_SearchInput> {
-  late final text = TextEditingController(text: widget.word);
-  Timer? debounce;
-  List<String> words = const [];
-  int generation = 0;
-  void suggest(String raw) {
-    debounce?.cancel();
-    final id = ++generation, word = raw.trim();
-    setState(() => words = const []);
-    if (word.isEmpty || !Pref.searchSuggestion) return;
-    debounce = Timer(const Duration(milliseconds: 270), () async {
-      try {
-        final list = (await SearchHttp.searchSuggest(term: word)).data.tag;
-        if (mounted && id == generation) {
-          setState(
-            () => words = {
-              for (final v in list ?? [])
-                if ((v.term ?? '').isNotEmpty) v.term! as String,
-            }.take(5).toList(),
-          );
-        }
-      } catch (_) {}
-    });
-  }
-
-  @override
-  void dispose() {
-    debounce?.cancel();
-    text.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => AlertDialog(
-    contentPadding: const EdgeInsets.all(18),
-    content: SizedBox(
-      width: 425,
-      child: SingleChildScrollView(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          crossAxisAlignment: CrossAxisAlignment.stretch,
-          children: [
-            TextField(
-              onChanged: suggest,
-              autofocus: true,
-              controller: text,
-              textInputAction: TextInputAction.search,
-              onSubmitted: (v) => Navigator.pop(context, v),
-              decoration: InputDecoration(
-                hintText: '输入关键词或 BV 号',
-                suffixIcon: IconButton(
-                  onPressed: () => Navigator.pop(context, text.text),
-                  icon: const Icon(Icons.search),
-                ),
-              ),
-            ),
-            for (final word in words)
-              TextButton(
-                onPressed: () => Navigator.pop(context, word),
-                child: Align(
-                  alignment: Alignment.centerLeft,
-                  child: Text(word, overflow: TextOverflow.ellipsis),
-                ),
-              ),
-          ],
-        ),
-      ),
-    ),
-  );
 }

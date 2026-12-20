@@ -16,6 +16,7 @@ extension _Inspection on TvPlayerState {
   }
 
   Future<void> _relations(PgcIntroController ctr) async {
+    final source = (video!.bvid, video!.cid.value);
     final shows = ctr.pgcItem.seasons ?? [];
     if (shows.length < 2) {
       SmartDialog.showToast('暂无关联系列');
@@ -27,25 +28,33 @@ extension _Inspection on TvPlayerState {
     ]);
     if (!mounted ||
         i == null ||
+        !_activeVideo(source) ||
         shows[i].seasonId == null ||
         shows[i].seasonId == ctr.seasonId) {
       return;
     }
     if (playing) await player.pause();
-    if (mounted) await PageUtils.viewPgc(seasonId: shows[i].seasonId);
+    if (_activeVideo(source)) {
+      await PageUtils.viewPgc(
+        seasonId: shows[i].seasonId,
+        current: () => _activeVideo(source),
+      );
+    }
   }
 
   Future<void> _triple(CommonIntroController ctr) async {
-    final id = (video!.bvid, video!.cid.value), owner = Accounts.main.mid;
+    final id = (video!.bvid, video!.cid.value), owner = Accounts.mainSession;
     bool complete() => ctr.hasCoin && ctr.hasLike.value && ctr.hasFav.value;
     if (complete()) {
       SmartDialog.showToast('已三连');
       return;
     }
-    if (await _panel('三连会点赞、投币和收藏，最多消耗 2 枚硬币', ['取消', '确认三连']) != 1 ||
+    final maxCoins = ctr.copyright == 2 ? 1 : 2;
+    if (await _panel('三连会点赞、投币和收藏，最多消耗 $maxCoins 枚硬币', ['取消', '确认三连']) != 1 ||
         !mounted ||
         !_activeVideo(id) ||
-        owner != Accounts.main.mid) {
+        owner != Accounts.mainSession ||
+        !ctr.interactionKnown) {
       return;
     }
     if (ctr is PgcIntroController) {
@@ -53,7 +62,9 @@ extension _Inspection on TvPlayerState {
     } else if (ctr is UgcIntroController) {
       await ctr.actionTriple();
     }
-    if (mounted && _activeVideo(id) && complete()) _celebrate(true);
+    if (_activeVideo(id) && owner == Accounts.mainSession && complete()) {
+      _celebrate(true);
+    }
   }
 
   void _celebrate(bool triple) {
@@ -115,37 +126,58 @@ extension _Inspection on TvPlayerState {
   Future<void> _subscribe(UgcIntroController ctr) => tvGuard(() async {
     final info = ctr.videoDetail.value,
         id = info.seasonId!,
-        owner = Accounts.main.mid;
+        owner = Accounts.main.mid,
+        session = Accounts.mainSession;
     if (!Accounts.main.isLogin) {
       SmartDialog.showToast('请先登录');
       return;
     }
-    final fav =
-        (await VideoHttp.videoRelation(bvid: ctr.bvid)).data.seasonFav ?? false;
-    if (!mounted || intro != ctr) return;
+    final source = (video!.bvid, video!.cid.value);
+    bool current() =>
+        _activeVideo(source) &&
+        session == Accounts.mainSession &&
+        ctr.videoDetail.value.seasonId == id;
+    final fav = (await VideoHttp.videoRelation(bvid: ctr.bvid))
+        .dataOrNull
+        ?.seasonFav;
+    if (!mounted || !current()) return;
+    if (fav == null) {
+      SmartDialog.showToast('无法确认合集订阅状态，请稍后重试');
+      return;
+    }
     if (await tvWrite(
       context,
       fav ? '取消订阅' : '订阅合集',
       info.ugcSeason?.title ?? info.title ?? _title,
       () => FavHttp.seasonFav(isFav: fav, seasonId: id),
       owner: owner,
+      current: current,
     )) {
       ctr.seasonFavState[id] = !fav;
     }
   });
   Future<void> _liveRules() => tvGuard(() async {
-    final owner = Accounts.main.mid, room = live!;
+    final owner = Accounts.main.mid,
+        session = Accounts.mainSession,
+        room = live!;
+    final id = room.roomId;
+    bool current() =>
+        mounted &&
+        room == live &&
+        room.roomId == id &&
+        session == Accounts.mainSession &&
+        Accounts.main.isLogin;
     if (!Accounts.main.isLogin) {
       SmartDialog.showToast('请先登录');
       return;
     }
-    while (mounted && live == room && Accounts.main.mid == owner) {
+    while (current()) {
       final shield = (await LiveHttp.getLiveInfoByUser(room.roomId))
           .data
           .shieldInfo;
       final words = shield?.keywordList ?? [],
           users = shield?.shieldUserList ?? [];
-      if (!mounted || room != live) return;
+      if (!mounted || !current()) return;
       room.updateBlockRules(words, users.map((e) => e.uid));
       final i = await _panel('直播弹幕屏蔽', [
         '添加关键词',
@@ -153,7 +185,7 @@ extension _Inspection on TvPlayerState {
         for (final key in words) '移除关键词    $key',
         for (final v in users) '取消屏蔽    ${v.uname} · ${v.uid}',
       ]);
-      if (i == null || !mounted || room != live) return;
+      if (i == null || !mounted || !current()) return;
       final add = i < 2, keyword = i == 0 || i >= 2 && i < words.length + 2;
       final value = add
           ? await tvInput(
@@ -167,7 +199,8 @@ extension _Inspection on TvPlayerState {
           : keyword
           ? words[i - 2]
           : users[i - 2 - words.length].uid.toString();
-      if (!mounted || value == null || room != live) continue;
+      if (!mounted || !current()) return;
+      if (value == null) continue;
       await tvWrite(
         context,
         add ? '添加直播屏蔽' : '移除直播屏蔽',
@@ -178,10 +211,11 @@ extension _Inspection on TvPlayerState {
                   : LiveHttp.delShieldKeyword(keyword: value))
             : LiveHttp.liveShieldUser(
                 uid: value,
-                roomid: room.roomId,
+                roomid: id,
                 type: add ? 1 : 0,
               ),
         owner: owner,
+        current: current,
       );
     }
   });
@@ -194,9 +228,19 @@ extension _Inspection on TvPlayerState {
       if (ctr != null) '${ctr.bvid}    CID ${ctr.cid.value}',
       if (live != null) '直播间    ${live!.roomId}',
       '',
-      '分辨率    ${width ?? "—"} × ${height ?? "—"}',
-      '画质    ${ctr?.currentVideoQa.value?.shortDesc ?? live?.currentQn.value?.desc ?? "默认"}',
-      if (ctr != null && player.dataStatus.value == .loaded) ...[
+      if (width != null && height != null && width > 0 && height > 0)
+        '分辨率    $width × $height',
+      if (ctr != null && ctr.isFileSource) ...[
+        '来源    离线缓存    ${(ctr.entry.totalBytes / 1048576).toStringAsFixed(1)} MB',
+        '画质    ${ctr.entry.qualityPithyDescription}',
+        if (ctr.entry.audioQuality case final quality?)
+          '音质    ${AudioQuality.fromCode(quality).desc}',
+        '播放速度    ${player.playbackSpeed} ×',
+      ] else
+        '画质    ${ctr?.currentVideoQa.value?.shortDesc ?? live?.currentQn.value?.desc ?? "默认"}',
+      if (ctr != null &&
+          !ctr.isFileSource &&
+          player.dataStatus.value == .loaded) ...[
         '视频编码    ${ctr.firstVideo.codecs ?? "—"}',
         '帧率    ${ctr.firstVideo.frameRate ?? "—"}',
         if ((ctr.firstVideo.bandWidth ?? 0) > 0)
@@ -205,8 +249,12 @@ extension _Inspection on TvPlayerState {
         '播放速度    ${player.playbackSpeed} ×',
       ],
       ..._metrics(),
+      if (player.videoPlayerController case TvMedia3(decoderRetried: true))
+        '本次播放遇到解码异常，已自动重试一次。',
+      if (player.videoPlayerController case TvMedia3(avcCompatibility: true))
+        '本机 AVC 软解易花屏，已用兼容硬解。若仍异常，可在音视频设置中选择「mpv · 兼容软解」。',
       if (player.videoPlayerController is NativePlayer)
-        '硬解模式    ${Pref.enableHA ? Pref.hardwareDecoding : "关闭"}',
+        '硬解模式    ${player.hwdec ?? "关闭"}',
       if (data != null)
         '已缓冲至    ${DurationUtils.formatDuration(data.buffer.inSeconds)}',
     ];
@@ -215,12 +263,13 @@ extension _Inspection on TvPlayerState {
 
   Future<void> _online() => tvGuard(() async {
     final v = video!;
+    final id = (v.bvid, v.cid.value);
     final r = await VideoHttp.onlineTotal(
       bvid: v.bvid,
       aid: v.aid,
       cid: v.cid.value,
     );
-    if (!mounted) return;
+    if (!_activeVideo(id)) return;
     if (r.isSuccess) {
       await _read('在线人数', '${r.data} 人正在观看\n\n$_title');
     } else {
@@ -287,6 +336,11 @@ extension _Inspection on TvPlayerState {
   });
   Future<void> _dmList() => tvGuard(() async {
     final id = (video!.bvid, video!.cid.value);
+    final segments = player.danmakuSegments;
+    if (segments == null || segments.cid != id.$2 || player.cid != id.$2) {
+      SmartDialog.showToast('请待视频载入后再打开弹幕列表');
+      return;
+    }
     final count = ((player.durationInMilliseconds + 359999) ~/ 360000).clamp(
       1,
       10000,
@@ -301,40 +355,59 @@ extension _Inspection on TvPlayerState {
         if (i == null || !_activeVideo(id)) return;
         current = i;
       }
-      final result = await DmGrpc.dmSegMobile(
-        cid: id.$2,
-        segmentIndex: current + 1,
-      );
-      if (!_activeVideo(id)) return;
-      if (!result.isSuccess) {
-        await result.toast();
+      final result = await segments.load(current, manual: true);
+      if (!_activeVideo(id) || !identical(segments, player.danmakuSegments)) {
         return;
       }
-      final rows =
-          result.data.elems
-              .where(
-                (e) =>
-                    e.content.isNotEmpty &&
-                    e.mode <= 6 &&
-                    (!tvPref('tv.followShield', true) ||
-                        e.midHash == player.midHash ||
-                        !player.filters.remove(e)),
-              )
-              .toList()
-            ..sort((a, b) => a.progress.compareTo(b.progress));
+      if (result == null) {
+        SmartDialog.showToast(
+          video!.isFileSource ? '本集未缓存弹幕，可在离线缓存中更新' : '弹幕加载失败，请重试',
+        );
+        return;
+      }
+      final rows = result.rows.where((e) => e.mode <= 6).toList()
+        ..sort((a, b) => a.progress.compareTo(b.progress));
       if (rows.isEmpty) {
         SmartDialog.showToast('此时段暂无弹幕');
         if (count == 1) return;
         continue;
       }
-      final near = rows.indexWhere(
-        (r) => r.progress >= player.position.value * 1000,
+      final now = player.positionInMilliseconds;
+      final near = rows.indexWhere((r) => r.progress >= now);
+      final highlight = tvPref('tv.highLike', true);
+      final jumps = <TvChoiceJump>[];
+      if (rows.length > 30) {
+        // Many popular clips have thousands of messages per minute. Index
+        // non-empty ten-second groups and expand only the visible labels.
+        for (int start = 0; start < rows.length;) {
+          final group = rows[start].progress ~/ 10000;
+          int end = start + 1;
+          while (end < rows.length && rows[end].progress ~/ 10000 == group) {
+            end++;
+          }
+          jumps.add((
+            index: start,
+            title:
+                '${DurationUtils.formatDuration(group * 10)}    ·    ${end - start} 条弹幕',
+          ));
+          start = end;
+        }
+      }
+      final i = await _indexedPanel(
+        '弹幕列表 · 确认跳转',
+        rows.length,
+        (index) {
+          final e = rows[index];
+          return '${DurationUtils.formatDuration(e.progress ~/ 1000)}   ${tvDanmakuText(e.content, e.attr, highlight)}';
+        },
+        initial: near < 0 ? rows.length - 1 : near,
+        jumps: jumps,
       );
-      final i = await _panel('弹幕列表 · 确认跳转', [
-        for (final e in rows)
-          '${DurationUtils.formatDuration(e.progress ~/ 1000)}   ${tvDanmakuText(e.content, e.attr, tvPref('tv.highLike', true))}',
-      ], initial: near < 0 ? rows.length - 1 : near);
-      if (!_activeVideo(id)) return;
+      if (!_activeVideo(id) ||
+          !identical(segments, player.danmakuSegments) ||
+          player.cid != id.$2) {
+        return;
+      }
       if (i != null) {
         await player.seekTo(Duration(milliseconds: rows[i].progress));
         if (mounted) _show();

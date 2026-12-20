@@ -1,21 +1,26 @@
 import 'dart:convert';
 import 'dart:math' as math;
 
-import 'package:PiliPlus/pages/tv/tv_actions.dart';
-
 import 'package:PiliPlus/grpc/bilibili/app/im/v1.pb.dart' as im;
+import 'package:PiliPlus/grpc/bilibili/im/type.pb.dart' show Msg, MsgType;
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart'
     show ReplyInfo;
 import 'package:PiliPlus/grpc/im.dart';
 import 'package:PiliPlus/http/msg.dart';
+import 'package:PiliPlus/pages/tv/article.dart';
 import 'package:PiliPlus/pages/tv/block_settings.dart';
 import 'package:PiliPlus/pages/tv/comment_service.dart';
 import 'package:PiliPlus/pages/tv/comments.dart';
+import 'package:PiliPlus/pages/tv/emotes.dart';
+import 'package:PiliPlus/pages/tv/im_content.dart';
 import 'package:PiliPlus/pages/tv/people.dart';
+import 'package:PiliPlus/pages/tv/pictures.dart';
+import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/pages/tv/shelf.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:fixnum/fixnum.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
@@ -35,28 +40,22 @@ enum TvInbox {
   final String label;
 }
 
-String _date(int? seconds) => seconds == null || seconds <= 0
-    ? ''
-    : DateTime.fromMillisecondsSinceEpoch(seconds * 1000)
-          .toString()
-          .substring(0, 16);
-
 ShelfEntry _notice(
   String title,
   String? content,
   int? time,
   int? mid, {
+  int? id,
   String? image,
   String? link,
 }) {
-  final bvid = IdUtils.bvRegex.firstMatch(link ?? '')?.group(0);
-  final aid = IdUtils.avRegex.firstMatch(link ?? '')?.group(1);
-  final video = bvid ?? (aid == null ? null : IdUtils.av2bv(int.parse(aid)));
+  final video = IdUtils.videoLink(link);
   return ShelfEntry(
     title,
-    image: image,
+    id: id,
+    image: tvMessageImage(image),
     avatar: true,
-    info: '${_date(time)}  ${content ?? ''}',
+    info: '${tvMessageDate(time)}  ${content ?? ''}',
     body: content ?? '',
     actions: {
       if (mid != null && mid > 0) '查看主页': (ctx) => openTvMember(ctx, mid),
@@ -66,6 +65,8 @@ ShelfEntry _notice(
 }
 
 Future<void> openTvInbox(BuildContext context, TvInbox box) {
+  final state = TvShelfController();
+  final owner = Accounts.main;
   int? cursor, time;
   PbMap<int, im.Offset>? offsets;
   bool advance(int? id, int? t, bool? end) {
@@ -79,8 +80,12 @@ Future<void> openTvInbox(BuildContext context, TvInbox box) {
     context,
     TvShelf(
       title: box.label,
+      controller: state,
       icon: Icons.mail_outline,
       load: (page) async {
+        if (!owner.isLogin || !identical(owner, Accounts.main)) {
+          throw StateError('账号已切换');
+        }
         if (page == 1) {
           cursor = null;
           time = null;
@@ -104,6 +109,7 @@ Future<void> openTvInbox(BuildContext context, TvInbox box) {
                     ].whereType<String>().join('\n\n'),
                     m.replyTime,
                     m.user?.mid,
+                    id: m.id,
                     image: m.user?.avatar,
                     link: m.item?.nativeUri,
                   ),
@@ -127,6 +133,7 @@ Future<void> openTvInbox(BuildContext context, TvInbox box) {
                     m.item?.sourceContent,
                     m.atTime,
                     m.user?.mid,
+                    id: m.id,
                     image: m.user?.avatar,
                     link: m.item?.nativeUri,
                   ),
@@ -156,6 +163,7 @@ Future<void> openTvInbox(BuildContext context, TvInbox box) {
                     m.item?.title,
                     m.likeTime,
                     m.users?.firstOrNull?.mid,
+                    id: m.id,
                     image: m.users?.firstOrNull?.avatar,
                     link: m.item?.nativeUri,
                   ),
@@ -167,107 +175,213 @@ Future<void> openTvInbox(BuildContext context, TvInbox box) {
               for (final m in list)
                 ShelfEntry(
                   m.title ?? '系统通知',
+                  id: m.id,
                   info: m.timeAt ?? '',
                   body: m.content ?? '',
                 ),
             ], more: advance(list.lastOrNull?.cursor, null, list.length < 20));
           case TvInbox.chats:
             final data = (await ImGrpc.sessionMain(offset: offsets)).data;
+            if (!identical(owner, Accounts.main)) throw StateError('账号已切换');
+            final more =
+                data.paginationParams.hasMore &&
+                _hasNextOffset(offsets, data.paginationParams.offsets);
             offsets = data.paginationParams.offsets;
             return ShelfBatch([
               for (final session in data.sessions)
-                if (session.id.hasPrivateId()) _session(session),
-            ], more: data.paginationParams.hasMore);
+                if (session.id.hasPrivateId() &&
+                    session.id.privateId.talkerUid > Int64.ZERO)
+                  _session(session, state),
+            ], more: more);
         }
       },
     ),
   );
 }
 
-String _message(String raw) {
-  try {
-    final content = jsonDecode(raw);
-    if (content is Map) {
-      for (final key in ['content', 'text', 'title', 'description']) {
-        if (content[key] is String) return content[key] as String;
-      }
-      if (content['url'] != null) return '[图片或附件]';
-    }
-  } catch (_) {}
-  return '[暂不支持的消息类型]';
+bool _hasNextOffset(
+  PbMap<int, im.Offset>? previous,
+  PbMap<int, im.Offset> next,
+) {
+  if (next.isEmpty) return false;
+  if (previous == null || previous.length != next.length) return true;
+  return next.entries.any((e) {
+    final before = previous[e.key];
+    return before == null ||
+        before.normalOffset != e.value.normalOffset ||
+        before.topOffset != e.value.topOffset;
+  });
 }
 
-Future<void> _conversation(BuildContext context, int uid, String name) {
+Future<void> _conversation(
+  BuildContext context,
+  int uid,
+  String name, {
+  required VoidCallback onChanged,
+}) {
   Int64? end;
+  final owner = Accounts.main;
+  bool valid() => owner.isLogin && identical(owner, Accounts.main);
+  final state = TvShelfController();
+  var emotes = <String, TvEmote>{};
+  final withdrawn = <Int64>{};
+  ShelfEntry row(Msg message) {
+    final mine = message.senderUid.toInt() == owner.mid;
+    final hidden =
+        message.msgStatus == 1 ||
+        message.sysCancel ||
+        withdrawn.contains(message.msgKey);
+    final content = TvMessage.parse(
+      message.msgType,
+      message.content,
+      withdrawn: hidden,
+    );
+    final text = content.text;
+    final id = message.msgKey != Int64.ZERO
+        ? message.msgKey
+        : ('seq', message.msgSeqno);
+    final sender = mine ? '我' : name;
+    final subtitle = '$sender    ${tvMessageDate(message.timestamp.toInt())}';
+    final pictures = content.photo;
+    final related = <String, ShelfAction>{
+      if (pictures != null) '查看图片': (ctx) => showTvPictures(ctx, [pictures]),
+      if (content.bvid case final bv?)
+        '播放视频': (ctx) =>
+            playTvVideo(ctx, bv, title: text, cover: content.cover),
+      if (content.article case final cv?)
+        '查看专栏': (ctx) => openTvArticle(ctx, cv, text, null),
+      if (content.live case final room?)
+        '查看直播': (ctx) async => PageUtils.toLiveRoom(room),
+      if (content.ep case final ep?)
+        '播放番剧': (ctx) => PageUtils.viewPgc(
+          epId: ep,
+          current: () => ctx.mounted && ModalRoute.isCurrentOf(ctx) == true,
+        ),
+    };
+    return ShelfEntry(
+      text,
+      id: id,
+      info: subtitle,
+      body: text,
+      image: pictures ?? content.cover,
+      emotes: emotes,
+      verb: related.keys.firstOrNull ?? '阅读',
+      open:
+          related.values.firstOrNull ??
+          (ctx) => readOnTv(ctx, subtitle, text, emotes: emotes),
+      actions: {
+        ...related,
+        if (related.isNotEmpty)
+          '查看消息': (ctx) => readOnTv(ctx, subtitle, text, emotes: emotes),
+        if (mine && !hidden && message.msgKey != Int64.ZERO)
+          '撤回私信': (ctx) async {
+            if (!valid()) return;
+            final done = await tvWrite(
+              ctx,
+              '撤回私信',
+              '发给 $name\n$text',
+              () => ImGrpc.sendMsg(
+                senderUid: owner.mid,
+                receiverId: uid,
+                content: message.msgKey.toString(),
+                msgType: .EN_MSG_TYPE_DRAW_BACK,
+              ),
+              owner: owner.mid,
+            );
+            if (!done || !valid()) return;
+            withdrawn.add(message.msgKey);
+            state.replace(id, row(message));
+            onChanged();
+          },
+      },
+    );
+  }
+
   return openShelf(
     context,
     TvShelf(
       title: name,
       icon: Icons.forum_outlined,
+      controller: state,
       tools: {
-        '聊天设置': (ctx) => _chatSettings(ctx, uid, name),
+        '聊天设置': (ctx) => _chatSettings(ctx, uid, name, onChanged: onChanged),
         '发送文字私信': (ctx) async {
-          final mid = Accounts.main.mid;
-          final value = await tvInput(ctx, '发送给 $name', maxLength: 500);
-          if (value == null || value.trim().isEmpty || !ctx.mounted) return;
-          if (await chooseTv(ctx, '向 $name 发送私信？', ['取消', '确认发送']) != 1 ||
-              Accounts.main.mid != mid) {
+          if (!valid()) return;
+          var draft = '';
+          while (valid()) {
+            if (!ctx.mounted) return;
+            final value = await tvInput(
+              ctx,
+              '发送给 $name',
+              initial: draft,
+              maxLength: 500,
+              validate: (s) => s.isEmpty ? '请输入消息内容' : null,
+            );
+            if (value == null || !ctx.mounted || !valid()) return;
+            draft = value;
+            if (!await tvConfirm(
+              ctx,
+              '向 $name 发送私信？',
+              value,
+              accept: '确认发送',
+              note: 'UID $uid',
+            )) {
+              continue;
+            }
+            if (!ctx.mounted || !valid()) return;
+            if (await tvResult(
+                  () => ImGrpc.sendMsg(
+                    senderUid: owner.mid,
+                    receiverId: uid,
+                    content: jsonEncode({'content': value}),
+                  ),
+                  done: '已发送',
+                ) &&
+                valid()) {
+              onChanged();
+              await state.refresh(first: true);
+            }
             return;
           }
-          final res = await ImGrpc.sendMsg(
-            senderUid: mid,
-            receiverId: uid,
-            content: jsonEncode({'content': value}),
-          );
-          if (!res.isSuccess) {
-            await res.toast();
-            return;
-          }
-          SmartDialog.showToast('已发送，刷新列表可查看');
         },
         '查看主页': (ctx) => openTvMember(ctx, uid),
       },
       load: (page) async {
-        if (page == 1) end = null;
+        if (!valid()) throw StateError('账号已切换');
+        final before = page == 1 ? null : end;
         final data = (await ImGrpc.syncFetchSessionMsgs(
           talkerId: uid,
-          beginSeqno: end == null ? null : Int64.ZERO,
-          endSeqno: end,
+          beginSeqno: before == null ? null : Int64.ZERO,
+          endSeqno: before,
         )).data;
+        if (!valid()) throw StateError('账号已切换');
+        if (page == 1) emotes = <String, TvEmote>{};
+        for (final emotion in data.eInfos) {
+          if (emotion.text.isEmpty) continue;
+          final emote = TvEmote(emotion.text, [
+            tvMessageImage(emotion.gifUrl),
+            tvMessageImage(emotion.url),
+          ], large: emotion.size > 1);
+          if (emote.sources.isNotEmpty) emotes[emotion.text] = emote;
+        }
+        for (final m in data.messages) {
+          if (m.msgType == MsgType.EN_MSG_TYPE_DRAW_BACK.value) {
+            final key = int.tryParse(m.content);
+            if (key != null && key != 0) withdrawn.add(Int64(key));
+          }
+        }
+        final entries = [
+          for (final m in data.messages)
+            if (m.msgType != MsgType.EN_MSG_TYPE_DRAW_BACK.value) row(m),
+        ];
         end = data.messages.lastOrNull?.msgSeqno;
         return ShelfBatch(
-          [
-            for (final m in data.messages)
-              ShelfEntry(
-                m.msgStatus == 1 ? '已撤回消息' : _message(m.content),
-                info:
-                    '${m.senderUid.toInt() == uid ? name : '我'}    ${_date(m.timestamp.toInt())}',
-                body: m.msgStatus == 1 ? '已撤回消息' : _message(m.content),
-                actions: {
-                  if (m.senderUid.toInt() == Accounts.main.mid &&
-                      m.msgStatus != 1)
-                    '撤回私信': (ctx) async {
-                      final owner = m.senderUid.toInt();
-                      if (await tvWrite(
-                        ctx,
-                        '撤回私信',
-                        '发给 $name\n${_message(m.content)}',
-                        () => ImGrpc.sendMsg(
-                          senderUid: owner,
-                          receiverId: uid,
-                          content: m.msgKey.toString(),
-                          msgType: .EN_MSG_TYPE_DRAW_BACK,
-                        ),
-                        owner: owner,
-                      )) {
-                        m.msgStatus = 1;
-                        SmartDialog.showToast('已撤回，请刷新列表');
-                      }
-                    },
-                },
-              ),
-          ],
-          more: data.hasMore != 0,
+          entries,
+          more:
+              data.hasMore != 0 &&
+              end != null &&
+              end != Int64.ZERO &&
+              end != before,
           summary: '最新消息在前     菜单键可发送文字私信',
         );
       },
@@ -304,7 +418,9 @@ ShelfEntry _reply(ReplyInfo info) {
   final item = TvDiscussion.saved(info);
   return ShelfEntry(
     item.text,
-    info: '${_date(info.ctime.toInt())}    ${item.root == 0 ? '评论' : '回复'}',
+    id: info.id.toString(),
+    info:
+        '${tvMessageDate(info.ctime.toInt())}    ${item.root == 0 ? '评论' : '回复'}',
     body: item.text,
     emotes: item.emotes,
     actions: {
@@ -328,7 +444,9 @@ ShelfEntry _reply(ReplyInfo info) {
         context: ctx,
         builder: (_) => TvComments(discussion: discussion),
       ),
-      if (discussion.type == 1)
+      if (discussion.type == 1 &&
+          discussion.oid > 0 &&
+          discussion.oid < IdUtils.MAX_AID)
         '播放相关视频': (ctx) => playTvVideo(ctx, IdUtils.av2bv(discussion.oid)),
     },
   );

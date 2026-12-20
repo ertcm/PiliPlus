@@ -14,7 +14,7 @@ import 'package:PiliPlus/models/common/video/base_quality.dart';
 import 'package:PiliPlus/models/model_owner.dart';
 import 'package:PiliPlus/models_new/live/live_danmaku/danmaku_msg.dart';
 import 'package:PiliPlus/models_new/live/live_danmaku/live_emote.dart';
-import 'package:PiliPlus/models_new/live/live_dm_info/data.dart';
+import 'package:PiliPlus/pages/live_room/live_trace_session.dart';
 import 'package:PiliPlus/models_new/live/live_info_by_user/medal.dart';
 import 'package:PiliPlus/models_new/live/live_medal_wall/uinfo_medal.dart';
 import 'package:PiliPlus/models_new/live/live_room_info_h5/data.dart';
@@ -29,7 +29,6 @@ import 'package:PiliPlus/pages/live_room/send_danmaku/view.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
-import 'package:PiliPlus/services/logger.dart' show logger;
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/tcp/live.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -45,6 +44,7 @@ import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/num_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/pages/tv/playback_logic.dart' show TvLiveRecovery;
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_key.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -97,7 +97,9 @@ class LiveRoomController extends GetxController
   final plPlayerController = PlPlayerController.getInstance(isLive: true);
 
   void startService({bool startTrace = true, bool startDM = true}) {
-    _startLiveTimeTimer();
+    if (!_visibleRoom) return;
+    if (!PlatformUtils.isTV) _startLiveTimeTimer();
+    if (!_gotRules) _fetchBlockRules();
     if (startTrace) _startLiveTraceTimer();
     if (startDM) startLiveMsgStream();
   }
@@ -111,23 +113,44 @@ class LiveRoomController extends GetxController
   @override
   void onInit() {
     super.onInit();
-    Future.wait(
-      [queryLiveUrl(autoFullScreenFlag: true), queryLiveInfoH5()],
-    ).whenComplete(_initLiveTraceIfNeeded);
+    queryLiveUrl(autoFullScreenFlag: true);
+    queryLiveInfoH5();
     if (heartbeat.isLogin && !Pref.historyPause) {
-      VideoHttp.roomEntryAction(roomId: roomId);
+      VideoHttp.roomEntryAction(roomId: roomId).ignore();
     }
+  }
+
+  final _recovery = TvLiveRecovery();
+  bool _recover(int request) {
+    // The backend can signal both EOF and error for a single stream.
+    if (isClosed || tvCovered || request != _urlRequest) return true;
+    if (!_recovery.take(visible: _visibleRoom && plPlayerController.visible)) {
+      return false;
+    }
+    stopService();
+    danmakuController?.clear();
+    onlineCount.value = null;
+    plPlayerController.dataStatus.value = .loading;
+    // Resolve playback intent when the lookup finishes. The user may have
+    // paused since EOF while the new live edge was being fetched.
+    queryLiveUrl(autoplay: null);
+    return true;
   }
 
   Future<void>? playerInit({
     bool autoplay = true,
     bool autoFullScreenFlag = false,
   }) {
-    if (videoUrl == null) {
+    if (videoUrl == null || isClosed || tvCovered) {
       return null;
     }
+    final request = _urlRequest;
     return plPlayerController.setDataSource(
       NetworkSource(videoSource: videoUrl!, audioSource: null),
+      stillWanted: () => !tvCovered && !isClosed && _urlRequest == request,
+      liveRecovery: PlatformUtils.isTV
+          ? (session: _recovery, interrupt: () => _recover(request))
+          : null,
       isLive: true,
       autoplay: autoplay,
       isVertical: isVertical.value,
@@ -135,20 +158,76 @@ class LiveRoomController extends GetxController
     );
   }
 
-  Future<void> queryLiveUrl({bool autoFullScreenFlag = false}) async {
-    currentQn.value ??= .fromCode(
-      await ConnectivityUtils.isWiFi
-          ? Pref.liveQuality
-          : Pref.liveQualityCellular,
-    );
+  int _urlRequest = 0;
+  void coverTvPlayer() {
+    tvCovered = true;
+    stopService();
+    _stopSizeSub();
+    _urlRequest++;
+  }
+
+  // Only reuse an idle, paused stream when another route has not taken the
+  // shared player. For a playing room, reconnect at the current live edge.
+  Future<void> restoreTvPlayer({required bool reuse}) async {
+    if (isClosed || tvCovered) return;
+    final play = isPlaying ?? true;
+    if (!play && reuse && videoUrl != null) {
+      isLoaded.value = true;
+      _startSizeSub();
+      return;
+    }
+    plPlayerController.dataStatus.value = .loading;
+    await queryLiveUrl(autoplay: play);
+  }
+
+  // Null keeps the latest user intent when a format or quality lookup completes.
+  Future<void> queryLiveUrl({
+    bool autoFullScreenFlag = false,
+    bool? autoplay = true,
+  }) async {
+    if (isClosed || tvCovered) return;
+    final request = ++_urlRequest;
+    if (request > 1 && roomInfoH5.value == null) queryLiveInfoH5();
+    try {
+      await _queryUrl(request, autoplay);
+    } catch (_) {
+      if (isClosed || request != _urlRequest) return;
+      if (!PlatformUtils.isTV) rethrow;
+      plPlayerController.tvLoadFailed('直播线路不可用，请重新加载或切换画质');
+    }
+  }
+
+  Future<void> _queryUrl(int request, bool? autoplay) async {
+    if (currentQn.value == null) {
+      final wifi = await ConnectivityUtils.isWiFi;
+      if (isClosed || request != _urlRequest) return;
+      currentQn.value ??= .fromCode(
+        wifi ? Pref.liveQuality : Pref.liveQualityCellular,
+      );
+    }
     final res = await LiveHttp.liveRoomInfo(
       roomId: roomId,
       qn: currentQn.value!.code,
       onlyAudio: plPlayerController.onlyPlayAudio.value,
     );
+    if (isClosed || request != _urlRequest) return;
     if (res case Success(:final response)) {
       if (response.liveStatus != 1) {
-        _showDialog('当前直播间未开播');
+        if (PlatformUtils.isTV) {
+          videoUrl = null;
+          isLoaded.value = false;
+          stopService();
+          _stopSizeSub();
+          danmakuController?.clear();
+          onlineCount.value = watchedShow.value = null;
+          if (plPlayerController.playerStatus.isPlaying) {
+            plPlayerController.pause();
+          }
+        }
+        _showDialog(switch (response.liveStatus) {
+          0 || 2 => _recovery.hasPlayed ? '直播已结束' : '当前直播间未开播',
+          _ => '未能确认直播状态，请重新加载',
+        });
         return;
       }
       final playurl = response.playurlInfo?.playurl;
@@ -167,23 +246,41 @@ class LiveRoomController extends GetxController
 
       // live time
       liveTime.value = response.liveTime;
-      _startLiveTimeTimer();
+      if (!PlatformUtils.isTV) _startLiveTimeTimer();
 
       isVertical.value = response.isPortrait ?? false;
       stream = playurl.stream;
+      if (PlatformUtils.isTV) {
+        // Remove empty branches before indexing nested protocol/format/codec lists.
+        for (final group in stream) {
+          for (final format in group.format) {
+            format.codec.removeWhere(
+              (c) => c.baseUrl.isEmpty || c.urlInfo.isEmpty,
+            );
+          }
+          group.format.removeWhere((format) => format.codec.isEmpty);
+        }
+        stream.removeWhere((group) => group.format.isEmpty);
+        if (stream.isEmpty) {
+          _showDialog('暂无可用直播线路');
+          return;
+        }
+      }
       _initStreamIndex();
-      await Future.wait([
-        ?initLiveUrl(
-          streamIndex: streamIndex,
-          formatIndex: formatIndex,
-          codecIndex: codecIndex,
-          liveUrlIndex: liveUrlIndex,
-        ),
-        if (!isLoaded.value && isMainLogin) _fetchBlockRules(),
-      ]);
-      isLoaded.value = true;
+      _fetchBlockRules();
+      await initLiveUrl(
+        autoplay: autoplay ?? plPlayerController.tvPlayAfterChange,
+        streamIndex: streamIndex,
+        formatIndex: formatIndex,
+        codecIndex: codecIndex,
+        liveUrlIndex: liveUrlIndex,
+      );
+      if (!isClosed && request == _urlRequest) {
+        isLoaded.value = true;
+        _startTraceIfReady();
+      }
     } else {
-      _showDialog(res.toString());
+      _showDialog(PlatformUtils.isTV ? '直播地址获取失败，请检查网络后重试' : res.toString());
     }
   }
 
@@ -244,6 +341,7 @@ class LiveRoomController extends GetxController
   }
 
   Future<void>? initLiveUrl({
+    bool autoplay = true,
     int streamIndex = 0,
     int formatIndex = 0,
     int codecIndex = 0,
@@ -264,22 +362,48 @@ class LiveRoomController extends GetxController
     // 以服务端返回的码率为准
     currentQn.value = item.currentQn;
     videoUrl = VideoUtils.getLiveCdnUrl(item, index: liveUrlIndex);
-    return playerInit()?.whenComplete(_startSizeSub);
+    final request = _urlRequest;
+    return playerInit(autoplay: autoplay)?.whenComplete(() {
+      if (!isClosed && !tvCovered && request == _urlRequest) _startSizeSub();
+    });
   }
 
+  bool _queryingInfo = false;
   Future<void> queryLiveInfoH5() async {
-    final res = await LiveHttp.liveRoomInfoH5(roomId: roomId);
-    if (res case Success(:final response)) {
-      roomInfoH5.value = response;
-      title.value = response.roomInfo?.title ?? '';
-      watchedShow.value = response.watchedShow?.textLarge;
-      videoPlayerServiceHandler?.onVideoDetailChange(response, roomId, heroTag);
-    } else {
-      res.toast();
+    if (_queryingInfo || isClosed || tvCovered) return;
+    _queryingInfo = true;
+    try {
+      final res = await LiveHttp.liveRoomInfoH5(roomId: roomId);
+      if (isClosed) return;
+      if (res case Success(:final response)) {
+        roomInfoH5.value = response;
+        title.value = response.roomInfo?.title ?? '';
+        if (!_recovery.hasPlayed || videoUrl != null) {
+          watchedShow.value = response.watchedShow?.textLarge;
+        }
+        if (!tvCovered) {
+          videoPlayerServiceHandler?.onVideoDetailChange(
+            response,
+            roomId,
+            heroTag,
+          );
+        }
+        _startTraceIfReady();
+      } else if (!PlatformUtils.isTV) {
+        res.toast();
+      }
+    } catch (_) {
+      // A missing title or viewer count must not interrupt playback.
+    } finally {
+      _queryingInfo = false;
     }
   }
 
   void _showDialog(String title) {
+    if (PlatformUtils.isTV) {
+      plPlayerController.tvLoadFailed(title);
+      return;
+    }
     showDialog(
       context: Get.context!,
       builder: (_) => AlertDialog(
@@ -320,7 +444,7 @@ class LiveRoomController extends GetxController
       return null;
     }
     currentQn.value = qn;
-    return queryLiveUrl();
+    return queryLiveUrl(autoplay: PlatformUtils.isTV ? null : true);
   }
 
   void toastNotLogin() {

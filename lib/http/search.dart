@@ -1,5 +1,6 @@
 import 'package:PiliPlus/http/api.dart';
 import 'package:PiliPlus/pages/tv/verification.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
@@ -59,8 +60,12 @@ abstract final class SearchHttp {
     int? pubBegin,
     int? pubEnd,
     String? gaiaVtoken,
+    Object? verificationScope,
     required ValueChanged<String> onSuccess,
   }) async {
+    final verification = PlatformUtils.isTV
+        ? TvVerification.search(verificationScope ?? Object(), onSuccess)
+        : null;
     final params = await WbiSign.makSign({
       'search_type': searchType.name,
       'keyword': keyword,
@@ -93,15 +98,19 @@ abstract final class SearchHttp {
     );
     final resData = res.data;
     if (resData is Map) {
+      if (verification?.offer(resData['data']) == true) {
+        return const Error('需要风控验证，按确认进行验证');
+      }
       if (resData['code'] == 0) {
+        if (resData['data'] is! Map<String, dynamic>) {
+          return const Error('未取得搜索结果，请重试');
+        }
         final Map<String, dynamic> dataData = resData['data'];
         final vVoucher = dataData['v_voucher'];
         if (vVoucher != null) {
-          if (TvVerification.offer(dataData, playback: false)) {
-            return const Error('需要风控验证，按确认进行验证');
-          }
           return const Error('触发风控');
         }
+        verification?.resolved();
         try {
           return Success(
             switch (searchType) {
@@ -113,8 +122,8 @@ abstract final class SearchHttp {
               .article => SearchArticleData.fromJson(dataData),
             } as R,
           );
-        } catch (e, s) {
-          return Error('$e\n\n$s');
+        } catch (_) {
+          return const Error('搜索结果格式有误，请重试');
         }
       } else {
         return Error(resData['message'], code: resData['code']);

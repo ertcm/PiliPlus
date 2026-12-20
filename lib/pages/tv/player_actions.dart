@@ -5,7 +5,7 @@ extension _PlayerActions on TvPlayerState {
     if (finishEpisode) return '播完本集关闭';
     final when = sleepUntil;
     if (when == null) return '关闭';
-    return '${when.difference(DateTime.now()).inMinutes + 1} 分钟后';
+    return '${math.max(1, (when.difference(DateTime.now()).inSeconds + 59) ~/ 60)} 分钟后';
   }
 
   Future<void> _sleep() async {
@@ -31,8 +31,23 @@ extension _PlayerActions on TvPlayerState {
       sleepUntil = DateTime.now().add(delay);
       sleepTimer = Timer(delay, () {
         sleepUntil = null;
-        if (mounted && playing) {
-          player.pause();
+        if (!mounted || _leaving) return;
+        // Each page owns its timer. A nested video may now be using the
+        // shared player. Only change the covered route's resume intent.
+        final source = video;
+        final room = live;
+        if (source?.isClosed == true || room?.isClosed == true) return;
+        if (source?.tvCovered == true) {
+          source!.playerStatus = .paused;
+          return;
+        }
+        if (room?.tvCovered == true) {
+          room!.isPlaying = false;
+          return;
+        }
+        final wasActive = player.tvPlayAfterChange || player.processing;
+        unawaited(player.pauseForTvTimer());
+        if (wasActive && !failed && player.visible) {
           SmartDialog.showToast('定时关闭时间已到，已暂停播放');
         }
       });
@@ -49,12 +64,24 @@ extension _PlayerActions on TvPlayerState {
 
   Future<void> _audio() async {
     final ctr = video!;
-    final options = ctr.data.dash?.audio;
+    final id = (ctr.bvid, ctr.cid.value);
+    final data = ctr.data;
+    bool active() =>
+        _activeVideo(id) &&
+        ctr.ownsPlayer &&
+        identical(ctr.data, data) &&
+        !ctr.isQuerying;
+    final options = data.dash?.audio?.toList()
+      ?..sort(
+        (a, b) =>
+            AudioQuality.fromCode(b.id).rank
+                .compareTo(AudioQuality.fromCode(a.id).rank),
+      );
     if (options == null || options.isEmpty) return;
     final i = await _panel('音质', [
       for (final a in options) AudioQuality.fromCode(a.id).desc,
     ], initial: options.indexWhere((a) => a.id == ctr.currentAudioQa?.code));
-    if (!mounted || i == null || options[i].id == ctr.currentAudioQa?.code) {
+    if (i == null || !active() || options[i].id == ctr.currentAudioQa?.code) {
       return;
     }
     if (tvPref('tv.global', false)) {
@@ -63,7 +90,7 @@ extension _PlayerActions on TvPlayerState {
         SettingBoxKey.defaultAudioQaCellular: options[i].id,
       });
     }
-    if (!mounted || video != ctr) return;
+    if (!active()) return;
     player.cacheAudioQa = options[i].id;
     ctr
       ..currentAudioQa = AudioQuality.fromCode(options[i].id)
@@ -73,18 +100,23 @@ extension _PlayerActions on TvPlayerState {
 
   Future<void> _language() async {
     final ctr = video!;
-    final options =
-        ctr.languages.value?.where((l) => l.lang != null).toList() ?? [];
+    final id = (ctr.bvid, ctr.cid.value);
+    final languages = ctr.languages.value;
+    final options = languages?.where((l) => l.lang != null).toList() ?? [];
     final i = await _panel('翻译', [
       '关闭翻译',
       for (final l in options) l.title ?? l.lang!,
     ], initial: 1 + options.indexWhere((l) => l.lang == ctr.currLang.value));
-    if (mounted && i != null) {
+    if (i != null &&
+        _activeVideo(id) &&
+        identical(languages, ctr.languages.value) &&
+        ctr.ownsPlayer) {
       ctr.setLanguage(i == 0 ? '' : options[i - 1].lang!);
     }
   }
 
   Future<void> _chapters() async {
+    final source = (video!.bvid, video!.cid.value);
     final items = video!.viewPointList.toList();
     final selected = await _panel(
       '分段信息',
@@ -96,7 +128,7 @@ extension _PlayerActions on TvPlayerState {
         (it) => (it.from ?? 0) <= player.position.value,
       ),
     );
-    if (mounted && selected != null) {
+    if (_activeVideo(source) && selected != null) {
       await player.seekTo(Duration(seconds: items[selected].from ?? 0));
       if (mounted) _show();
     }
@@ -106,7 +138,7 @@ extension _PlayerActions on TvPlayerState {
     if (panelOpen) return;
     final target = ctr.getFavRidType;
     _hide();
-    panelOpen = true;
+    _panelWidth = tvChoicePanelWidth;
     try {
       await tvChooseVideoFolders(
         context,
@@ -120,12 +152,18 @@ extension _PlayerActions on TvPlayerState {
         },
       );
     } finally {
-      panelOpen = false;
+      _panelWidth = null;
       if (mounted) _show();
     }
   }
 
   Future<void> _coin(UgcIntroController ctr) async {
+    final target = ctr.interactionTarget;
+    final id = (video!.bvid, video!.cid.value);
+    bool active() =>
+        _activeVideo(id) &&
+        target == ctr.interactionTarget &&
+        ctr.interactionKnown;
     final remaining =
         (ctr.videoDetail.value.copyright == 2 ? 1 : 2) - ctr.coinNum.value;
     if (remaining <= 0) {
@@ -137,16 +175,16 @@ extension _PlayerActions on TvPlayerState {
       '投 1 枚硬币',
       if (remaining >= 2) '投 2 枚硬币',
     ]);
-    if (!mounted || i == null || i == 0) return;
+    if (!active() || i == null || i == 0) return;
     final confirm = await _panel('将消耗 $i 枚硬币，投币后无法撤回', [
       '取消',
       '确认投币',
       if (!ctr.hasLike.value) '投币并点赞',
     ]);
-    if (!mounted || confirm == null || confirm == 0) return;
+    if (!active() || confirm == null || confirm == 0) return;
     final before = ctr.coinNum.value;
     await ctr.onPayCoin(i, confirm == 2);
-    if (mounted && intro == ctr && ctr.coinNum.value > before) {
+    if (active() && intro == ctr && ctr.coinNum.value > before) {
       _celebrate(false);
     }
   }
@@ -159,7 +197,23 @@ extension _PlayerActions on TvPlayerState {
       _follow(streaming ? null : intro as UgcIntroController?);
 
   Future<void> _follow(UgcIntroController? ctr) async {
-    final account = Accounts.main.mid;
+    if (!mounted ||
+        _leaving ||
+        _followBusy ||
+        panelOpen ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    _followBusy = true;
+    try {
+      await _changeFollow(ctr);
+    } finally {
+      _followBusy = false;
+    }
+  }
+
+  Future<void> _changeFollow(UgcIntroController? ctr) async {
+    final account = Accounts.mainSession;
     if (!Accounts.main.isLogin) {
       SmartDialog.showToast('请先登录');
       return;
@@ -169,13 +223,26 @@ extension _PlayerActions on TvPlayerState {
       SmartDialog.showToast('无法关注该账号');
       return;
     }
+    final source = player.sourceRevision;
+    bool current() =>
+        mounted &&
+        !_leaving &&
+        !panelOpen &&
+        source == player.sourceRevision &&
+        account == Accounts.mainSession &&
+        ModalRoute.isCurrentOf(context) == true &&
+        (ctr?.videoDetail.value.owner?.mid ?? live?.ruid) == mid;
     final result = await UserHttp.userRelation(mid);
-    if (!mounted) return;
+    if (!current()) return;
     if (!result.isSuccess) {
       await result.toast();
       return;
     }
-    final attr = result.data.attribute ?? 0;
+    final attr = result.data.attribute;
+    if (!const {-10, 0, 1, 2, 6, 128}.contains(attr)) {
+      SmartDialog.showToast('暂时无法确认关注状态，请重试');
+      return;
+    }
     if (attr == 128) {
       SmartDialog.showToast('该用户在黑名单中');
       return;
@@ -183,9 +250,7 @@ extension _PlayerActions on TvPlayerState {
     final followed = attr != 0;
     final label = followed ? '取消关注' : '关注';
     if (await _panel(_authorName ?? 'UP 主', ['返回', '确认$label']) != 1 ||
-        !mounted ||
-        account != Accounts.main.mid ||
-        (ctr?.videoDetail.value.owner?.mid ?? live?.ruid) != mid) {
+        !current()) {
       return;
     }
     final res = await VideoHttp.relationMod(
@@ -195,7 +260,9 @@ extension _PlayerActions on TvPlayerState {
     );
     if (res.isSuccess) {
       SmartDialog.showToast('$label成功');
-      if (mounted) {
+      if (mounted &&
+          account == Accounts.mainSession &&
+          (ctr?.videoDetail.value.owner?.mid ?? live?.ruid) == mid) {
         ctr?.queryFollowStatus();
         if (streaming) liveFollow[mid] = !followed;
         _show();
@@ -214,20 +281,41 @@ extension _PlayerActions on TvPlayerState {
       SmartDialog.showToast('UP 主信息尚未加载');
       return;
     }
-    if (playing) await player.pause();
-    if (mounted) await openTvMember(context, mid);
+    if (_leaving || panelOpen || ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    final owner = Accounts.mainSession;
+    // Route observers capture playing / paused and detach the old view.
+    // Pausing here first would make an active video look manually paused.
+    final anchor = _captureControls();
+    await openTvMember(
+      context,
+      mid,
+      onRelation: (act) {
+        if (!mounted || owner != Accounts.mainSession || mid != _authorId) {
+          return;
+        }
+        if (streaming) {
+          liveFollow[mid] = act == 1;
+        } else if (ctr is UgcIntroController) {
+          ctr.queryFollowStatus();
+        }
+      },
+    );
+    if (!mounted || _leaving || mid != _authorId) return;
+    _restoreControls(anchor);
   }
 
   Future<void> _download() async {
     if (panelOpen) return;
     _hide();
-    panelOpen = true;
+    _panelWidth = tvChoicePanelWidth;
     try {
       if (playing) await player.pause();
       if (!mounted) return;
       await chooseTvDownload(context, video!);
     } finally {
-      panelOpen = false;
+      _panelWidth = null;
       if (mounted) _show();
     }
   }
@@ -239,9 +327,10 @@ extension _PlayerActions on TvPlayerState {
       return;
     }
     final cid = video?.cid.value, bvid = video?.bvid, room = live?.roomId;
+    final owner = Accounts.main;
     final at = player.positionInMilliseconds;
     _hide();
-    panelOpen = true;
+    _panelWidth = tvChoicePanelWidth;
     try {
       if (!streaming && playing) await player.pause();
       if (!mounted) return;
@@ -284,7 +373,13 @@ extension _PlayerActions on TvPlayerState {
               await chooseTv(context, '弹幕颜色', colorLabels, initial: color) ??
               color;
         } else {
-          if (video?.cid.value != cid || live?.roomId != room) return;
+          if (!mounted ||
+              !identical(owner, Accounts.main) ||
+              video?.cid.value != cid ||
+              video?.bvid != bvid ||
+              live?.roomId != room) {
+            return;
+          }
           final result = streaming
               ? await LiveHttp.sendLiveMsg(roomId: room!, msg: msg)
               : await DanmakuHttp.shootDanmaku(
@@ -305,7 +400,7 @@ extension _PlayerActions on TvPlayerState {
         }
       }
     } finally {
-      panelOpen = false;
+      _panelWidth = null;
       if (mounted) _show();
     }
   }

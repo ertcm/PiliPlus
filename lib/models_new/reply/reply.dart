@@ -1,3 +1,4 @@
+import 'package:PiliPlus/utils/parse_int.dart';
 import 'package:PiliPlus/models_new/reply/content.dart';
 import 'package:PiliPlus/models_new/reply/folder.dart';
 import 'package:PiliPlus/models_new/reply/member.dart';
@@ -76,37 +77,40 @@ class ReplyItemModel {
   });
 
   factory ReplyItemModel.fromJson(Map<String, dynamic> json) => ReplyItemModel(
-    rpid: json['rpid'] as int?,
-    oid: json['oid'] as int?,
-    type: json['type'] as int?,
-    mid: json['mid'] as int?,
-    root: json['root'] as int?,
-    parent: json['parent'] as int?,
-    dialog: json['dialog'] as int?,
-    count: json['count'] as int?,
-    rcount: json['rcount'] as int?,
-    state: json['state'] as int?,
-    fansgrade: json['fansgrade'] as int?,
-    attr: json['attr'] as int?,
-    ctime: json['ctime'] as int?,
-    midStr: json['mid_str'] as String?,
-    oidStr: json['oid_str'] as String?,
-    rpidStr: json['rpid_str'] as String?,
-    rootStr: json['root_str'] as String?,
-    parentStr: json['parent_str'] as String?,
-    dialogStr: json['dialog_str'] as String?,
-    like: json['like'] as int?,
-    action: json['action'] as int?,
+    rpid: safeToInt(json['rpid'] ?? json['rpid_str']),
+    oid: safeToInt(json['oid'] ?? json['oid_str']),
+    type: safeToInt(json['type']),
+    mid: safeToInt(json['mid'] ?? json['mid_str']),
+    root: safeToInt(json['root'] ?? json['root_str']),
+    parent: safeToInt(json['parent'] ?? json['parent_str']),
+    dialog: safeToInt(json['dialog'] ?? json['dialog_str']),
+    count: safeToInt(json['count']),
+    rcount: safeToInt(json['rcount']),
+    state: safeToInt(json['state']),
+    fansgrade: safeToInt(json['fansgrade']),
+    attr: safeToInt(json['attr']),
+    ctime: safeToInt(json['ctime']),
+    midStr: json['mid_str']?.toString(),
+    oidStr: json['oid_str']?.toString(),
+    rpidStr: json['rpid_str']?.toString(),
+    rootStr: json['root_str']?.toString(),
+    parentStr: json['parent_str']?.toString(),
+    dialogStr: json['dialog_str']?.toString(),
+    like: safeToInt(json['like']),
+    action: safeToInt(json['action']),
     member: json['member'] == null
         ? null
         : ReplyMember.fromJson(json['member'] as Map<String, dynamic>),
     content: json['content'] == null
         ? null
         : ReplyContent.fromJson(json['content'] as Map<String, dynamic>),
-    replies: (json['replies'] as List<dynamic>?)
-        ?.map((e) => ReplyItemModel.fromJson(e))
-        .toList(),
-    assist: json['assist'] as int?,
+    replies: json['replies'] is List
+        ? (json['replies'] as List)
+              .whereType<Map<String, dynamic>>()
+              .map(ReplyItemModel.fromJson)
+              .toList()
+        : null,
+    assist: safeToInt(json['assist']),
     upAction: json['up_action'] == null
         ? null
         : UpAction.fromJson(json['up_action'] as Map<String, dynamic>),
@@ -117,7 +121,7 @@ class ReplyItemModel {
     folder: json['folder'] == null
         ? null
         : ReplyFolder.fromJson(json['folder'] as Map<String, dynamic>),
-    dynamicId: json['dynamic_id'] as int?,
+    dynamicId: safeToInt(json['dynamic_id']),
     dynamicIdStr: json['dynamic_id_str'] as String?,
     noteCvidStr: json['note_cvid_str'] as String?,
     trackInfo: json['track_info'] as String?,

@@ -4,6 +4,7 @@ import 'dart:math' as math;
 import 'package:PiliPlus/pages/tv/comment_editor.dart';
 import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
+import 'package:PiliPlus/pages/tv/tv_filters.dart';
 import 'package:material_ui/material_ui.dart';
 
 typedef ShelfAction = Future<void> Function(BuildContext);
@@ -12,6 +13,8 @@ typedef ShelfLoader = Future<ShelfBatch> Function(int page);
 class ShelfEntry {
   const ShelfEntry(
     this.title, {
+    this.id,
+    this.localCover,
     this.info = '',
     this.body = '',
     this.image,
@@ -21,6 +24,10 @@ class ShelfEntry {
     this.avatar = false,
     this.emotes = const {},
   });
+
+  /// Stable identity when a refresh reorders tasks (for example on completion).
+  final Object? id;
+  final String? localCover;
   final String title, info, body, verb;
   final String? image;
   final bool avatar;
@@ -61,6 +68,20 @@ Future<void> readOnTv(
   ),
 );
 
+/// Write operations can update a single row without losing the open page,
+/// focus or loaded history. A dismissed page simply has no attached state.
+class TvShelfController {
+  _TvShelfState? _state;
+  void focus(Object id) => _state?._focusEntry(id);
+  void remove(Object id, {bool numbered = false, String? summary}) =>
+      _state?._edit(id, numbered: numbered, newSummary: summary);
+  void replace(Object id, ShelfEntry row, {bool top = false}) =>
+      _state?._edit(id, row: row, top: top);
+  Future<void> refresh({bool first = false}) async {
+    await _state?._load(reset: true, first: first);
+  }
+}
+
 /// Two-pane browser for collections, offline tasks and short messages.
 /// The list retains scroll position and focus when a player or sub-list closes.
 class TvShelf extends StatefulWidget {
@@ -72,14 +93,18 @@ class TvShelf extends StatefulWidget {
     this.empty = '这里还没有内容',
     this.tools = const {},
     this.refresh,
+    this.pollWhile,
     this.reload,
+    this.controller,
   });
+  final TvShelfController? controller;
   final Listenable? reload;
   final String title, empty;
   final IconData icon;
   final ShelfLoader load;
   final Map<String, ShelfAction> tools;
   final Duration? refresh;
+  final bool Function()? pollWhile;
   @override
   State<TvShelf> createState() => _TvShelfState();
 }
@@ -92,16 +117,98 @@ class _TvShelfState extends State<TvShelf> {
   bool busy = false, more = true, acting = false, header = false;
   String? heading, summary, error;
   Timer? timer;
+  bool _resetPending = false, _retryReset = false;
+  bool _menuOpen = false, _firstPending = false;
+  final _removed = <Object>{};
+
+  void _focusEntry(Object id) {
+    if (!mounted) return;
+    final row = items.indexWhere((item) => item.id == id);
+    if (row < 0 || (!header && row == index)) return;
+    setState(() {
+      index = row;
+      header = false;
+    });
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && items.isNotEmpty) revealRow(scroll, index, height);
+    });
+  }
+
+  int? _repeatPage;
+  void _edit(
+    Object id, {
+    ShelfEntry? row,
+    bool top = false,
+    bool numbered = false,
+    String? newSummary,
+  }) {
+    if (!mounted) return;
+    final at = items.indexWhere((entry) => entry.id == id);
+    if (at < 0 || row != null && row.id != id) return;
+    final focused = items[index].id;
+    setState(() {
+      items.removeAt(at);
+      if (row != null) {
+        items.insert(top ? 0 : at, row);
+      } else {
+        _removed.add(id);
+        if (newSummary != null) summary = newSummary;
+        // With numbered pages the next unseen user may now be the last
+        // item of the current page. Replay it, deduplicating by UID.
+        if (numbered && more && page > 0) _repeatPage = page;
+      }
+      final next = focused == null
+          ? -1
+          : items.indexWhere((e) => e.id == focused);
+      index = next >= 0 ? next : index.clamp(0, math.max(0, items.length - 1));
+    });
+    if (items.isEmpty && more) {
+      _load();
+    } else {
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (mounted && items.isNotEmpty) revealRow(scroll, index, height);
+      });
+    }
+  }
 
   @override
   void initState() {
     super.initState();
     widget.reload?.addListener(_reset);
+    widget.controller?._state = this;
     _load();
+  }
+
+  @override
+  void didUpdateWidget(TvShelf oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller) {
+      if (oldWidget.controller?._state == this) {
+        oldWidget.controller?._state = null;
+      }
+      widget.controller?._state = this;
+    }
+    if (oldWidget.reload != widget.reload) {
+      oldWidget.reload?.removeListener(_reset);
+      widget.reload?.addListener(_reset);
+    }
+    if (oldWidget.refresh != widget.refresh ||
+        oldWidget.pollWhile != widget.pollWhile) {
+      _setTimer();
+    }
+  }
+
+  void _setTimer() {
+    timer?.cancel();
+    if (widget.pollWhile?.call() == false) return;
     if (widget.refresh case final delay?) {
       timer = Timer.periodic(delay, (_) {
-        if (mounted && !acting && ModalRoute.of(context)?.isCurrent == true) {
-          _load(reset: true);
+        if (mounted &&
+            !busy &&
+            !acting &&
+            !_menuOpen &&
+            ModalRoute.isCurrentOf(context) == true) {
+          _load(reset: true, silent: true);
         }
       });
     }
@@ -111,40 +218,144 @@ class _TvShelfState extends State<TvShelf> {
   @override
   void dispose() {
     widget.reload?.removeListener(_reset);
+    if (widget.controller?._state == this) widget.controller?._state = null;
     timer?.cancel();
     scroll.dispose();
     super.dispose();
   }
 
-  Future<void> _load({bool reset = false}) async {
-    if (busy || (!reset && !more)) return;
-    setState(() {
-      busy = true;
-      error = null;
-    });
+  bool _unchanged(ShelfBatch batch) {
+    if (error != null ||
+        batch.entries.length != items.length ||
+        batch.heading != heading ||
+        batch.summary != summary) {
+      return false;
+    }
+    for (int i = 0; i < items.length; i++) {
+      final a = items[i], b = batch.entries[i];
+      if (a.id == null ||
+          a.id != b.id ||
+          a.avatar != b.avatar ||
+          a.emotes != b.emotes ||
+          a.title != b.title ||
+          a.image != b.image ||
+          a.localCover != b.localCover ||
+          a.info != b.info ||
+          a.body != b.body ||
+          a.verb != b.verb) {
+        return false;
+      }
+    }
+    return true;
+  }
+
+  Future<void> _load({
+    bool reset = false,
+    bool silent = false,
+    bool first = false,
+  }) async {
+    // A failed sort/filter change may leave the old rows visible. Never
+    // append a page from the new sort to that old list.
+    reset = reset || _retryReset;
+    if (!mounted || (!reset && !more)) return;
+    if (busy) {
+      if (reset && !silent) {
+        _resetPending = true;
+        _firstPending = _firstPending || first;
+      }
+      return;
+    }
+    busy = true;
+    if (!silent) setState(() => error = null);
+    bool repaint = !silent;
     try {
-      final next = reset ? 1 : page + 1;
-      final batch = await widget.load(next);
-      if (!mounted) return;
+      if (reset) _removed.clear();
+      final repeat = _repeatPage;
+      var next = reset ? 1 : repeat ?? page + 1;
+      var batch = await widget.load(next);
+      if (!mounted || _resetPending) return;
+      final seen = <Object>{
+        if (!reset)
+          for (final item in items) ?item.id,
+      };
+      List<ShelfEntry> unique(ShelfBatch value) => [
+        for (final row in value.entries)
+          if (row.id == null || seen.add(row.id!) && !_removed.contains(row.id))
+            row,
+      ];
+      var additions = unique(batch);
+      var label = batch.heading;
+      var note = batch.summary;
+      for (var skip = 0; skip < 2 && additions.isEmpty && batch.more; skip++) {
+        if (!reset) page = next;
+        batch = await widget.load(++next);
+        if (!mounted || _resetPending) return;
+        additions = unique(batch);
+        label = batch.heading ?? label;
+        note = batch.summary ?? note;
+      }
+      if (_repeatPage == repeat) _repeatPage = null;
+      _retryReset = false;
+      final focusedId = first || items.isEmpty ? null : items[index].id;
+      repaint = repaint || !_unchanged(batch);
+      error = null;
       if (reset) items.clear();
       page = next;
-      items.addAll(batch.entries);
-      more = batch.more && batch.entries.isNotEmpty;
-      heading = batch.heading ?? heading;
-      summary = batch.summary ?? summary;
+      items.addAll(additions);
+      more = batch.more;
+      if (additions.isEmpty && more) {
+        error = items.isEmpty ? '本页没有内容，按确认继续' : '本页没有新内容，向下继续';
+      }
+      heading = label ?? (reset ? null : heading);
+      summary = note ?? (reset ? null : summary);
+      if (first) {
+        index = 0;
+        header = false;
+      }
+      if (reset && focusedId != null) {
+        final found = items.indexWhere((it) => it.id == focusedId);
+        if (found >= 0) index = found;
+      }
       index = index.clamp(0, math.max(0, items.length - 1));
-    } catch (_) {
-      error = '暂时无法加载，按确认重试';
+      if (reset && repaint && items.isNotEmpty) {
+        WidgetsBinding.instance.addPostFrameCallback((_) {
+          if (mounted) revealRow(scroll, index, height);
+        });
+      }
+    } catch (e) {
+      if (mounted) {
+        if (reset) _retryReset = true;
+        error = items.isEmpty
+            ? tvLoadMessage(e, fallback: '暂时无法加载')
+            : reset
+            ? '刷新失败，保留原列表。按菜单键可重新刷新'
+            : '加载下一页失败，向下重试';
+        repaint = true;
+      }
     } finally {
-      if (mounted) setState(() => busy = false);
+      busy = false;
+      if (mounted && repaint) setState(() {});
+      if (mounted && widget.refresh != null) _setTimer();
+      if (mounted && _resetPending) {
+        _resetPending = false;
+        final first = _firstPending;
+        _firstPending = false;
+        await _load(reset: true, first: first);
+      }
     }
   }
 
-  Future<void> _run(ShelfAction fn) async {
-    if (acting) return;
-    setState(() => acting = true);
+  Future<void> _run(ShelfAction fn, {bool refresh = true}) async {
+    if (acting || !mounted) return;
+    setState(() {
+      error = null;
+      acting = true;
+    });
     try {
       await fn(context);
+      if (mounted && refresh && widget.refresh != null) {
+        await _load(reset: true);
+      }
     } catch (_) {
       if (mounted) error = '操作未完成，请稍后重试';
     } finally {
@@ -152,21 +363,32 @@ class _TvShelfState extends State<TvShelf> {
     }
   }
 
-  Future<void> _menu() async {
+  Future<void> _menu({bool forRow = false}) async {
+    if (_menuOpen || acting || ModalRoute.isCurrentOf(context) != true) return;
+    final selected = items.isNotEmpty && !header ? items[index] : null;
+    // Keep every action reachable on remotes that have no Menu button.
+    // The shortcut determines which actions come first.
+    final row = selected?.actions ?? const <String, ShelfAction>{};
     final options = <String, ShelfAction>{
-      if (items.isNotEmpty && !header) ...items[index].actions,
+      if (forRow) ...row,
       ...widget.tools,
+      if (!forRow) ...row,
       '刷新列表': (_) => _load(reset: true),
     };
-    final which = await chooseTv(
-      context,
-      heading ?? widget.title,
-      options.keys.toList(),
-    );
+    _menuOpen = true;
+    final int? which;
+    try {
+      which = await chooseTv(
+        context,
+        forRow && row.isNotEmpty ? selected!.title : heading ?? widget.title,
+        options.keys.toList(),
+      );
+    } finally {
+      _menuOpen = false;
+    }
     if (!mounted || which == null) return;
     final action = options.values.elementAt(which);
-    await _run(action);
-    if (mounted && widget.refresh != null) _load(reset: true);
+    await _run(action, refresh: which != options.length - 1);
   }
 
   void _open() {
@@ -175,7 +397,7 @@ class _TvShelfState extends State<TvShelf> {
       return;
     }
     if (items.isEmpty) {
-      _load(reset: true);
+      _load(reset: page == 0 || !more);
       return;
     }
     final row = items[index];
@@ -195,7 +417,7 @@ class _TvShelfState extends State<TvShelf> {
       Navigator.of(context).pop();
       return;
     }
-    if (acting) return;
+    if (acting || _menuOpen) return;
     if (key == TvKey.menu) {
       _menu();
       return;
@@ -214,13 +436,13 @@ class _TvShelfState extends State<TvShelf> {
     }
     if (items.isEmpty) return;
     final jump = scroll.hasClients
-        ? (scroll.position.viewportDimension / height).floor()
+        ? math.max(1, (scroll.position.viewportDimension / height).floor())
         : 5;
     final delta = switch (key) {
       TvKey.up => -1,
       TvKey.down => 1,
-      TvKey.left => -jump,
-      TvKey.right => jump,
+      TvKey.left || TvKey.previous => -jump,
+      TvKey.right || TvKey.next => jump,
       _ => 0,
     };
     if (delta == 0) return;
@@ -232,10 +454,11 @@ class _TvShelfState extends State<TvShelf> {
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
+    final label = tvLabelAccent(context);
     final selected = items.isEmpty ? null : items[index];
     return Remote(
       onKey: _key,
-      onHold: acting ? null : _menu,
+      onHold: acting ? null : () => _menu(forRow: true),
       child: Material(
         color: TvLook.base,
         child: TvBackdrop(
@@ -246,7 +469,7 @@ class _TvShelfState extends State<TvShelf> {
                 children: [
                   Row(
                     children: [
-                      Icon(widget.icon, color: accent, size: 29),
+                      Icon(widget.icon, color: label, size: 29),
                       const SizedBox(width: 14),
                       Expanded(
                         child: Text(
@@ -298,7 +521,13 @@ class _TvShelfState extends State<TvShelf> {
                                   child: busy
                                       ? const CircularProgressIndicator()
                                       : TvButton(
-                                          error ?? widget.empty,
+                                          error != null
+                                              ? (page > 0 &&
+                                                        more &&
+                                                        !_retryReset
+                                                    ? '确认继续'
+                                                    : '按确认重试')
+                                              : widget.empty,
                                           focused: !header,
                                           onTap: _open,
                                         ),
@@ -312,6 +541,12 @@ class _TvShelfState extends State<TvShelf> {
                                     final focus = !header && i == index;
                                     return GestureDetector(
                                       onTap: () {
+                                        if (acting ||
+                                            _menuOpen ||
+                                            i >= items.length ||
+                                            items[i].id != row.id) {
+                                          return;
+                                        }
                                         setState(() {
                                           index = i;
                                           header = false;
@@ -347,7 +582,11 @@ class _TvShelfState extends State<TvShelf> {
                                                 child: SizedBox(
                                                   width: row.avatar ? 52 : 92,
                                                   height: 52,
-                                                  child: TvCover(row.image),
+                                                  child: TvCover(
+                                                    row.image,
+                                                    avatar: row.avatar,
+                                                    localPath: row.localCover,
+                                                  ),
                                                 ),
                                               )
                                             else
@@ -356,7 +595,7 @@ class _TvShelfState extends State<TvShelf> {
                                                 child: Text(
                                                   '${i + 1}',
                                                   style: TextStyle(
-                                                    color: focus ? ink : accent,
+                                                    color: focus ? ink : label,
                                                     fontWeight: FontWeight.w700,
                                                   ),
                                                 ),
@@ -442,17 +681,27 @@ class _TvShelfState extends State<TvShelf> {
                                         aspectRatio: selected.avatar
                                             ? 1
                                             : 16 / 9,
-                                        child: TvCover(selected.image),
+                                        child: TvCover(
+                                          selected.image,
+                                          avatar: selected.avatar,
+                                          localPath: selected.localCover,
+                                        ),
                                       ),
                                     ),
                                   ),
                                   const SizedBox(height: 14),
                                 ] else ...[
-                                  Icon(widget.icon, size: 36, color: accent),
+                                  Icon(widget.icon, size: 36, color: label),
                                   const SizedBox(height: 18),
                                 ],
                                 Text(
-                                  selected != null && selected.emotes.isNotEmpty
+                                  selected != null &&
+                                          selected.info.isNotEmpty &&
+                                          (selected.emotes.isNotEmpty ||
+                                              selected.body == selected.title ||
+                                              selected.body.startsWith(
+                                                '${selected.title}\n',
+                                              ))
                                       ? selected.info
                                       : selected?.title ?? widget.title,
                                   style: const TextStyle(
@@ -471,7 +720,11 @@ class _TvShelfState extends State<TvShelf> {
                                       : 3,
                                   child: TvEmoteText(
                                     selected == null
-                                        ? summary ?? widget.empty
+                                        ? (busy
+                                              ? '正在加载…'
+                                              : error ??
+                                                    summary ??
+                                                    widget.empty)
                                         : selected.body.isEmpty
                                         ? selected.info
                                         : selected.body,
@@ -488,10 +741,19 @@ class _TvShelfState extends State<TvShelf> {
                                   header
                                       ? '确认  打开操作菜单'
                                       : selected == null
-                                      ? '确认  刷新'
+                                      ? (busy
+                                            ? '返回  退出'
+                                            : error != null &&
+                                                  page > 0 &&
+                                                  more &&
+                                                  !_retryReset
+                                            ? '确认  继续'
+                                            : error == null
+                                            ? '确认  刷新'
+                                            : '确认  重试')
                                       : '确认  ${selected.verb}     长按  更多',
                                   style: TextStyle(
-                                    color: accent,
+                                    color: label,
                                     fontWeight: FontWeight.w600,
                                   ),
                                 ),
@@ -505,15 +767,21 @@ class _TvShelfState extends State<TvShelf> {
                   const SizedBox(height: 12),
                   Row(
                     children: [
-                      Text(
-                        error ?? '上下选择     左右翻页     菜单键 更多操作     返回 上一页',
-                        style: TextStyle(color: TvLook.hint, fontSize: 14),
+                      Expanded(
+                        child: Text(
+                          selected == null
+                              ? '菜单键 更多操作     返回 上一页'
+                              : error ??
+                                    '上下选择     左右翻页     菜单键 更多操作     返回 上一页',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(color: TvLook.hint, fontSize: 14),
+                        ),
                       ),
-                      const Spacer(),
                       if (selected != null)
                         Text(
                           '${index + 1} / ${items.length}${more ? ' +' : ''}',
-                          style: TextStyle(color: accent),
+                          style: TextStyle(color: label),
                         ),
                     ],
                   ),

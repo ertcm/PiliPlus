@@ -27,7 +27,9 @@ extension _PlayerQueue on TvPlayerState {
 
   bool _activeVideo((String, int) id) =>
       mounted &&
+      !_leaving &&
       !video!.isClosed &&
+      !video!.tvCovered &&
       id == (video!.bvid, video!.cid.value) &&
       ModalRoute.isCurrentOf(context) == true;
 
@@ -161,6 +163,8 @@ extension _PlayerQueue on TvPlayerState {
       } else if (!await _playQueueEntry(target)) {
         SmartDialog.showToast('视频不可用，请在播放列表中选择其他视频');
       }
+    } on TvQueuePageLimit {
+      if (mounted) SmartDialog.showToast('未找到可播放的视频，可再按下一集继续加载');
     } catch (_) {
       if (mounted) SmartDialog.showToast('播放列表加载失败，请重试');
     } finally {
@@ -183,6 +187,7 @@ extension _PlayerQueue on TvPlayerState {
           title: '播放列表 · ${list.title}',
           current: list.indexOf(source.bvid),
           reversed: list.reverse,
+          startsFirst: player.reverseFromFirst,
           more: list.hasMore,
           rows: [
             for (final item in list.entries)
@@ -198,7 +203,9 @@ extension _PlayerQueue on TvPlayerState {
       int? season,
     }) {
       if (items.isEmpty) return;
-      final current = season != null && ctr is UgcIntroController
+      final current = ctr is PgcIntroController && ctr.currentGroup != season
+          ? null
+          : season != null && ctr is UgcIntroController
           ? ctr.seasonCid
           : source.cid.value;
       groups.add((
@@ -207,16 +214,21 @@ extension _PlayerQueue on TvPlayerState {
         episodes: items,
         group: TvEpisodeGroup(
           title: title,
-          current: items.indexWhere((e) => e.cid == current),
+          current: current == null
+              ? -1
+              : items.indexWhere((e) => e.cid == current),
           reversed: reversed,
+          startsFirst: ctr is! PgcIntroController && player.reverseFromFirst,
           rows: [
             for (final e in items)
               (
                 title:
                     switch (e) {
                       Part() => e.part,
-                      pgc.EpisodeItem() =>
-                        e.showTitle ?? e.longTitle ?? e.title,
+                      pgc.EpisodeItem() => [
+                        if (e.badge?.trim().isNotEmpty == true) '[${e.badge}]',
+                        e.episodeLabel,
+                      ].join(' '),
                       _ => e.title,
                     } ??
                     '正片',
@@ -228,7 +240,14 @@ extension _PlayerQueue on TvPlayerState {
     }
 
     if (ctr is PgcIntroController) {
-      add('选集', ctr.episodes, pgcReversed);
+      for (final group in ctr.pgcItem.episodeGroups) {
+        add(
+          group.title,
+          group.items,
+          ctr.pgcItem.reversed(group.index),
+          season: group.index,
+        );
+      }
     } else {
       final info = ctr.videoDetail.value;
       if (info.hasParts) add('分P', info.pages!, info.isPageReversed);
@@ -251,12 +270,30 @@ extension _PlayerQueue on TvPlayerState {
     return groups;
   }
 
+  Future<bool> _selectEpisode(
+    CommonIntroController ctr,
+    _TvSection group,
+    BaseEpisodeItem episode,
+  ) async {
+    final ok = switch (ctr) {
+      PgcIntroController() => await ctr.onChangeEpisode(
+        episode,
+        episodeType: group.season == null ? .episode : .section,
+        group: group.season,
+      ),
+      UgcIntroController() => await ctr.onChangeEpisode(episode),
+      _ => false,
+    };
+    if (!ok && mounted) SmartDialog.showToast('该分集暂不可用，请选择其他分集');
+    return ok;
+  }
+
   Future<void> _episodeBrowser() async {
     if (switching || panelOpen) return;
     final id = (video!.bvid, video!.cid.value);
     int? focus, initial;
     _hide();
-    panelOpen = true;
+    _panelWidth = TvEpisodePanel.panelWidth;
     try {
       while (mounted) {
         final groups = _sections();
@@ -274,6 +311,39 @@ extension _PlayerQueue on TvPlayerState {
             [for (final e in groups) e.group],
             initial: initial!,
             focus: focus,
+            reorder: (i) {
+              final group = groups[i];
+              if (group.playlist) return null;
+              final ctr = intro;
+              if (!mounted ||
+                  _leaving ||
+                  video!.isClosed ||
+                  video!.tvCovered ||
+                  (video!.bvid, video!.cid.value) != id) {
+                return group.group;
+              }
+              if (ctr is PgcIntroController) {
+                // The 'start from first' option belongs to UGC parts and
+                // collections. Reordering a series must keep its current CID.
+                ctr.reverseEpisodes(group: group.season);
+              } else if (ctr is UgcIntroController &&
+                  !player.reverseFromFirst) {
+                widget.onReverse?.call(
+                  isSeason: group.season != null,
+                  sectionIndex: group.season,
+                );
+              } else {
+                return null;
+              }
+              final refreshed = _sections().elementAtOrNull(i);
+              if (refreshed == null ||
+                  refreshed.season != group.season ||
+                  refreshed.playlist) {
+                return group.group;
+              }
+              groups[i] = refreshed;
+              return refreshed.group;
+            },
           ),
         );
         if (result == null || !_activeVideo(id)) return;
@@ -282,7 +352,14 @@ extension _PlayerQueue on TvPlayerState {
         if (result.action == TvEpisodeAction.load) {
           focus = result.index;
           initial = result.group;
-          await queue!.fetchMore();
+          try {
+            await queue!.fetchMore();
+            if (_activeVideo(id)) _checkpoint();
+          } on TvQueuePageLimit {
+            if (mounted) SmartDialog.showToast('未找到可播放的视频，可继续加载');
+          } catch (_) {
+            if (mounted) SmartDialog.showToast('加载失败，按确认重试');
+          }
           if (!_activeVideo(id)) return;
           continue;
         }
@@ -290,20 +367,28 @@ extension _PlayerQueue on TvPlayerState {
           if (group.playlist) {
             final other = await queue!.flipped();
             if (!_activeVideo(id)) return;
-            if (await _playQueueEntry(other.entries.first)) {
+            final stay = !player.reverseFromFirst && other.indexOf(id.$1) >= 0;
+            if (!stay && !player.reverseFromFirst) {
+              if (!mounted ||
+                  !await tvConfirm(
+                    context,
+                    '切换播放顺序',
+                    '新顺序的第一页没有当前视频。要从“${other.entries.first.title}”开始播放吗？',
+                    accept: '从首集播放',
+                  ) ||
+                  !_activeVideo(id)) {
+                return;
+              }
+            }
+            if (stay || await _playQueueEntry(other.entries.first)) {
               queue = other;
               video!.args['tvPlaylist'] = other;
+              _checkpoint();
             } else {
               SmartDialog.showToast('无法切换播放顺序');
               return;
             }
-          } else if (ctr is PgcIntroController) {
-            ctr.reverseEpisodes();
-            pgcReversed = !pgcReversed;
-            if (player.reverseFromFirst && ctr.episodes.first.cid != id.$2) {
-              await ctr.onChangeEpisode(ctr.episodes.first);
-            }
-          } else {
+          } else if (ctr is UgcIntroController) {
             widget.onReverse?.call(
               isSeason: group.season != null,
               sectionIndex: group.season,
@@ -318,7 +403,7 @@ extension _PlayerQueue on TvPlayerState {
               SmartDialog.showToast('视频不可用，请选择其他条目');
             }
           } else {
-            ctr.onChangeEpisode(group.episodes[result.index]);
+            await _selectEpisode(ctr, group, group.episodes[result.index]);
           }
         }
         return;
@@ -326,7 +411,7 @@ extension _PlayerQueue on TvPlayerState {
     } catch (_) {
       if (mounted) SmartDialog.showToast('暂时无法加载选集，请稍后重试');
     } finally {
-      panelOpen = false;
+      _panelWidth = null;
       if (mounted) _show();
     }
   }

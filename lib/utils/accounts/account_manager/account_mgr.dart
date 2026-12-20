@@ -47,9 +47,19 @@ class AccountManager extends Interceptor {
   void onRequest(RequestOptions options, RequestInterceptorHandler handler) {
     final path = options.path;
 
+    if (!_trusted(options.uri) || _skipCookie(path)) {
+      return handler.next(options);
+    }
     final account = _bindRequestAccount(options);
-
-    if (account is NoAccount || _skipCookie(path)) return handler.next(options);
+    if (account is NoAccount) return handler.next(options);
+    if (account is LoginAccount && account.retired) {
+      return handler.reject(
+        DioException.requestCancelled(
+          requestOptions: options,
+          reason: '登录状态已变更',
+        ),
+      );
+    }
 
     if (!account.isLogin && path == Api.heartBeat) {
       return handler.reject(
@@ -58,7 +68,7 @@ class AccountManager extends Interceptor {
       );
     }
 
-    final isApp = path.startsWith(HttpString.appBaseUrl);
+    final isApp = options.uri.host == Uri.parse(HttpString.appBaseUrl).host;
 
     if (isApp && options.responseType == ResponseType.bytes) {
       options.headers.addAll(account.grpcHeaders);
@@ -87,18 +97,29 @@ class AccountManager extends Interceptor {
       account.cookieJar
           .loadForRequest(options.uri)
           .then((cookies) {
-            final previousCookies =
-                options.headers[HttpHeaders.cookieHeader] as String?;
-            final newCookies = getCookies([
-              ...?previousCookies
-                  ?.split(';')
-                  .where((e) => e.isNotEmpty)
-                  .map(Cookie.fromSetCookieValue),
-              ...cookies,
+            // A Dio retry reuses RequestOptions. Preserve only caller-supplied
+            // cookies, then read the jar again instead of appending to itself.
+            final original = options.extra.putIfAbsent(
+              '_callerCookie',
+              () => options.headers[HttpHeaders.cookieHeader],
+            );
+            final explicit = <Cookie>[
+              if (original is String)
+                for (final field in original.split(';'))
+                  if (field.trim().isNotEmpty)
+                    Cookie.fromSetCookieValue(field.trim()),
+            ];
+            final names = explicit.map((cookie) => cookie.name).toSet();
+            final merged = getCookies([
+              ...explicit,
+              for (final cookie in cookies)
+                if (!names.contains(cookie.name)) cookie,
             ]);
-            options.headers[HttpHeaders.cookieHeader] = newCookies.isNotEmpty
-                ? newCookies
-                : '';
+            if (merged.isEmpty) {
+              options.headers.remove(HttpHeaders.cookieHeader);
+            } else {
+              options.headers[HttpHeaders.cookieHeader] = merged;
+            }
             handler.next(options);
           })
           .catchError((Object e, StackTrace s) {
@@ -115,22 +136,15 @@ class AccountManager extends Interceptor {
   @override
   void onResponse(Response response, ResponseInterceptorHandler handler) {
     if (_boundRequestAccount(response.requestOptions) case final account?) {
-      final future = _saveCookies(
-        account,
-        response,
-      ).whenComplete(() => handler.next(response));
-      assert(() {
-        future.catchError(
-          (Object e, StackTrace s) {
-            throw DioException(
-              requestOptions: response.requestOptions,
-              error: e,
-              stackTrace: s,
-            );
-          },
-        );
-        return true;
-      }());
+      _saveCookies(account, response).then(
+        (_) => handler.next(response),
+        onError: (Object e, StackTrace _) {
+          // A cookie persistence problem does not turn a successful write into
+          // a failure, and must not leave an unhandled future in release mode.
+          if (kDebugMode) debugPrint('Cookie save failed: ${e.runtimeType}');
+          handler.next(response);
+        },
+      );
     } else {
       return handler.next(response);
     }
@@ -175,53 +189,62 @@ class AccountManager extends Interceptor {
       'biliimg.com',
       'site/getCoin',
     ];
-    String url = err.requestOptions.uri.toString();
+    if (err.type == DioExceptionType.cancel) return;
+    final uri = err.requestOptions.uri;
+    final url = uri.host + uri.path;
     if (kDebugMode && !tvNetworkDiagnosticBuild) {
-      debugPrint('🌹🌹ApiInterceptor: $url\n$err');
+      debugPrint(
+        'HTTP ${err.requestOptions.method} ${uri.host} ${err.type.name} ${err.response?.statusCode}',
+      );
     }
     if (skipShow.any(url.contains) ||
         (url.contains('skipSegments') && err.requestOptions.method == 'GET')) {
       // skip
     } else {
-      dioError(err).then(
-        (res) => SmartDialog.showToast(
-          tvNetworkDiagnosticBuild ? res : res + url,
-        ),
-      );
+      dioError(err).then(SmartDialog.showToast);
     }
   }
 
   static Future<void> _saveCookies(Account account, Response response) async {
+    if (account is LoginAccount && account.retired) return;
     final setCookies = response.headers[HttpHeaders.setCookieHeader];
     if (setCookies == null || setCookies.isEmpty) {
       return;
     }
-    final List<Cookie> cookies = setCookies
-        .map((str) => str.split(_setCookieReg))
-        .expand((cookie) => cookie)
-        .where((cookie) => cookie.isNotEmpty)
-        .map(Cookie.fromSetCookieValue)
-        .toList();
+    final cookies = <Cookie>[];
+    for (final header in setCookies) {
+      for (final value in header.split(_setCookieReg)) {
+        if (value.trim().isEmpty) continue;
+        try {
+          cookies.add(Cookie.fromSetCookieValue(value.trim()));
+        } on FormatException {
+          // A malformed optional cookie should not discard valid siblings.
+        }
+      }
+    }
+    if (cookies.isEmpty) return;
     final statusCode = response.statusCode ?? 0;
     final locations = response.headers[HttpHeaders.locationHeader] ?? const [];
     final isRedirectRequest = statusCode >= 300 && statusCode < 400;
     final originalUri = response.requestOptions.uri;
     final realUri = originalUri.resolveUri(response.realUri);
+    if (!_trusted(realUri)) return;
     await account.cookieJar.saveFromResponse(realUri, cookies);
     if (isRedirectRequest && locations.isNotEmpty) {
       final originalUri = response.realUri;
-      await Future.wait(
-        locations.map(
-          (location) => account.cookieJar.saveFromResponse(
-            // Resolves the location based on the current Uri.
-            originalUri.resolve(location),
-            cookies,
-          ),
-        ),
-      );
+      for (final location in locations) {
+        final destination = originalUri.resolve(location);
+        if (_trusted(destination) && destination.host == realUri.host) {
+          await account.cookieJar.saveFromResponse(destination, cookies);
+        }
+      }
     }
     await account.onChange();
   }
+
+  static bool _trusted(Uri uri) =>
+      uri.scheme == 'https' &&
+      (uri.host == 'bilibili.com' || uri.host.endsWith('.bilibili.com'));
 
   static bool _skipCookie(String path) {
     return path.startsWith(blockServer) ||
@@ -268,9 +291,11 @@ class AccountManager extends Interceptor {
 
   static Account? _boundRequestAccount(RequestOptions options) {
     final path = options.path;
-    final account = options.extra['account'] as Account;
-    if (account is NoAccount ||
-        path.startsWith(HttpString.appBaseUrl) ||
+    final account = options.extra['account'];
+    if (account is! Account ||
+        account is NoAccount ||
+        !_trusted(options.uri) ||
+        options.uri.host == Uri.parse(HttpString.appBaseUrl).host ||
         _skipCookie(path)) {
       return null;
     }
@@ -288,7 +313,8 @@ class AccountManager extends Interceptor {
             return '$page 请求失败（HTTP ${error.response?.statusCode ?? "-"}），请查看网络诊断';
           }
         }
-        return '服务器异常，请稍后重试！';
+        final status = error.response?.statusCode;
+        return status == null ? '服务器异常，请稍后重试' : '请求失败（HTTP $status），请稍后重试';
       case .cancel:
         return '请求已被取消，请重新请求';
       case .connectionError:
@@ -310,7 +336,7 @@ class AccountManager extends Interceptor {
         } catch (_) {
           desc = '';
         }
-        return '$desc网络异常 ${error.error}';
+        return '$desc网络异常，请检查网络后重试';
     }
   }
 }

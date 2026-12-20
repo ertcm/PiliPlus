@@ -526,6 +526,16 @@ abstract final class PageUtils {
     int? rootRpId,
     int? secondRpId,
   }) {
+    if (PlatformUtils.isTV) {
+      final valid = IdUtils.videoId(bvid, aid: aid);
+      if (valid == null || cid <= 0) {
+        SmartDialog.showToast('视频或分集编号无效，请刷新后重试');
+        return null;
+      }
+      bvid = valid;
+      // Keep the identifiers in agreement even for incomplete card metadata.
+      aid = IdUtils.bv2av(valid);
+    }
     final arguments = {
       'aid': aid ?? IdUtils.bv2av(bvid!),
       'bvid': bvid ?? IdUtils.av2bv(aid!),
@@ -547,6 +557,16 @@ abstract final class PageUtils {
   }
 
   static final _pgcRegex = RegExp(r'(ep|ss)(\d+)');
+  static ({int? season, int? episode})? pgcTarget(String uri) {
+    final match = _pgcRegex.firstMatch(uri);
+    if (match == null) return null;
+    final id = int.tryParse(match.group(2)!);
+    if (id == null || id <= 0) return null;
+    return match.group(1) == 'ss'
+        ? (season: id, episode: null)
+        : (season: null, episode: id);
+  }
+
   static bool viewPgcFromUri(
     String uri, {
     bool isPgc = true,
@@ -604,25 +624,37 @@ abstract final class PageUtils {
     int? progress, // milliseconds
     bool off = false,
     bool viewLater = false,
+    bool Function()? current,
   }) async {
     try {
-      SmartDialog.showLoading(msg: '资源获取中');
+      if (current == null) SmartDialog.showLoading(msg: '资源获取中');
       final res = await SearchHttp.pgcInfo(seasonId: seasonId, epId: epId);
-      SmartDialog.dismiss();
+      if (current == null) SmartDialog.dismiss();
+      if (current != null && !current()) return;
       if (res case Success(:final response)) {
         final (EpisodeItem? episode, int? sectionIndex) = response.findEpisode(
           epId,
         );
 
-        if (episode != null) {
+        final episodeId = episode?.epId ?? episode?.id;
+        final video = IdUtils.videoId(episode?.bvid, aid: episode?.aid);
+        if (PlatformUtils.isTV && epId != null && episodeId != epId) {
+          SmartDialog.showToast('该分集暂不可用，请从番剧页选择其他分集');
+          return;
+        }
+        if (video != null &&
+            (episode?.cid ?? 0) > 0 &&
+            (episodeId ?? 0) > 0 &&
+            (response.seasonId ?? 0) > 0) {
           toVideoPage(
             videoType: .pgc,
-            bvid: episode.bvid!,
-            cid: episode.cid!,
+            bvid: video,
+            cid: episode!.cid!,
             seasonId: response.seasonId!,
-            epId: episode.epId!,
+            epId: episodeId,
+            pgcType: response.type,
             cover: episode.cover,
-            title: episode.title,
+            title: episode.episodeLabel,
             progress: progress,
             extraArguments: {
               'pgcItem': response,
@@ -638,8 +670,8 @@ abstract final class PageUtils {
         res.toast();
       }
     } catch (e) {
-      SmartDialog.dismiss();
-      SmartDialog.showToast('$e');
+      if (current == null) SmartDialog.dismiss();
+      if (current == null || current()) SmartDialog.showToast('剧集加载失败，请稍后重试');
       if (kDebugMode) debugPrint('$e');
     }
   }
@@ -651,11 +683,13 @@ abstract final class PageUtils {
     int? progress, // milliseconds
     bool off = false,
     bool viewLater = false,
+    bool Function()? current,
   }) async {
     try {
-      SmartDialog.showLoading(msg: '资源获取中');
+      if (current == null) SmartDialog.showLoading(msg: '资源获取中');
       final res = await SearchHttp.pugvInfo(seasonId: seasonId, epId: epId);
-      SmartDialog.dismiss();
+      if (current == null) SmartDialog.dismiss();
+      if (current != null && !current()) return;
       if (res case Success(:final response)) {
         final episodes = response.episodes;
         if (episodes != null && episodes.isNotEmpty) {
@@ -691,8 +725,8 @@ abstract final class PageUtils {
         res.toast();
       }
     } catch (e) {
-      SmartDialog.dismiss();
-      SmartDialog.showToast(e.toString());
+      if (current == null) SmartDialog.dismiss();
+      if (current == null || current()) SmartDialog.showToast('剧集加载失败，请稍后重试');
     }
   }
 

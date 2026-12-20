@@ -4,9 +4,6 @@ import 'dart:io';
 import 'dart:typed_data';
 
 import 'package:PiliPlus/http/init.dart';
-import 'package:PiliPlus/services/logger.dart';
-import 'package:flutter/foundation.dart' show kDebugMode;
-import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:web_socket_channel/web_socket_channel.dart';
 
 class PackageHeader {
@@ -48,14 +45,14 @@ class PackageHeaderRes extends PackageHeader {
   final int headerSize;
 
   static PackageHeaderRes? fromBytesData(Uint8List data) {
-    if (data.length < 10) {
-      logger.w('数据不足以解析PackageHeader');
-      return null;
-    }
+    if (data.length < 16) return null;
     final byteData = ByteData.sublistView(data);
 
     final totalSize = byteData.getUint32(0, Endian.big);
     final headerSize = byteData.getUint16(4, Endian.big);
+    if (headerSize < 16 || totalSize < headerSize || totalSize > data.length) {
+      return null;
+    }
     final protocolVer = byteData.getUint16(6, Endian.big);
     final operationCode = byteData.getUint32(8, Endian.big);
     final seq = byteData.getUint32(12, Endian.big);
@@ -141,184 +138,192 @@ class HeartbeatPackage extends AbstractPackage<dynamic> {
   }
 }
 
+typedef LiveEndpoint = ({String token, List<Uri> servers});
+
+/// One playback session owns one connection, including retries. Closing it
+/// invalidates pending token requests and handshakes as well as the socket.
 class LiveMessageStream {
-  String streamToken;
-  int roomId, uid;
-  List<String> servers;
-  final List<void Function(dynamic obj)> _eventListeners = [];
   LiveMessageStream({
-    required this.streamToken,
+    required this.resolve,
     required this.roomId,
     required this.uid,
-    required this.servers,
+    required this.onMessage,
   });
 
+  final Future<LiveEndpoint?> Function() resolve;
+  final int roomId, uid;
+  final void Function(Map<String, dynamic>) onMessage;
   static final _zlib = ZLibDecoder();
-
-  bool _active = true;
+  bool _started = false;
+  bool _closed = false;
   WebSocketChannel? _channel;
-  StreamSubscription? _socketSubscription;
-  Timer? _timer;
-  static const String logTag = "LiveStreamService";
+  StreamSubscription<dynamic>? _subscription;
+  Timer? _heartbeat;
+  Timer? _deadline;
+  Timer? _retry;
+  int _failures = 0;
 
   Future<void> init() async {
-    final authPackage = AuthPackage(
-      header: const PackageHeader(
-        protocolVer: 1,
-        operationCode: 7,
-        seq: 1,
-      ),
-      body: AuthMessage(
-        roomid: roomId,
-        uid: uid,
-        protover: 3,
-        platform: 'web',
-        type: 2,
-        key: streamToken,
-      ),
-    );
-
-    // final marshaledData = authPackage.marshal();
-    // logger.d(marshaledData);
-    try {
-      Future<WebSocketChannel> getSocket() async {
-        for (final server in servers) {
-          try {
-            final channel = WebSocketChannel.connect(Uri.parse(server));
-            await channel.ready;
-            return channel;
-          } catch (_) {}
-        }
-        throw Exception("all servers connect failed");
-      }
-
-      _channel = await getSocket();
-      if (!_active) {
-        if (kDebugMode) logger.i("$logTag init inactive $hashCode");
-        close();
-        return;
-      }
-      // logger
-      //   ..d('$logTag ===> TCP连接建立')
-      //   ..d('$logTag ===> 发送认证包');
-      _socketSubscription = _channel?.stream.listen(
-        onData,
-        onDone: close,
-        onError: (_) => close(),
-      );
-      _channel?.sink.add(authPackage.marshal());
-    } catch (e) {
-      SmartDialog.showToast("弹幕地址链接失败: $e");
-    }
+    if (_started || _closed) return;
+    _started = true;
+    await _connect();
   }
 
-  @pragma('vm:notify-debugger-on-exception')
-  void _processingData(Uint8List data) {
+  Future<void> _connect() async {
+    if (_closed) return;
     try {
-      final subHeader = PackageHeaderRes.fromBytesData(data);
-      if (subHeader != null) {
-        if (_eventListeners.isNotEmpty) {
-          final msgBody = jsonDecode(
-            utf8.decode(
-              Uint8List.sublistView(
-                data,
-                subHeader.headerSize,
-                subHeader.totalSize,
-              ),
-            ),
-          );
-          for (final f in _eventListeners) {
-            f(msgBody);
+      final endpoint = await resolve();
+      if (_closed) return;
+      if (endpoint != null && endpoint.token.isNotEmpty) {
+        for (final server in endpoint.servers.toSet()) {
+          if (_closed) return;
+          try {
+            final channel = _channel = WebSocketChannel.connect(server);
+            // Listen before waiting for ready. A failed handshake can report
+            // an error through both futures and the stream.
+            var ready = false;
+            void lost() {
+              if (ready && identical(_channel, channel)) _reconnect();
+            }
+
+            _subscription = channel.stream.listen(
+              (dynamic data) {
+                if (identical(_channel, channel) && data is Uint8List) {
+                  onData(data);
+                }
+              },
+              onDone: lost,
+              onError: (Object _) => lost(),
+            );
+            await channel.ready.timeout(const Duration(seconds: 8));
+            if (_closed || !identical(_channel, channel)) return;
+            ready = true;
+            channel.sink.add(
+              AuthPackage(
+                header: const PackageHeader(
+                  protocolVer: 1,
+                  operationCode: 7,
+                  seq: 1,
+                ),
+                body: AuthMessage(
+                  roomid: roomId,
+                  uid: uid,
+                  protover: 3,
+                  platform: 'web',
+                  type: 2,
+                  key: endpoint.token,
+                ),
+              ).marshal(),
+            );
+            _expectResponse(const Duration(seconds: 12));
+            return;
+          } catch (_) {
+            _disconnect();
           }
         }
-        if (subHeader.totalSize < data.length) {
-          _processingData(Uint8List.sublistView(data, subHeader.totalSize));
-        }
       }
-    } catch (_) {}
+    } catch (_) {
+      // A missing token or temporary outage should not interrupt the video.
+    }
+    _reconnect();
   }
 
-  Future<void> _heartBeat() async {
-    if (!_active) {
-      if (kDebugMode) logger.i("$logTag init heartBeat inactive $hashCode");
-      close();
-      return;
-    }
-    if (kDebugMode) logger.i("$logTag 直播间信息流认证成功 $hashCode");
-    int heartBeatCount = 1;
-    _timer ??= Timer.periodic(const Duration(seconds: 30), (timer) {
-      if (!_active) {
-        if (kDebugMode) logger.i("$logTag heartBeat inactive $hashCode");
-        timer.cancel();
-        close();
-        return;
-      }
-      if (kDebugMode) logger.i("$logTag heartBeat $hashCode");
-      final package = HeartbeatPackage(
-        header: PackageHeader(
-          protocolVer: 1,
-          operationCode: 2,
-          seq: heartBeatCount,
-        ),
-      );
-      try {
-        _channel?.sink.add(package.marshal());
-      } catch (_) {
-        timer.cancel();
-      }
-      heartBeatCount++;
+  void _expectResponse(Duration delay) {
+    _deadline?.cancel();
+    _deadline = Timer(delay, _reconnect);
+  }
+
+  void _reconnect() {
+    if (_closed || _retry != null) return;
+    _disconnect();
+    final seconds = 2 << _failures;
+    if (_failures < 4) _failures++;
+    _retry = Timer(Duration(seconds: seconds), () {
+      _retry = null;
+      _connect();
     });
   }
 
-  void addEventListener(void Function(dynamic) func) {
-    _eventListeners.add(func);
+  void _authenticated() {
+    _failures = 0;
+    _expectResponse(const Duration(seconds: 75));
+    int seq = 1;
+    _heartbeat ??= Timer.periodic(const Duration(seconds: 30), (_) {
+      try {
+        _channel?.sink.add(
+          HeartbeatPackage(
+            header: PackageHeader(protocolVer: 1, operationCode: 2, seq: seq++),
+          ).marshal(),
+        );
+      } catch (_) {
+        _reconnect();
+      }
+    });
   }
 
-  @pragma('vm:notify-debugger-on-exception')
-  void onData(dynamic data) {
-    final header = PackageHeaderRes.fromBytesData(data as Uint8List);
-    if (header != null) {
-      //心跳包回复不用处理
-      if (header.operationCode == 3) return;
-      if (header.operationCode == 8) {
-        _heartBeat();
-      }
-      final List<int> decompressedData;
+  // The gateway may bundle multiple events in one compressed or plain frame.
+  // Validate each extent before advancing and keep processing after bad JSON.
+  void onData(Uint8List data, {bool compressed = false}) {
+    int offset = 0;
+    while (!_closed && offset < data.length) {
+      final header = PackageHeaderRes.fromBytesData(
+        Uint8List.sublistView(data, offset),
+      );
+      if (header == null) return;
+      final body = Uint8List.sublistView(
+        data,
+        offset + header.headerSize,
+        offset + header.totalSize,
+      );
+      offset += header.totalSize;
       try {
-        switch (header.protocolVer) {
-          case 0:
-          case 1:
-            _processingData(data);
-            return;
-          case 2:
-            decompressedData = _zlib.convert(Uint8List.sublistView(data, 0x10));
-            break;
+        switch (header.operationCode) {
           case 3:
-            decompressedData = Request.brotli.convert(
-              Uint8List.sublistView(data, 0x10),
-            );
-          //debugPrint('Body: ${utf8.decode()}');
-          default:
-            return;
+            if (_heartbeat != null) {
+              _expectResponse(const Duration(seconds: 75));
+            }
+          case 8:
+            final auth = jsonDecode(utf8.decode(body));
+            if (auth is! Map || auth['code'] != 0) {
+              _reconnect();
+              return;
+            }
+            _authenticated();
+          case 5:
+            if (header.protocolVer == 0 || header.protocolVer == 1) {
+              final json = jsonDecode(utf8.decode(body));
+              if (json is Map<String, dynamic>) onMessage(json);
+            } else if (!compressed &&
+                (header.protocolVer == 2 || header.protocolVer == 3)) {
+              final decoded = header.protocolVer == 2
+                  ? _zlib.convert(body)
+                  : Request.brotli.convert(body);
+              onData(
+                decoded is Uint8List ? decoded : Uint8List.fromList(decoded),
+                compressed: true,
+              );
+            }
         }
-        _processingData(
-          decompressedData is Uint8List
-              ? decompressedData
-              : Uint8List.fromList(decompressedData),
-        );
-      } catch (_) {}
+      } catch (_) {
+        // Unknown/partial events occur independently of other messages.
+      }
     }
   }
 
-  void close() {
-    _active = false;
-    if (kDebugMode) logger.i("$logTag close $hashCode");
-    _timer?.cancel();
-    _timer = null;
-    _eventListeners.clear();
-    _socketSubscription?.cancel();
-    _socketSubscription = null;
-    _channel?.sink.close();
+  void _disconnect() {
+    _deadline?.cancel();
+    _heartbeat?.cancel();
+    _heartbeat = null;
+    final old = _channel;
     _channel = null;
+    _subscription?.cancel().ignore();
+    _subscription = null;
+    old?.sink.close().ignore();
+  }
+
+  void close() {
+    _closed = true;
+    _retry?.cancel();
+    _disconnect();
   }
 }

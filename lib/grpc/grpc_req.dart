@@ -51,17 +51,21 @@ abstract final class GrpcReq {
     }
   }
 
-  static Future<LoadingState<T>> request<T extends GeneratedMessage>(
+  static Future<LoadingState<T>> request<T>(
     String url,
     GeneratedMessage request,
     T Function(Uint8List) grpcParser, {
     bool isolate = false,
+    int isolateSize = _isolateSize,
+    CancelToken? cancelToken,
   }) async {
     final response = await Request().post<Uint8List>(
       HttpString.appBaseUrl + url,
       data: compressProtobuf(request.writeToBuffer()),
       options: options,
+      cancelToken: cancelToken,
     );
+    if (cancelToken?.isCancelled == true) return const Error('已取消');
 
     if (response.data case final Map map) {
       return Error(map['message']);
@@ -70,7 +74,7 @@ abstract final class GrpcReq {
     if (response.headers.value('Grpc-Status') == '0') {
       final data = response.data;
       if (data is Uint8List) {
-        return isolate && data.length > _isolateSize
+        return isolate && data.length > isolateSize
             ? compute(_parse, (data, grpcParser))
             : _parse((data, grpcParser));
       } else {

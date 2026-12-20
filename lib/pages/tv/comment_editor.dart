@@ -118,6 +118,30 @@ class _TvDraftState extends State<TvDraft> {
   late final input = TvDraftController(widget.initial, widget.emotes);
   final editFocus = FocusNode();
   final emoteFocus = FocusNode();
+  final mentionFocus = FocusNode();
+  final previewFocus = FocusNode();
+
+  @override
+  void initState() {
+    super.initState();
+    for (final node in [emoteFocus, mentionFocus, previewFocus]) {
+      node.addListener(_focusChanged);
+    }
+  }
+
+  void _focusChanged() {
+    if (mounted) setState(() {});
+  }
+
+  ButtonStyle _tool(FocusNode focus) {
+    final colors = ColorScheme.of(context);
+    return TextButton.styleFrom(
+      backgroundColor: focus.hasFocus ? colors.primary : Colors.transparent,
+      foregroundColor: focus.hasFocus ? colors.onPrimary : colors.primary,
+      iconColor: focus.hasFocus ? colors.onPrimary : colors.primary,
+    );
+  }
+
   late bool waitingForInput = widget.deferKeyboard;
   void _startTyping() {
     if (!waitingForInput) return;
@@ -134,25 +158,36 @@ class _TvDraftState extends State<TvDraft> {
     input.dispose();
     editFocus.dispose();
     emoteFocus.dispose();
+    mentionFocus.dispose();
+    previewFocus.dispose();
     super.dispose();
   }
 
   Future<void> _insert(bool mention) async {
     if (picking) return;
-    final selection = input.selection;
-    if (!mention) setState(() => picking = true);
+    final original = input.value;
+    setState(() => picking = true);
     final String? result;
     try {
       result = await widget.insert!(context, mention);
+    } catch (_) {
+      if (mounted) setState(() => error = '加载失败，请重试');
+      return;
     } finally {
       if (mounted && picking) setState(() => picking = false);
     }
-    if (!mounted || result == null) return;
+    if (!mounted || ModalRoute.isCurrentOf(context) == false) return;
+    (mention ? mentionFocus : emoteFocus).requestFocus();
+    if (result == null) return;
     final added = mention ? result : input.encode(result);
-    final start = selection.isValid ? selection.start : input.text.length;
+    final selection = original.text == input.text
+        ? original.selection
+        : input.selection;
+    final valid = selection.isValid && selection.end <= input.text.length;
+    final start = valid ? selection.start : input.text.length;
     final value = input.text.replaceRange(
       start,
-      selection.isValid ? selection.end : start,
+      valid ? selection.end : start,
       added,
     );
     if (input.decode(value).characters.length > widget.limit) {
@@ -167,6 +202,7 @@ class _TvDraftState extends State<TvDraft> {
   }
 
   void preview() {
+    if (picking || ModalRoute.isCurrentOf(context) == false) return;
     final text = input.decode(input.text).trim();
     if (text.characters.length > widget.limit) {
       setState(() => error = '字数超限');
@@ -264,7 +300,8 @@ class _TvDraftState extends State<TvDraft> {
               children: [
                 TextButton.icon(
                   focusNode: emoteFocus,
-                  icon: picking
+                  style: _tool(emoteFocus),
+                  icon: picking && emoteFocus.hasFocus
                       ? const SizedBox.square(
                           dimension: 18,
                           child: CircularProgressIndicator(strokeWidth: 2),
@@ -274,10 +311,17 @@ class _TvDraftState extends State<TvDraft> {
                   label: const Text('表情'),
                 ),
                 TextButton(
+                  focusNode: mentionFocus,
+                  style: _tool(mentionFocus),
                   onPressed: () => _insert(true),
                   child: const Text('@用户'),
                 ),
-                TextButton(onPressed: preview, child: const Text('预览')),
+                TextButton(
+                  focusNode: previewFocus,
+                  style: _tool(previewFocus),
+                  onPressed: preview,
+                  child: const Text('预览'),
+                ),
               ],
             ),
         ],

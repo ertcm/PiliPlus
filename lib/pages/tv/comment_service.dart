@@ -24,7 +24,7 @@ class TvDiscussion {
   final deleted = ValueNotifier<TvComment?>(null);
 
   static bool display(ReplyItemModel item) =>
-      item.rpid != null &&
+      (item.rpid ?? 0) > 0 &&
       (!Pref.antiGoodsReply ||
           !tvGoodsComment(
             item.content?.message ?? '',
@@ -53,9 +53,9 @@ class TvDiscussion {
     ],
     id: item.rpid!,
     root: item.root ?? 0,
-    author: item.mid ?? 0,
+    author: item.mid ?? int.tryParse(item.member?.mid ?? '') ?? 0,
     name: item.member?.uname ?? '用户',
-    text: item.content?.message ?? '',
+    text: tvHttpComment(item.content?.message ?? ''),
     emotes: tvReplyEmotes(item.content?.emotes),
     children: item.rcount ?? item.count ?? 0,
     likes: item.like ?? 0,
@@ -68,7 +68,7 @@ class TvDiscussion {
     id: data.id.toInt(),
     root: data.root.toInt(),
     author: data.mid.toInt(),
-    name: data.member.name,
+    name: data.member.name.isEmpty ? '用户' : data.member.name,
     text: data.content.message,
     emotes: {
       for (final entry in data.content.emotes.entries)
@@ -149,12 +149,19 @@ class TvDiscussion {
         // Ignore an unreadable historical entry without losing the rest.
       }
     }
-    return result.reversed.toList();
+    result.sort((a, b) {
+      final byTime = (b.time ?? 0).compareTo(a.time ?? 0);
+      return byTime == 0 ? b.id.compareTo(a.id) : byTime;
+    });
+    return result;
   }
 
   Future<VisibilityResult> check(TvComment item) {
+    final session = Accounts.mainSession;
     bool sameUser() =>
-        Accounts.main.isLogin && Accounts.main.mid == item.author;
+        Accounts.mainSession == session &&
+        Accounts.main.isLogin &&
+        Accounts.main.mid == item.author;
     return checkCommentVisibility(
       onLatestPage: item.root != 0
           ? null
@@ -168,10 +175,11 @@ class TvDiscussion {
                 page: 1,
                 sort: 0,
               );
-              return latest.dataOrNull?.replies?.any(
-                    (e) => e.rpid == item.id,
-                  ) ==
-                  true;
+              return sameUser() &&
+                  latest.dataOrNull?.replies?.any(
+                        (e) => e.rpid == item.id,
+                      ) ==
+                      true;
             },
       lookup: (signedIn, page) async {
         if (!sameUser()) return CommentLookup.unknown;
@@ -183,6 +191,7 @@ class TvDiscussion {
           pageNum: page,
           isCheck: true,
         );
+        if (!sameUser()) return CommentLookup.unknown;
         if (res case api.Error(:final errMsg)) {
           return errMsg?.startsWith('12022') == true
               ? CommentLookup.absent
@@ -198,7 +207,9 @@ class TvDiscussion {
         if (replies.any((e) => e.rpid == item.id)) return CommentLookup.found;
         final size = data.page?.size ?? 20;
         final total = data.page?.count;
-        if (total != null && size * page >= total) return CommentLookup.absent;
+        if (total != null && size > 0 && size * page >= total) {
+          return CommentLookup.absent;
+        }
         if (replies.isEmpty) return CommentLookup.unknown;
         return CommentLookup.more;
       },
@@ -210,7 +221,8 @@ class TvDiscussion {
     TvComment? target, {
     Map<String, int>? at,
   }) async {
-    final mid = Accounts.main.mid;
+    if (!Accounts.main.isLogin || message.trim().isEmpty) return false;
+    final owner = Accounts.main;
     lastSentId = null;
     final result = await VideoHttp.replyAdd(
       type: type,
@@ -225,6 +237,7 @@ class TvDiscussion {
       return false;
     }
     final info = result.data;
+    if (!identical(Accounts.main, owner)) return true;
     final verify = Pref.enableCommAntifraud;
     if (info == null || info.id.toInt() <= 0) {
       SmartDialog.showToast(verify ? '已提交，未返回评论编号，暂时无法检查' : '评论已提交');
@@ -235,9 +248,9 @@ class TvDiscussion {
     if (verify) {
       final item = saved(info);
       Future<void>.delayed(const Duration(seconds: 8), () async {
-        if (Accounts.main.mid != mid) return;
+        if (!identical(Accounts.main, owner)) return;
         final result = await check(item);
-        if (Accounts.main.mid == mid) {
+        if (identical(Accounts.main, owner)) {
           SmartDialog.showToast(
             '发评反诈 · ${result.label}',
             displayTime: const Duration(seconds: 5),

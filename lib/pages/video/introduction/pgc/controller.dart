@@ -17,6 +17,7 @@ import 'package:PiliPlus/models_new/video/video_detail/episode.dart'
     hide EpisodeItem;
 import 'package:PiliPlus/models_new/video/video_detail/stat_detail.dart';
 import 'package:PiliPlus/pages/common/common_intro_controller.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart' show tvPref;
 import 'package:PiliPlus/pages/dynamics_repost/view.dart';
 import 'package:PiliPlus/pages/video/reply/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
@@ -24,7 +25,6 @@ import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/bili_utils.dart';
 import 'package:PiliPlus/utils/feed_back.dart';
-import 'package:PiliPlus/utils/global_data.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -44,9 +44,7 @@ class PgcIntroController extends CommonIntroController {
   late int seasonId;
   late int epId;
 
-  late final String pgcType = pgcItem.type == 1 || pgcItem.type == 4
-      ? '追番'
-      : '追剧';
+  String get pgcType => pgcItem.type == 1 || pgcItem.type == 4 ? '追番' : '追剧';
 
   late final bool isPgc;
   late PgcInfoModel pgcItem;
@@ -81,6 +79,12 @@ class PgcIntroController extends CommonIntroController {
     epId = args['epId'];
     isPgc = args['videoType'] == VideoType.pgc;
     pgcItem = args['pgcItem'];
+    if (PlatformUtils.isTV) {
+      final reverse = tvPref('tv.pgcReverse', false);
+      for (final group in pgcItem.episodeGroups) {
+        pgcItem.setEpisodeOrder(group.index, reverse: reverse);
+      }
+    }
     if (args['sectionIndex'] case final int value) {
       episodeType = .section;
       sectionIndex = value;
@@ -103,14 +107,23 @@ class PgcIntroController extends CommonIntroController {
         queryIsFollowed();
         queryPgcLikeCoinFav();
       }
-      queryVideoTags();
+      if (!PlatformUtils.isTV) queryVideoTags();
     }
   }
 
   // 获取点赞/投币/收藏状态
   Future<void> queryPgcLikeCoinFav() async {
+    final target = interactionTarget;
+    final ticket = startInteractionRead();
     final result = await VideoHttp.pgcLikeCoinFav(epId: epId);
+    if (isClosed || target != interactionTarget) return;
     if (result case Success(:final response)) {
+      if (response.like == null ||
+          response.favorite == null ||
+          response.coinNumber == null ||
+          !acceptInteraction(ticket, target)) {
+        return;
+      }
       final hasLike = response.like == 1;
       final hasFav = response.favorite == 1;
       late final stat = pgcItem.stat;
@@ -123,7 +136,7 @@ class PgcIntroController extends CommonIntroController {
       this.hasLike.value = hasLike;
       coinNum.value = response.coinNumber!;
       this.hasFav.value = hasFav;
-    } else {
+    } else if (!PlatformUtils.isTV) {
       result.toast();
     }
   }
@@ -136,7 +149,9 @@ class PgcIntroController extends CommonIntroController {
       return;
     }
     final newVal = !hasLike.value;
+    final subject = interactionTarget;
     final result = await VideoHttp.likeVideo(bvid: bvid, type: newVal);
+    if (isClosed || subject != interactionTarget) return;
     if (result case Success(:final response)) {
       SmartDialog.showToast(newVal ? response : '取消赞');
       pgcItem.stat?.like += newVal ? 1 : -1;
@@ -261,10 +276,11 @@ class PgcIntroController extends CommonIntroController {
     );
   }
 
-  void reverseEpisodes() {
-    final list = episodes;
-    list.setAll(0, list.reversed.toList());
-    _updateEpisodeIndex(videoDetailCtr.cid.value);
+  int? get currentGroup => episodeType == .section ? sectionIndex : null;
+
+  void reverseEpisodes({int? group}) {
+    pgcItem.setEpisodeOrder(group, reverse: !pgcItem.reversed(group));
+    if (group == currentGroup) _updateEpisodeIndex(videoDetailCtr.cid.value);
   }
 
   void _updateEpisodeIndex(int cid) {
@@ -278,24 +294,32 @@ class PgcIntroController extends CommonIntroController {
     }
   }
 
-  // 修改分P或番剧分集
+  int _episodeRequest = 0;
+
   @override
   Future<bool> onChangeEpisode(
     BaseEpisodeItem episode, {
     PgcEpisodeType? episodeType,
+    int? group,
   }) async {
+    final request = ++_episodeRequest;
     try {
-      if (episodeType != null) {
-        this.episodeType = episodeType;
-      }
-      final int epId = episode.epId ?? episode.id!;
-      final String bvid = episode.bvid ?? this.bvid;
-      final int aid = episode.aid ?? IdUtils.bv2av(bvid);
-      final int? cid =
-          episode.cid ?? await SearchHttp.ab2c(aid: aid, bvid: bvid);
-      if (cid == null) {
+      final epId = episode.epId ?? episode.id;
+      if (epId == null || epId <= 0 || episode is! EpisodeItem) return false;
+      final bvid = IdUtils.videoId(episode.bvid, aid: episode.aid);
+      if (bvid == null) return false;
+      final aid = IdUtils.bv2av(bvid);
+      final cid = episode.cid ?? await SearchHttp.ab2c(aid: aid, bvid: bvid);
+      if (cid == null ||
+          cid <= 0 ||
+          request != _episodeRequest ||
+          isClosed ||
+          videoDetailCtr.isClosed ||
+          videoDetailCtr.tvCovered) {
         return false;
       }
+      if (episodeType != null) this.episodeType = episodeType;
+      if (group != null) sectionIndex = group;
       final String? cover = episode.cover;
 
       // 重新获取视频资源
@@ -308,6 +332,8 @@ class PgcIntroController extends CommonIntroController {
         ..makeHeartBeat()
         ..onReset()
         ..epId = epId
+        ..seasonId = seasonId
+        ..pgcType = isPgc ? pgcItem.type : null
         ..bvid = bvid
         ..aid = aid
         ..cid.value = cid
@@ -325,13 +351,15 @@ class PgcIntroController extends CommonIntroController {
         } catch (_) {}
       }
 
+      resetInteraction();
       if (isPgc && isLogin) {
         queryPgcLikeCoinFav();
       }
 
       hasLater.value = videoDetailCtr.sourceType == SourceType.watchLater;
       queryOnlineTotal();
-      queryVideoIntro(episode as EpisodeItem);
+      if (isPgc && !PlatformUtils.isTV) queryVideoTags();
+      queryVideoIntro(episode);
       return true;
     } catch (e) {
       if (kDebugMode) rethrow;
@@ -381,6 +409,7 @@ class PgcIntroController extends CommonIntroController {
     int currentIndex = episodes.indexWhere(
       (e) => e.cid == videoDetailCtr.cid.value,
     );
+    if (currentIndex < 0) return false;
     int prevIndex = currentIndex - 1;
     PlayRepeat playRepeat = videoDetailCtr.plPlayerController.playRepeat;
     if (prevIndex < 0) {
@@ -405,6 +434,7 @@ class PgcIntroController extends CommonIntroController {
       int currentIndex = episodes.indexWhere(
         (e) => e.cid == videoDetailCtr.cid.value,
       );
+      if (currentIndex < 0) return false;
       int nextIndex = currentIndex + 1;
       // 列表循环
       if (nextIndex >= episodes.length) {
@@ -434,71 +464,35 @@ class PgcIntroController extends CommonIntroController {
       SmartDialog.showToast('已三连');
       return;
     }
+    final subject = interactionTarget;
     final result = await VideoHttp.pgcTriple(epId: epId, seasonId: seasonId);
+    if (isClosed || subject != interactionTarget) return;
     if (result case Success(:final response)) {
-      late final stat = pgcItem.stat;
-      if (response.like == 1 && !hasLike.value) {
-        stat?.like++;
-        hasLike.value = true;
-      }
-      if (response.coin == 1 && !hasCoin) {
-        stat?.coin += 2;
-        coinNum.value = 2;
-        GlobalData().afterCoin(2);
-      }
-      if (response.favorite == 1 && !hasFav.value) {
-        stat?.favorite++;
-        hasFav.value = true;
-      }
-      if (!hasCoin) {
-        SmartDialog.showToast('投币失败');
-      } else {
-        SmartDialog.showToast('三连成功');
-      }
+      applyTriple(
+        liked: response.like == 1,
+        collected: response.favorite == 1,
+        paid: response.coin == 1,
+        coins: response.coinNumber,
+      );
     } else {
       result.toast();
     }
   }
 
   Future<void> queryIsFollowed() async {
-    // try {
-    //   final result = await Request().get(
-    //     'https://www.bilibili.com/bangumi/play/ss$seasonId',
-    //   );
-    //   dom.Document document = html_parser.parse(result.data);
-    //   dom.Element? scriptElement =
-    //       document.querySelector('script#__NEXT_DATA__');
-    //   if (scriptElement != null) {
-    //     dynamic scriptContent = jsonDecode(scriptElement.text);
-    //     isFollowed.value =
-    //         scriptContent['props']['pageProps']['followState']['isFollowed'];
-    //     followStatus.value =
-    //         scriptContent['props']['pageProps']['followState']['followStatus'];
-    //   }
-    // } catch (_) {}
-
-    // ViewGrpc.view(bvid: bvid).then((res) {
-    //   if (res.isSuccess) {
-    //     ViewPgcAny view = ViewPgcAny.fromBuffer(res.data.supplement.value);
-    //     final userStatus = view.ogvData.userStatus;
-    //     isFollowed.value = userStatus.follow == 1;
-    //     followStatus.value = userStatus.followStatus;
-    //   }
-    // });
-
+    final subject = interactionTarget;
+    final season = seasonId;
     final res = await PgcHttp.seasonStatus(seasonId);
+    if (isClosed || subject != interactionTarget || season != seasonId) return;
     if (res case Success(:final response)) {
       isFollowed.value = response['follow'] == 1;
-      followStatus.value = response['follow_status'];
+      followStatus.value =
+          int.tryParse('${response['follow_status']}') ??
+          (isFollowed.value ? 2 : -1);
     }
   }
 
-  List<EpisodeItem> get episodes {
-    if (episodeType == .section) {
-      return pgcItem.sections![sectionIndex].episodes!;
-    }
-    return pgcItem.episodes!;
-  }
+  List<EpisodeItem> get episodes => pgcItem.episodesIn(currentGroup);
 
   EpisodeItem findEpisode(int cid) {
     return episodes.firstWhere((e) => e.cid == cid);
@@ -508,7 +502,13 @@ class PgcIntroController extends CommonIntroController {
   void queryVideoIntro([EpisodeItem? episode]) {
     episode ??= findEpisode(cid.value);
     videoDetail
-      ..value.title = episode.showTitle
+      ..value.title = PlatformUtils.isTV
+          ? [
+              ?pgcItem.title,
+              episode.episodeLabel,
+            ].where((s) => s.trim().isNotEmpty).toSet().join('   ')
+          : episode.showTitle
+      ..value.desc = pgcItem.evaluate ?? pgcItem.subtitle
       ..refresh();
     videoPlayerServiceHandler?.onVideoDetailChange(
       episode,

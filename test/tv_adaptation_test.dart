@@ -5,6 +5,61 @@ import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
+  test('分页跨过重复页、已过滤的空页，同一页也要去重', () async {
+    final pages = [
+      [1, 2],
+      <int>[],
+      [2, 3, 4, 3],
+    ];
+    final result = await tvDistinctPage<int>(
+      existing: [1, 2],
+      identity: (v) => '$v',
+      skipEmpty: true,
+      fetch: () async => (items: pages.removeAt(0), more: pages.isNotEmpty),
+    );
+    expect(result.items, [3, 4]);
+    expect(result.more, isFalse);
+  });
+
+  test('过滤窗口内没有结果时保留继续加载的机会', () async {
+    var page = 0;
+    Future<({List<int> items, bool more})> next() => tvDistinctPage<int>(
+      existing: [],
+      identity: (v) => '$v',
+      skipEmpty: true,
+      fetch: () async => (items: [if (++page >= 4) 1], more: page < 4),
+    );
+    final first = await next();
+    expect(first.items, isEmpty);
+    expect(first.more, isTrue);
+    expect(page, 3);
+    expect((await next()).items, [1]);
+  });
+
+  test('正常空页立即结束，服务端反复返回同一页时有请求上限', () async {
+    for (final repeated in [true, false]) {
+      var requests = 0;
+      final result = await tvDistinctPage<int>(
+        existing: [1],
+        identity: (v) => '$v',
+        fetch: () async {
+          requests++;
+          return (items: [if (repeated) 1], more: true);
+        },
+      );
+      expect(requests, repeated ? 3 : 1);
+      expect(result.more, isFalse);
+    }
+  });
+
+  test('错误提示保留有效的业务说明并隐藏请求细节', () {
+    expect(tvLoadMessage(StateError('账号已切换，请刷新')), '账号已切换，请刷新');
+    expect(
+      tvLoadMessage('请求 https://test.invalid/?token=private'),
+      '暂时无法加载，请稍后重试',
+    );
+    expect(tvLoadMessage('连接超时'), '请求超时，请检查网络后重试');
+  });
   test(
     'TV auto update checks once per local day and tolerates clock rollback',
     () {
@@ -148,6 +203,8 @@ void main() {
       'tv.ipv4': false,
       'tv.apiApp': true,
       'tv.holdCard': 5,
+      'tv.homeDetail': true,
+      'tv.detail': false,
       'tv.pinnedSearches': ['2:动画', '0:无效'],
       'danmakuOpacity': 2,
       'tv.engineX': 0,
@@ -168,6 +225,8 @@ void main() {
       'tv.ipv4': false,
       'tv.apiApp': true,
       'tv.holdCard': 5,
+      'tv.homeDetail': true,
+      'tv.detail': false,
       'tv.pinnedSearches': ['2:动画'],
       'bufferSize': 32.0,
     });
@@ -182,11 +241,69 @@ void main() {
       }),
       {
         'playRepeat': 4,
+        'cacheVideoFit': 7,
         'playSpeedDefault': 1.25,
         'speedsList': [1.0, 1.5],
       },
     );
   });
+  test('导出九种画面比例、解码顺序和弹幕类型，跳过未知类型和不可移植的地址', () {
+    for (int fit = 0; fit < 9; fit++) {
+      expect(tvVideoData({'cacheVideoFit': fit})['cacheVideoFit'], fit);
+    }
+    expect(tvVideoData({'cacheVideoFit': 9}), isEmpty);
+    expect(
+      tvLayoutData({
+        'preferCodecs': ['HEVC', 'AVC', 'AV1'],
+        'preferCodecsCellular': ['invalid'],
+        'danmakuBlockType': [2, 7],
+        'tv.autoUpdate': false,
+        'tv.updateFeed': 'https://example.invalid',
+        'tv.portraitQuality': 80,
+        'tv.key.2': 12,
+        'saveReply': true,
+        'recordSearchHistory': true,
+        'blockUserID': 'private',
+        'superChatType': 3,
+      }),
+      {
+        'preferCodecs': ['HEVC', 'AVC', 'AV1'],
+        'danmakuBlockType': [2, 7],
+        'tv.autoUpdate': false,
+        'tv.portraitQuality': 80,
+        'tv.key.2': 12,
+      },
+    );
+  });
+
+  test('配置只迁移内置 CDN 和数值筛选，保留标准倍速', () {
+    const prefs = {
+      'CDNService': 'alio1',
+      'minPlayForRcmd': 500,
+      'minDurationForRcmd': 20,
+      'minLikeRatioForRecommend': 3,
+      'savedRcmdTip': false,
+    };
+    expect(tvLayoutData(tvLayoutData(prefs)), prefs);
+    expect(
+      tvLayoutData({
+        'CDNService': 'example.invalid',
+        'minPlayForRcmd': -2,
+        'minLikeRatioForRecommend': 101,
+        'banWordForRecommend': 'private',
+        'systemProxyPort': '8118',
+        'blockServer': 'https://example.invalid',
+      }),
+      isEmpty,
+    );
+    expect(
+      tvVideoData({
+        'speedsList': [2, 0.75, 1.5],
+      })['speedsList'],
+      [.75, 1, 1.5, 2],
+    );
+  });
+
   test('完整诊断仅包含有效代码位置，不复制消息和请求参数', () {
     final record = {
       'error': 'StateError: private',

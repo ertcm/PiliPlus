@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/http/tv_ipv4.dart';
+import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:PiliPlus/pages/tv/cdn_probe.dart';
 import 'package:flutter_test/flutter_test.dart';
 
@@ -63,6 +64,34 @@ void main() {
     expect(await method.future, 'CONNECT');
   });
 
+  test(
+    'HTTP proxy accepts one host and a decimal port, no directives or userinfo',
+    () {
+      expect(tvParseProxy('127.0.0.1:7897'), (host: '127.0.0.1', port: 7897));
+      expect(tvParseProxy('Media.EXAMPLE:65535'), (
+        host: 'media.example',
+        port: 65535,
+      ));
+      for (final raw in [
+        '',
+        'http://host:80',
+        'host:0',
+        'host:65536',
+        'host:+80',
+        'host:0x50',
+        'user@host:80',
+        '127.0.0.1:80;DIRECT',
+        'a:b:c',
+        'a:9\nDIRECT',
+        '999.0.0.1:80',
+        '..:80',
+        'host:80/',
+        'host:-1',
+      ]) {
+        expect(tvParseProxy(raw), isNull, reason: raw);
+      }
+    },
+  );
   test('named nodes cannot silently measure an unrelated fallback', () {
     const address = 'https://example.com/video.m4s?sign=a%2Bb';
     expect(tvCdnTarget(address, 'example.com')?.toString(), address);
@@ -119,6 +148,40 @@ void main() {
       );
     },
   );
+
+  test(
+    'finding the fastest sample ignores failures and compares unrounded bytes',
+    () {
+      final samples = {'DNS': const TvCdnSample.error('DNS 解析失败')};
+      expect(TvCdnSample.fastest(samples), isNull);
+      samples.addAll({
+        'k': TvCdnSample.speed(990 * 1024, 1000000),
+        'm': TvCdnSample.speed(1048576, 1000000),
+        'best': TvCdnSample.speed(1048577, 1000000, ipv4: true),
+      });
+      expect(TvCdnSample.fastest(samples), 'best');
+      expect(samples['best']!.label, '1.00 MB/s · IPv4');
+      samples['best'] = const TvCdnSample.error('HTTP 403');
+      expect(TvCdnSample.fastest(samples), 'm');
+      expect(TvCdnSample.speed(0, 1).usable, isFalse);
+    },
+  );
+  test('a proxy error body or wrong range is never the fastest CDN', () async {
+    server.listen((req) async {
+      final r = req.response..headers.contentType = ContentType.binary;
+      if (req.uri.path == '/bad') {
+        r
+          ..statusCode = 206
+          ..headers.set('content-range', 'bytes 64-127/256')
+          ..add(List.filled(64, 1));
+      } else {
+        r.add('<HTML>unavailable</HTML>'.codeUnits);
+      }
+      await r.close();
+    });
+    expect((await probe.sample(source('/bad'))).label, '响应范围错误');
+    expect((await probe.sample(source('/html'))).label, '非媒体响应');
+  });
 
   test('status, empty media and HTML failures are distinct', () async {
     server.listen((request) async {

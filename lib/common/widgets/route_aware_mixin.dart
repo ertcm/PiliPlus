@@ -14,7 +14,24 @@ mixin RouteAwareMixin<T extends StatefulWidget> on State<T>, RouteAware {
   @override
   void initState() {
     super.initState();
-    routeObserver.subscribe(this, Get.routing.route as GetPageRoute);
+    if (!PlatformUtils.isTV) {
+      routeObserver.subscribe(this, Get.routing.route as GetPageRoute);
+    }
+  }
+
+  PageRoute<dynamic>? _tvPage;
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    if (!PlatformUtils.isTV) return;
+    // A player may finish building after a dialog or another page opens.
+    // Get.routing then refers to that newer route, not to this widget.
+    final route = ModalRoute.of(context);
+    if (route is! PageRoute<dynamic> || identical(route, _tvPage)) return;
+    if (_tvPage != null) routeObserver.unsubscribe(this);
+    _tvPage = route;
+    routeObserver.subscribe(this, route);
   }
 
   @override

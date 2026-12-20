@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:PiliPlus/pages/tv/danmaku_layer.dart';
 import 'package:PiliPlus/pages/tv/tv_filters.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/utils/platform_utils.dart';
@@ -52,13 +53,9 @@ class _PlDanmakuState extends State<PlDanmaku> {
       widget.isFileSource,
     );
     if (playerController.enableShowDanmaku.value) {
-      if (widget.isFileSource) {
-        _plDanmakuController.initFileDmIfNeeded();
-      } else {
-        _plDanmakuController.queryDanmaku(
-          DmUtils.calcSegment(playerController.positionInMilliseconds),
-        );
-      }
+      _plDanmakuController.segments.prime(
+        playerController.positionInMilliseconds,
+      );
     }
     playerController
       ..addStatusLister(playerListener)
@@ -78,7 +75,15 @@ class _PlDanmakuState extends State<PlDanmaku> {
       );
     }
     if (widget.cid != oldWidget.cid) {
+      latestAddedPosition = -1;
+      _controller?.clear();
       _plDanmakuController.reset(widget.cid);
+      if (playerController.enableShowDanmaku.value &&
+          playerController.cid == widget.cid) {
+        _plDanmakuController.segments.prime(
+          playerController.positionInMilliseconds,
+        );
+      }
     }
   }
 
@@ -95,7 +100,10 @@ class _PlDanmakuState extends State<PlDanmaku> {
 
   @pragma('vm:notify-debugger-on-exception')
   void videoPositionListen(Duration position) {
-    if (_controller == null || !playerController.enableShowDanmaku.value) {
+    if (_controller == null ||
+        (PlatformUtils.isTV && playerController.cid != widget.cid) ||
+        !playerController.enableShowDanmaku.value ||
+        (PlatformUtils.isTV && playerController.danmakuOpacity.value <= 0)) {
       return;
     }
 
@@ -122,15 +130,16 @@ class _PlDanmakuState extends State<PlDanmaku> {
             currentPosition - previous <= 900
         ? previous + 100
         : currentPosition;
+    final markLikes = PlatformUtils.isTV && tvPref('tv.highLike', true);
+    final blockColorful = DanmakuOptions.blockColorful;
+    final danmakuWeight = DanmakuOptions.danmakuWeight;
     for (var t = start; t <= currentPosition; t += 100) {
       final currentDanmakuList = _plDanmakuController.getCurrentDanmaku(t);
       if (currentDanmakuList == null) continue;
-      final markLikes = PlatformUtils.isTV && tvPref('tv.highLike', true);
-      final blockColorful = DanmakuOptions.blockColorful;
-      final danmakuWeight = DanmakuOptions.danmakuWeight;
       for (DanmakuElem e in currentDanmakuList) {
         if (e.weight < danmakuWeight) continue;
         if (e.mode == 7) {
+          if (_controller!.option.hideSpecial) continue;
           try {
             _controller!.addDanmaku(
               SpecialDanmakuContentItem.fromList(
@@ -175,6 +184,9 @@ class _PlDanmakuState extends State<PlDanmaku> {
     playerController
       ..removePositionListener(videoPositionListen)
       ..removeStatusLister(playerListener);
+    if (identical(playerController.danmakuController, _controller)) {
+      playerController.danmakuController = null;
+    }
     _plDanmakuController.dispose();
     _controller = null;
     super.dispose();
@@ -186,11 +198,20 @@ class _PlDanmakuState extends State<PlDanmaku> {
       notFullscreen: widget.notFullscreen,
       speed: playerController.playbackSpeed,
     );
-    return DanmakuScreen<DanmakuExtra>(
-      createdController: (e) {
-        playerController.danmakuController = _controller = e;
-      },
-      option: option,
-    );
+    void bind(DanmakuController<DanmakuExtra> controller) {
+      playerController.danmakuController = _controller = controller;
+      playerController.danmakuSegments = _plDanmakuController.segments;
+    }
+
+    if (PlatformUtils.isTV) {
+      return TvDanmakuLayer<DanmakuExtra>(
+        visible:
+            playerController.enableShowDanmaku.value &&
+            playerController.danmakuOpacity.value > 0,
+        createdController: bind,
+        option: option,
+      );
+    }
+    return DanmakuScreen<DanmakuExtra>(createdController: bind, option: option);
   }
 }

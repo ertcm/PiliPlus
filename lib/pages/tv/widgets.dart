@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:io' show File;
 import 'dart:math' as math;
 
 import 'package:flutter/services.dart';
@@ -38,11 +39,30 @@ abstract final class TvLook {
   final minimum = 18 + 36 * TvLook.font;
   final height = math
       .min(viewport * .50, available - minimum)
-      .clamp(114.0, 336.0);
+      .clamp(96.0, 336.0);
   return (
     height: height,
     lines: available - height >= minimum + 20 * TvLook.font ? 2 : 1,
   );
+}
+
+String? tvHistoryStamp(int? seconds, {DateTime? now}) {
+  if (seconds == null || seconds <= 0 || seconds > 253402300799) return null;
+  final date = DateTime.fromMillisecondsSinceEpoch(seconds * 1000);
+  final today = now ?? DateTime.now();
+  // Calendar dates (including the night a clock changes) are unambiguous.
+  final days = DateTime.utc(
+    today.year,
+    today.month,
+    today.day,
+  ).difference(DateTime.utc(date.year, date.month, date.day)).inDays;
+  String pad(int n) => n.toString().padLeft(2, '0');
+  if (days == 0 || days == 1) {
+    final time = '${pad(date.hour)}:${pad(date.minute)}';
+    return days == 0 ? '今天 $time' : '昨天 $time';
+  }
+  final day = '${pad(date.month)}-${pad(date.day)}';
+  return today.year == date.year ? day : '${date.year}-$day';
 }
 
 String? tvPublishedDate(int? seconds) {
@@ -141,6 +161,73 @@ class TvBackdrop extends StatelessWidget {
       ),
     ),
     child: child,
+  );
+}
+
+/// Only the clock rebuilds on the minute. Hidden routes and background
+/// activities stop scheduling work until they can be seen again.
+class TvSystemClock extends StatefulWidget {
+  const TvSystemClock({super.key, this.style});
+  final TextStyle? style;
+
+  @override
+  State<TvSystemClock> createState() => _TvSystemClockState();
+}
+
+class _TvSystemClockState extends State<TvSystemClock>
+    with WidgetsBindingObserver {
+  Timer? _tick;
+  late DateTime _now;
+  bool _visible = false;
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeDependencies() {
+    super.didChangeDependencies();
+    _visible = TickerMode.valuesOf(context).enabled;
+    _read();
+  }
+
+  void _read() {
+    _tick?.cancel();
+    _now = DateTime.now();
+    if (!_visible ||
+        WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      return;
+    }
+    _tick = Timer(
+      Duration(milliseconds: 60000 - _now.second * 1000 - _now.millisecond),
+      () {
+        if (mounted) setState(_read);
+      },
+    );
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == .resumed) {
+      setState(_read);
+    } else {
+      _tick?.cancel();
+    }
+  }
+
+  @override
+  void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
+    _tick?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => Text(
+    '${_now.hour.toString().padLeft(2, '0')}:${_now.minute.toString().padLeft(2, '0')}',
+    style: widget.style,
   );
 }
 
@@ -334,8 +421,9 @@ TvKey? tvKey(LogicalKeyboardKey key) => switch (key) {
   LogicalKeyboardKey.mediaPlay => .play,
   LogicalKeyboardKey.mediaPause => .pause,
   LogicalKeyboardKey.mediaPlayPause => .toggle,
-  LogicalKeyboardKey.mediaTrackNext => .next,
-  LogicalKeyboardKey.mediaTrackPrevious => .previous,
+  LogicalKeyboardKey.mediaTrackNext || LogicalKeyboardKey.pageDown => .next,
+  LogicalKeyboardKey.mediaTrackPrevious ||
+  LogicalKeyboardKey.pageUp => .previous,
   _ => null,
 };
 
@@ -346,6 +434,7 @@ class Remote extends StatefulWidget {
     super.key,
     required this.onKey,
     required this.child,
+    this.onMenuHold,
     this.onHold,
     this.onRepeat,
     this.onRelease,
@@ -355,13 +444,32 @@ class Remote extends StatefulWidget {
   final ValueChanged<TvKey> onKey;
   final Widget child;
   final VoidCallback? onHold;
+  final VoidCallback? onMenuHold;
 
   @override
   State<Remote> createState() => _RemoteState();
 }
 
-class _RemoteState extends State<Remote> {
+class _RemoteState extends State<Remote> with WidgetsBindingObserver {
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addObserver(this);
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    // Android need not send a matching key-up when a system overlay takes focus.
+    _foreground = state == AppLifecycleState.resumed;
+    if (!_foreground) _cancel();
+  }
+
+  bool _foreground = true;
+  bool get _active =>
+      mounted && _foreground && ModalRoute.isCurrentOf(context) != false;
+
   Timer? hold, _repeat;
+  TvKey? _held;
   TvKey? _direction;
   void _release() {
     _repeat?.cancel();
@@ -376,10 +484,7 @@ class _RemoteState extends State<Remote> {
   void _startRepeating(TvKey key) {
     _direction = key;
     void tick() {
-      if (!mounted ||
-          widget.onRepeat == null ||
-          _direction != key ||
-          WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed) {
+      if (!_active || widget.onRepeat == null || _direction != key) {
         _release();
         return;
       }
@@ -397,6 +502,7 @@ class _RemoteState extends State<Remote> {
 
   @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     hold?.cancel();
     _repeat?.cancel();
     super.dispose();
@@ -406,6 +512,7 @@ class _RemoteState extends State<Remote> {
     _release();
     hold?.cancel();
     hold = null;
+    _held = null;
   }
 
   @override
@@ -426,6 +533,10 @@ class _RemoteState extends State<Remote> {
       onKeyEvent: (_, event) {
         final key = tvKey(event.logicalKey);
         if (key == null) return KeyEventResult.ignored;
+        if (!_active || event.synthesized) {
+          _cancel();
+          return KeyEventResult.handled;
+        }
         if (key == _direction) {
           if (event is KeyUpEvent) _release();
           return KeyEventResult.handled;
@@ -435,13 +546,25 @@ class _RemoteState extends State<Remote> {
             (key == TvKey.left || key == TvKey.right)) {
           return KeyEventResult.handled;
         }
-        if (key == TvKey.ok && widget.onHold != null) {
+        if (event is KeyUpEvent && _held == key) {
+          final tap = hold?.isActive == true;
+          _cancel();
+          if (tap) widget.onKey(key);
+          return KeyEventResult.handled;
+        }
+        final holdAction = switch (key) {
+          TvKey.ok => widget.onHold,
+          TvKey.menu => widget.onMenuHold,
+          _ => null,
+        };
+        if (holdAction != null) {
           if (event is KeyDownEvent) {
             _cancel();
-            hold = Timer(const Duration(milliseconds: 580), widget.onHold!);
-          } else if (event is KeyUpEvent && hold?.isActive == true) {
-            _cancel();
-            widget.onKey(.ok);
+            _held = key;
+            hold = Timer(const Duration(milliseconds: 580), () {
+              if (!_active || _held != key) return;
+              (key == TvKey.ok ? widget.onHold : widget.onMenuHold)?.call();
+            });
           }
           return KeyEventResult.handled;
         }
@@ -523,10 +646,17 @@ class TvButton extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final accent = tvAccent(context);
+    final light =
+        TvLook.light &&
+        context.findAncestorWidgetOfExactType<TvBackdrop>() != null;
     final foreground = focused
         ? ink
         : selected
-        ? accent
+        ? light
+              ? tvLabelAccent(context)
+              : accent
+        : light && color == surface
+        ? TvLook.text
         : Colors.white;
     return GestureDetector(
       behavior: HitTestBehavior.opaque,
@@ -540,6 +670,8 @@ class TvButton extends StatelessWidget {
               ? accent
               : selected
               ? accent.withValues(alpha: .14)
+              : light && color == surface
+              ? TvLook.card
               : color,
         ),
         child: Row(
@@ -549,12 +681,16 @@ class TvButton extends StatelessWidget {
               Icon(icon, size: 18, color: foreground),
               const SizedBox(width: 7),
             ],
-            Text(
-              title,
-              style: TextStyle(
-                fontSize: size,
-                color: foreground,
-                fontWeight: FontWeight.w600,
+            Flexible(
+              child: Text(
+                title,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  fontSize: size,
+                  color: foreground,
+                  fontWeight: FontWeight.w600,
+                ),
               ),
             ),
           ],
@@ -583,8 +719,11 @@ class TvCover extends StatelessWidget {
     this.portrait = false,
     this.featured = false,
     this.avatar = false,
+    this.localPath,
   });
   final String? url;
+  // Only supplied by the local download index, never by a remote URL.
+  final String? localPath;
   final bool portrait, featured, avatar;
   @override
   Widget build(BuildContext context) {
@@ -595,6 +734,21 @@ class TvCover extends StatelessWidget {
       color: surface,
       child: Center(child: Icon(Icons.live_tv_rounded, color: soft, size: 34)),
     );
+    if (localPath case final path?) {
+      return Image(
+        image: ResizeImage(
+          FileImage(File(path)),
+          width: featured ? 960 : 400,
+          height: featured ? 960 : 400,
+          policy: ResizeImagePolicy.fit,
+        ),
+        fit: BoxFit.cover,
+        errorBuilder: (_, _, _) =>
+            TvCover(url, featured: featured, avatar: avatar),
+        frameBuilder: (_, image, frame, _) =>
+            frame == null ? placeholder : image,
+      );
+    }
     if (!src.startsWith('https://')) return placeholder;
     if ((Uri.tryParse(src)?.host.endsWith('.hdslb.com') ?? false) &&
         !src.contains('@') &&
@@ -689,32 +843,106 @@ Future<int?> chooseTv(
   int initial = 0,
   Widget Function(int, TextStyle)? label,
 }) {
-  if (options.isEmpty) return Future.value();
+  return chooseTvIndexed(
+    context,
+    title,
+    options.length,
+    (i) => options[i],
+    initial: initial,
+    label: label,
+  );
+}
+
+const double tvChoicePanelWidth = 390;
+
+typedef TvChoiceJump = ({int index, String title});
+
+/// A long list can have thousands of rows. Build labels only for the visible
+/// portion, and place the initial selection in view before animating movement.
+Future<int?> chooseTvIndexed(
+  BuildContext context,
+  String title,
+  int count,
+  String Function(int) textAt, {
+  int initial = 0,
+  Widget Function(int, TextStyle)? label,
+  List<TvChoiceJump> jumps = const [],
+  String jumpTitle = "按时间定位",
+}) {
+  if (count <= 0) return Future.value();
   return showDialog<int>(
     context: context,
     barrierColor: Colors.black54,
-    builder: (_) => _Choices(title, options, initial, label),
+    builder: (_) =>
+        _Choices(title, count, textAt, initial, label, jumps, jumpTitle),
   );
 }
 
 class _Choices extends StatefulWidget {
-  const _Choices(this.title, this.options, this.initial, this.label);
+  const _Choices(
+    this.title,
+    this.count,
+    this.textAt,
+    this.initial,
+    this.label,
+    this.jumps,
+    this.jumpTitle,
+  );
+  final String jumpTitle;
   final Widget Function(int, TextStyle)? label;
   final String title;
-  final List<String> options;
+  final int count;
+  final String Function(int) textAt;
+  final List<TvChoiceJump> jumps;
   final int initial;
   @override
   State<_Choices> createState() => _ChoicesState();
 }
 
 class _ChoicesState extends State<_Choices> {
-  late int index = widget.initial.clamp(0, widget.options.length - 1);
-  final scroll = ScrollController();
+  late int index = widget.initial.clamp(0, widget.count - 1);
+  late final scroll = ScrollController(
+    initialScrollOffset: math.max(0.0, (index - 3) * 54.0),
+  );
+  bool _jumping = false;
+
+  void _center() {
+    if (!mounted ||
+        !scroll.hasClients ||
+        !scroll.position.hasContentDimensions) {
+      return;
+    }
+    final p = scroll.position;
+    final offset = ((index + .5) * 54 - p.viewportDimension / 2).clamp(
+      0.0,
+      p.maxScrollExtent,
+    );
+    if ((offset - p.pixels).abs() > 0.5) scroll.jumpTo(offset);
+  }
+
+  Future<void> _jump() async {
+    if (_closing || _jumping || widget.jumps.length < 2) return;
+    _jumping = true;
+    try {
+      final group = widget.jumps.lastIndexWhere((g) => g.index <= index);
+      final target = await chooseTv(context, widget.jumpTitle, [
+        for (final g in widget.jumps) g.title,
+      ], initial: math.max(0, group));
+      if (!mounted || target == null || _closing) return;
+      setState(
+        () => index = widget.jumps[target].index.clamp(0, widget.count - 1),
+      );
+      _center();
+    } finally {
+      _jumping = false;
+    }
+  }
+
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addPostFrameCallback(
-      (_) => revealRow(scroll, index, 54),
+      (_) => _center(),
     );
   }
 
@@ -724,31 +952,54 @@ class _ChoicesState extends State<_Choices> {
     super.dispose();
   }
 
+  bool _closing = false;
+  bool get _paged => widget.count > 7;
+  void _finish([int? value]) {
+    if (_closing || ModalRoute.isCurrentOf(context) != true) return;
+    _closing = true;
+    Navigator.pop(context, value);
+  }
+
   void key(TvKey key) {
-    if (key == TvKey.back || key == TvKey.left) {
-      Navigator.pop(context);
-    } else if (key == TvKey.ok) {
-      Navigator.pop(context, index);
-    } else if (key == TvKey.down || key == TvKey.up) {
-      setState(
-        () => index = (index + (key == TvKey.up ? -1 : 1)).clamp(
-          0,
-          widget.options.length - 1,
-        ),
-      );
-      revealRow(scroll, index, 54);
+    if (_closing || _jumping) return;
+    if (key == TvKey.menu && widget.jumps.length > 1) {
+      _jump();
+      return;
     }
+    if (key == TvKey.back || key == TvKey.left && !_paged) {
+      _finish();
+      return;
+    }
+    if (key == TvKey.ok) {
+      _finish(index);
+      return;
+    }
+    final jump = scroll.hasClients
+        ? math.max(1, (scroll.position.viewportDimension / 54).floor())
+        : 6;
+    final delta = switch (key) {
+      TvKey.up => -1,
+      TvKey.down => 1,
+      TvKey.left || TvKey.previous when _paged => -jump,
+      TvKey.right || TvKey.next when _paged => jump,
+      _ => 0,
+    };
+    if (delta == 0) return;
+    final next = (index + delta).clamp(0, widget.count - 1);
+    if (next != index) setState(() => index = next);
+    revealRow(scroll, index, 54);
   }
 
   @override
   Widget build(BuildContext context) => Remote(
     onKey: key,
+    onHold: widget.jumps.length > 1 ? _jump : null,
     child: TvStage(
       child: Align(
         alignment: Alignment.centerRight,
         child: Container(
           decoration: tvPanel(context),
-          width: 390,
+          width: tvChoicePanelWidth,
           padding: const EdgeInsets.fromLTRB(26, 32, 26, 24),
           child: Column(
             crossAxisAlignment: CrossAxisAlignment.start,
@@ -767,9 +1018,9 @@ class _ChoicesState extends State<_Choices> {
                 child: ListView.builder(
                   controller: scroll,
                   itemExtent: 54,
-                  itemCount: widget.options.length,
+                  itemCount: widget.count,
                   itemBuilder: (_, i) => GestureDetector(
-                    onTap: () => Navigator.pop(context, i),
+                    onTap: () => _finish(i),
                     child: Container(
                       alignment: Alignment.centerLeft,
                       margin: const EdgeInsets.symmetric(vertical: 3),
@@ -789,7 +1040,7 @@ class _ChoicesState extends State<_Choices> {
                             ),
                           ) ??
                           Text(
-                            widget.options[i],
+                            widget.textAt(i),
                             maxLines: 2,
                             overflow: TextOverflow.ellipsis,
                             style: TextStyle(
@@ -801,10 +1052,25 @@ class _ChoicesState extends State<_Choices> {
                   ),
                 ),
               ),
+              if (widget.jumps.length > 1) ...[
+                const SizedBox(height: 7),
+                GestureDetector(
+                  onTap: _jump,
+                  child: Text(
+                    '菜单 / 长按确认  ·  ${widget.jumpTitle}',
+                    style: TextStyle(color: tvAccent(context), fontSize: 14),
+                  ),
+                ),
+              ],
               const SizedBox(height: 13),
-              const Text(
-                '↑ ↓ 选择       确认 应用       返回 关闭',
-                style: TextStyle(fontSize: 13, color: soft),
+              FittedBox(
+                fit: BoxFit.scaleDown,
+                child: Text(
+                  _paged
+                      ? '${index + 1} / ${widget.count}     ↑↓ 选择   ←→ 翻页   确认 应用   返回 关闭'
+                      : '↑ ↓ 选择       确认 应用       返回 关闭',
+                  style: const TextStyle(fontSize: 13, color: soft),
+                ),
               ),
             ],
           ),

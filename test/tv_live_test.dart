@@ -1,5 +1,7 @@
+import 'package:PiliPlus/pages/tv/pictures.dart' show tvLivePhotoSources;
 import 'package:PiliPlus/pages/tv/live_guide.dart';
 import 'package:PiliPlus/pages/tv/live_chat.dart';
+import 'package:PiliPlus/pages/tv/widgets.dart' show TvLook;
 import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_test/flutter_test.dart';
@@ -23,6 +25,24 @@ Future<void> press(WidgetTester t, List<LogicalKeyboardKey> keys) async {
 }
 
 void main() {
+  test(
+    'Live Photo handles relative image service URLs without duplicate clips',
+    () {
+      expect(
+        tvLivePhotoSources([
+          '//i0.hdslb.com/live.mp4',
+          'http://i0.hdslb.com/live.mp4',
+          '',
+          '//',
+          'file:///tmp',
+          'https://a:b@example.org/file',
+          'https://example.org/a.mp4?p=1',
+        ]),
+        ['https://i0.hdslb.com/live.mp4', 'https://example.org/a.mp4?p=1'],
+      );
+    },
+  );
+
   testWidgets('reopening a popular area preserves the chosen group', (t) async {
     await t.pumpWidget(
       MaterialApp(
@@ -146,6 +166,49 @@ void main() {
     expect(tvVisibleChat(data, 8, persist: false).map((e) => e.id), [3, 2]);
     expect(tvVisibleChat(data, 8, persist: true).map((e) => e.id), [3, 2, 1]);
   });
+  testWidgets(
+    'long Super Chats fit the largest font and remain selectable after paging',
+    (t) async {
+      final previous = TvLook.font;
+      TvLook.font = 1.15;
+      addTearDown(() => TvLook.font = previous);
+      int? chosen;
+      final now = DateTime.now().millisecondsSinceEpoch ~/ 1000;
+      final items = <TvChat>[
+        for (int i = 10; i > 0; --i)
+          (
+            id: i,
+            price: 1000,
+            start: now - 20 + i,
+            end: now + 5400,
+            author: '用户$i 上舰舰长' * 3,
+            message: '留言$i 第一行很长\n第二行也很长 ' * 6,
+          ),
+      ];
+      await t.pumpWidget(
+        MaterialApp(
+          home: TvChatRail(
+            items: items,
+            persist: true,
+            reload: () async {},
+            read: (v) async {
+              chosen = v.id;
+            },
+          ),
+        ),
+      );
+      await t.pumpAndSettle();
+      expect(t.takeException(), isNull);
+      await press(t, [right, right, enter]);
+      expect(chosen, 4);
+      final list = t.getRect(find.byType(ListView));
+      final card = t.getRect(find.textContaining('留言4 '));
+      expect(card.bottom, lessThanOrEqualTo(list.bottom));
+      expect(card.top, greaterThanOrEqualTo(list.top));
+      await t.pumpWidget(const SizedBox());
+    },
+  );
+
   testWidgets('a newly arrived message never steals the current entry', (
     t,
   ) async {

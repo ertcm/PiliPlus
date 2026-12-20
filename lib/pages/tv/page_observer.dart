@@ -23,7 +23,13 @@ class TvPageObserver extends RouteObserver<PageRoute<dynamic>> {
 
   @override
   void didRemove(Route<dynamic> route, Route<dynamic>? previousRoute) {
+    final wasTop = _pages.lastOrNull == route;
     _pages.remove(route);
+    if (wasTop && _pages.isNotEmpty) {
+      // RouteObserver only dispatches didPopNext from didPop. Removing a
+      // foreground shelf reveals exactly the same page as pressing BACK.
+      super.didPop(route, _pages.last);
+    }
     super.didRemove(route, previousRoute);
   }
 

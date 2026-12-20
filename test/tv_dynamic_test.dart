@@ -78,7 +78,8 @@ void main() {
     }
   }
 
-  const a = (mid: 11, name: '账号一'), b = (mid: 22, name: '账号二');
+  const a = (mid: 11, name: '账号一', session: 'a'),
+      b = (mid: 22, name: '账号二', session: 'b');
   TvDynAccount? user;
   TvDynDraft? draft;
   Future<void> start(
@@ -122,12 +123,25 @@ void main() {
     await press(t, [right, right, right, ok]);
     expect(draft, (
       owner: 11,
+      session: 'a',
       private: true,
       reply: 1,
       source: null,
       text: '草稿',
     ));
   });
+  testWidgets(
+    'renewing the same login also requires a fresh dynamic confirmation',
+    (t) async {
+      await start(t);
+      user = (mid: a.mid, name: a.name, session: 'a2');
+      await press(t, [right, right, right, ok]);
+      expect(draft, isNull);
+      expect(find.text('确认发布'), findsOneWidget);
+      await press(t, [right, right, right, ok]);
+      expect(draft?.session, 'a2');
+    },
+  );
   testWidgets('switching accounts invalidates confirmation', (t) async {
     await start(t);
     user = b;
@@ -148,6 +162,7 @@ void main() {
       await press(t, [right, ok]);
       expect(draft, (
         owner: 22,
+        session: 'b',
         private: false,
         reply: 0,
         source: '54',

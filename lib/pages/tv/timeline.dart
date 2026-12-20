@@ -35,6 +35,28 @@ List<double> tvPeaks(List<double>? data, {int limit = 1024}) {
   return peaks;
 }
 
+({double left, double length})? tvMarkBounds(
+  double start,
+  double end,
+  double width,
+) {
+  if (!start.isFinite ||
+      !end.isFinite ||
+      !width.isFinite ||
+      width <= 0 ||
+      end < start ||
+      end < 0 ||
+      start > 1) {
+    return null;
+  }
+  final from = start.clamp(0.0, 1.0);
+  final to = end.clamp(0.0, 1.0);
+  final length = ((to - from) * width)
+      .clamp(math.min(width, 4.0), width)
+      .toDouble();
+  return (left: (from * width).clamp(0.0, width - length), length: length);
+}
+
 class TvTimeline extends StatefulWidget {
   const TvTimeline({
     super.key,
@@ -176,19 +198,16 @@ class _Track extends CustomPainter {
     if (buffer > at) bar(buffer, Colors.white38);
     bar(at, color);
     for (final m in marks) {
-      if (!m.start.isFinite || !m.end.isFinite || m.end < m.start) continue;
-      final length = ((m.end - m.start) * width).clamp(
-        math.min(width, 4.0),
-        width,
-      );
-      final left = (m.start * width).clamp(0.0, width - length);
+      final bounds = tvMarkBounds(m.start, m.end, width);
+      if (bounds == null) continue;
+      final (:left, :length) = bounds;
       final thickness = compact ? h : 9.0;
       canvas.drawRRect(
         RRect.fromRectAndRadius(
           Rect.fromLTWH(
             left,
             center - thickness / 2,
-            length.toDouble(),
+            length,
             thickness,
           ),
           Radius.circular(compact ? 0 : 2),

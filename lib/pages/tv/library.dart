@@ -2,23 +2,141 @@ part of 'home.dart';
 
 extension _Library on _TvHomeState {
   bool get _inLibrary => channel == Channel.mine && (tab == 1 || tab == 2);
+  bool get _listSearch =>
+      channel == Channel.mine &&
+      feed.librarySearch.isNotEmpty &&
+      (tab == 0 || tab == 1 || tab == 2 && feed.folder != null);
+  bool get _noListMatches =>
+      _listSearch &&
+      !feed.busy &&
+      !feed.loginRequired &&
+      feed.items.isEmpty &&
+      !feed.filteredPage &&
+      feed.error == null;
+
+  void _clearListSearch() {
+    if (!_listSearch) return;
+    area = _Area.content;
+    _selectTab(tab, folder: feed.folder, librarySearch: '');
+  }
+
+  Widget _libraryStatus(Color accent) {
+    final history = tab == 0 || tab == 8;
+    final other =
+        history &&
+        feed.historyOwner.isLogin &&
+        feed.historyOwner != Accounts.main;
+    final showHint = area == _Area.content && tab == 0;
+    if (!other && !_listSearch && !showHint && !_inLibrary) {
+      return const SizedBox.shrink();
+    }
+    final hold = feed.items.isEmpty ? '长按确认' : _moreHold;
+    return Container(
+      constraints: const BoxConstraints(maxWidth: 218),
+      margin: const EdgeInsets.only(right: 12),
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.end,
+        children: [
+          if (other)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                '记录观看 · UID ${feed.historyOwner.mid}',
+                style: TextStyle(color: accent, fontSize: 13),
+              ),
+            ),
+          if (_listSearch)
+            GestureDetector(
+              onTap: _clearListSearch,
+              child: Row(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(Icons.search_rounded, size: 17, color: accent),
+                  const SizedBox(width: 5),
+                  Flexible(
+                    child: Text(
+                      feed.librarySearch,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: accent,
+                        fontSize: 14,
+                        fontWeight: FontWeight.bold,
+                      ),
+                    ),
+                  ),
+                  const SizedBox(width: 12),
+                  Text(
+                    '返回清除',
+                    style: TextStyle(color: TvLook.hint, fontSize: 13),
+                  ),
+                ],
+              ),
+            )
+          else if (showHint || _inLibrary)
+            Text(
+              showHint ? '$hold · 搜索与管理' : _libraryHint,
+              maxLines: 1,
+              overflow: TextOverflow.ellipsis,
+              style: TextStyle(
+                color: feed.customLibrary ? accent : TvLook.hint,
+                fontSize: 13,
+              ),
+            ),
+        ],
+      ),
+    );
+  }
+
   String get _libraryHint {
-    if (tab == 2 && feed.folder == null) return '菜单 · 新建或管理收藏夹';
+    if (tab == 2 && feed.folder == null) {
+      return feed.items.isEmpty ? '长按菜单 · 新建收藏夹' : '$_moreHold · 管理收藏夹';
+    }
+    if (feed.items.isEmpty && feed.librarySearch.isEmpty && !feed.unfinished) {
+      return '长按菜单 · 搜索和排序';
+    }
     if (feed.unfinished) {
-      return '未看完 · ${feed.librarySearch.isEmpty ? "菜单筛选" : feed.librarySearch}';
+      return '未看完 · ${feed.librarySearch.isEmpty ? "长按菜单筛选" : feed.librarySearch}';
     }
     if (feed.librarySearch.isNotEmpty) return '搜索 · ${feed.librarySearch}';
     if (feed.libraryOrder > 0) {
       return tab == 1 ? '最早添加' : FavOrderType.values[feed.libraryOrder].label;
     }
-    return '长按确认 · 多选和播放全部';
+    return '$_moreHold · 多选和播放全部';
   }
 
   bool _validLibrary(TvFeed source) =>
       mounted &&
       source == feed &&
       Accounts.main.isLogin &&
-      source.account == Accounts.main.mid;
+      source.accountSession == Accounts.mainSession;
+
+  // A nested details page or player can edit the list. Apply confirmed
+  // removals to the visible grid without losing the focused neighbour.
+  void _syncLater(TvFeed source) {
+    if (!_validLibrary(source) ||
+        source.tab != 1 ||
+        source.channel != Channel.mine) {
+      return;
+    }
+    final changes = TvLater.current;
+    if (source.laterRevision == changes.revision && !source.unfinished) return;
+    if (source.laterRevision < changes.lastAddition) {
+      // A new item may be at either end or excluded by the active filters.
+      _selectTab(1);
+      return;
+    }
+    source.laterRevision = changes.revision;
+    final next = source.reconcileLater(changes, index);
+    if (next == null) return;
+    index = next;
+    _rebuild();
+    _revealLibrary(source);
+    if (source.more && source.items.length - index < columns * 3) {
+      unawaited(_load());
+    }
+  }
 
   Map<String, Future<void> Function()> _libraryActions(TvItem? item) {
     if (!_inLibrary || !Accounts.main.isLogin) return const {};
@@ -28,10 +146,12 @@ extension _Library on _TvHomeState {
         if (item != null && item.folder != null) ...{
           '编辑收藏夹': () =>
               _runLibrary((source) => _folderEditor(source, item.folder)),
-          '收藏夹排序': () =>
-              _runLibrary((source) => _folderOrder(source, item.folder!)),
-          '删除收藏夹': () =>
-              _runLibrary((source) => _deleteFolder(source, item.folder!)),
+          if (!item.defaultFolder && (feed.more || feed.items.length > 2))
+            '收藏夹排序': () =>
+                _runLibrary((source) => _folderOrder(source, item.folder!)),
+          if (!item.defaultFolder)
+            '删除收藏夹': () =>
+                _runLibrary((source) => _deleteFolder(source, item.folder!)),
         },
       };
     }
@@ -49,9 +169,7 @@ extension _Library on _TvHomeState {
           }
         },
       tab == 1 ? '搜索稍后再看' : '搜索收藏夹': _librarySearch,
-      if (feed.librarySearch.isNotEmpty)
-        '清除搜索': () async =>
-            _selectTab(tab, folder: feed.folder, librarySearch: ''),
+      if (feed.librarySearch.isNotEmpty) '清除搜索': () async => _clearListSearch(),
       '排序': () => _libraryOrder(item),
     };
   }
@@ -61,26 +179,30 @@ extension _Library on _TvHomeState {
     if (opening || !_validLibrary(source)) return;
     _setOpening(true);
     try {
-      if (await run(source) && _validLibrary(source)) {
-        if (parent != null) {
-          // A move or copy may change counts in both folders.
-          final old = parent!;
-          final updated = TvFeed(Channel.mine, 2);
-          final position = parentIndex;
-          while (_validLibrary(source) &&
-              updated.more &&
-              updated.items.length <= position) {
-            await updated.load();
-            if (updated.error != null) break;
-          }
-          if (_validLibrary(source) &&
-              old == parent &&
-              updated.error == null &&
-              updated.items.length > position) {
-            parent = updated;
-          }
+      if (!await run(source) || !_validLibrary(source)) return;
+      if (tab == 2 && source.folder == null) {
+        final updated = TvFeed(Channel.mine, 2);
+        final focus = index < 0
+            ? null
+            : source.items.elementAtOrNull(index)?.identity;
+        while (_validLibrary(source) &&
+            updated.more &&
+            updated.items.length <= index) {
+          await updated.load();
+          if (updated.error != null || updated.loginRequired) break;
         }
-        if (_validLibrary(source)) _selectTab(tab, folder: source.folder);
+        if (!_validLibrary(source)) return;
+        if (updated.error != null) {
+          SmartDialog.showToast('收藏夹已变更，按菜单刷新列表');
+          return;
+        }
+        final match = updated.items.indexWhere((e) => e.identity == focus);
+        feed = updated;
+        index = match >= 0
+            ? match
+            : index.clamp(0, math.max(0, updated.items.length - 1));
+        _rebuild();
+        _revealLibrary(updated);
       }
     } catch (_) {
       if (mounted) SmartDialog.showToast('操作未完成，请刷新后核对');
@@ -89,15 +211,68 @@ extension _Library on _TvHomeState {
     }
   }
 
+  void _revealLibrary(TvFeed source) {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (_validLibrary(source) && source.items.isNotEmpty) _reveal();
+    });
+  }
+
+  // The list endpoints may still be serving the old folder immediately
+  // after a successful write. Refresh only changed cards and never replace
+  // an already newer shelf or the current selection.
+  Future<void> _updateFolders(TvFeed shelf, Set<int> ids) async {
+    shelf.pendingFolders.addAll(ids);
+    final ticket = ++shelf.folderRevision;
+    bool current() =>
+        mounted &&
+        (shelf == parent || shelf == feed) &&
+        ticket == shelf.folderRevision &&
+        Accounts.main.isLogin &&
+        shelf.account == Accounts.main.mid;
+    await Future<void>.delayed(const Duration(milliseconds: 950));
+    if (!current()) return;
+    for (final id in shelf.pendingFolders.toList()) {
+      if (!current()) return;
+      final i = shelf.items.indexWhere((v) => v.folder == id);
+      if (i < 0) continue;
+      try {
+        final info = (await FavHttp.favFolderInfo(mediaId: id)).data;
+        if (!current()) return;
+        if (info.id != id ||
+            info.mid != shelf.account ||
+            info.attr < 0 ||
+            info.title.isEmpty) {
+          continue;
+        }
+        if (i < shelf.items.length && shelf.items[i].folder == id) {
+          shelf.items[i] = TvItem.favoriteFolder(info);
+          if (shelf == feed) _rebuild();
+        }
+      } catch (_) {
+        // The completed write must not be repeated when this read fails.
+      }
+    }
+    if (current()) shelf.pendingFolders.clear();
+  }
+
   Future<void> _librarySearch() async {
+    final source = feed;
+    if (!source.currentAccount || feed.loginRequired) return;
     final term = await tvInput(
       context,
-      tab == 1 ? '搜索稍后再看' : '搜索收藏夹',
-      initial: feed.librarySearch,
-      hint: '输入关键词，留空显示全部',
+      switch (tab) {
+        0 => '搜索观看记录',
+        1 => '搜索稍后再看',
+        _ => '搜索收藏夹',
+      },
+      initial: source.librarySearch,
+      hint: tab == 0 ? '输入视频标题或 UP 主' : '输入关键词，留空显示全部',
+      search: true,
+      maxLength: 120,
     );
-    if (term != null && mounted) {
-      _selectTab(tab, folder: feed.folder, librarySearch: term.trim());
+    if (term != null && mounted && source == feed && source.currentAccount) {
+      area = _Area.content;
+      _selectTab(source.tab, folder: source.folder, librarySearch: term.trim());
     }
   }
 
@@ -110,7 +285,10 @@ extension _Library on _TvHomeState {
       ] else ...[
         for (final type in FavOrderType.values) type.label,
       ],
-      if (!later && item?.favResource != null && !feed.customLibrary)
+      if (!later &&
+          item?.favResource != null &&
+          !feed.customLibrary &&
+          (feed.items.length > 1 || feed.more))
         '调整当前视频位置',
     ];
     final i = await chooseTv(
@@ -144,7 +322,9 @@ extension _Library on _TvHomeState {
       return null;
     }
     final info = result.data;
-    if (info.id != id || info.mid != source.account || info.attr < 0) {
+    if (info.id != id ||
+        (info.mid != 0 ? info.mid : info.upper?.mid) != source.account ||
+        info.attr < 0) {
       SmartDialog.showToast('只能管理当前账号的收藏夹');
       return null;
     }
@@ -253,7 +433,12 @@ extension _Library on _TvHomeState {
     final data = (await FavHttp.allFavFolders(source.account)).data;
     return [
       for (final f in data.list ?? const <FavFolderInfo>[])
-        if (f.id > 0 && (f.mid == 0 || f.mid == source.account)) f,
+        if (f.id > 0 &&
+            (f.mid == 0 || f.mid == source.account) &&
+            (f.upper?.mid == null ||
+                f.upper!.mid == 0 ||
+                f.upper!.mid == source.account))
+          f,
     ];
   }
 
@@ -329,6 +514,8 @@ extension _Library on _TvHomeState {
       ],
       more: source.more,
     );
+    TvLibraryPlan? committed;
+    int? changedTarget;
     final first = snapshot();
     final selected = _resource(item);
     if (selected == null || first.rows.isEmpty) return false;
@@ -357,7 +544,9 @@ extension _Library on _TvHomeState {
           final action = plan.action;
           if (action == TvLibraryAction.sort) {
             if (!favorites || source.customLibrary) return false;
-            final ids = snapshot().rows.map((r) => r.id).toList();
+            final ids = tvUniqueLibraryRows(snapshot().rows)
+                .map((r) => r.id)
+                .toList();
             final from = ids.indexOf(selected), to = plan.destination!;
             final order = tvReorderResource(ids, from, to);
             return tvConfirmLibrary(
@@ -367,10 +556,12 @@ extension _Library on _TvHomeState {
               '确认排序',
               () async {
                 if (!_validLibrary(source)) return false;
-                return _response(
-                  await FavHttp.sortFav(mediaId: sourceId, sort: order),
-                  '排序完成',
+                final response = await FavHttp.sortFav(
+                  mediaId: sourceId,
+                  sort: order,
                 );
+                if (response.isSuccess) committed = plan;
+                return _response(response, '排序完成');
               },
             );
           }
@@ -420,7 +611,10 @@ extension _Library on _TvHomeState {
                             resources: resources,
                             delIds: sourceId.toString(),
                           )
-                        : await UserHttp.toViewDel(aids: resources)
+                        : await UserHttp.toViewDel(
+                            aids: resources,
+                            notify: false,
+                          )
                   : await FavHttp.copyOrMoveFav(
                       isCopy: copy,
                       isFav: favorites,
@@ -429,12 +623,48 @@ extension _Library on _TvHomeState {
                       mid: copy ? source.account : null,
                       resources: resources,
                     );
+              if (response.isSuccess) {
+                committed = plan;
+                changedTarget = target?.id;
+              }
               return _response(response, '$verb成功 · ${rows.length} 项');
             },
           );
         },
       ),
     );
-    return ok == true;
+    final plan = committed;
+    if (ok != true || plan == null || !_validLibrary(source)) return false;
+    final removes =
+        plan.action == TvLibraryAction.remove ||
+        plan.action == TvLibraryAction.move;
+    index = plan.apply(source.items, _resource, index);
+    if (removes) {
+      source.accountForRemoval(plan.rows.map((r) => r.id));
+      if (source.tab == 1) {
+        final changes = TvLater.current
+          ..committed(
+            plan.rows.map((r) => int.tryParse(r.id)).whereType<int>(),
+            added: false,
+          );
+        source.laterRevision = changes.revision;
+      }
+    }
+    _rebuild();
+    _revealLibrary(source);
+    final shelf = parent;
+    if (shelf != null) {
+      unawaited(
+        _updateFolders(shelf, {
+          if (plan.action != TvLibraryAction.copy && folder?.folder != null)
+            folder!.folder!,
+          ?changedTarget,
+        }),
+      );
+    }
+    if (removes && source.more && source.items.length - index < columns * 3) {
+      unawaited(_load());
+    }
+    return true;
   }
 }

@@ -8,12 +8,14 @@ import 'package:PiliPlus/http/browser_ua.dart';
 import 'package:PiliPlus/main.dart' show webViewEnvironment;
 import 'package:PiliPlus/models/common/webview_menu_type.dart';
 import 'package:PiliPlus/plugin/linux_webview.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:PiliPlus/utils/app_scheme.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
 import 'package:PiliPlus/utils/extension/string_ext.dart';
 import 'package:PiliPlus/utils/linux_cookie_manager.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
+import 'package:PiliPlus/utils/platform_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/rendering.dart';
@@ -52,6 +54,25 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
   final RxDouble _progress = 1.0.obs;
   bool _inApp = false;
   bool _off = false;
+  bool _waitingForCookies = PlatformUtils.isTV;
+  bool _cookieError = false;
+
+  Future<void> _prepareTvSession() async {
+    final session = Accounts.mainSession;
+    var ready = false;
+    try {
+      await Future.sync(() => LoginUtils.setWebCookie(Accounts.main))
+          .timeout(const Duration(seconds: 6));
+      ready = session == Accounts.mainSession;
+    } catch (_) {
+      // A firmware without a working WebView must not affect the home page.
+    }
+    if (!mounted || _isPop) return;
+    setState(() {
+      _waitingForCookies = false;
+      _cookieError = !ready;
+    });
+  }
 
   InAppWebViewController? _webViewController;
   LinuxWebViewController? _linuxController;
@@ -72,9 +93,11 @@ class _WebviewPageState extends State<WebviewPage> with RouteAware {
       _off = map['off'] ?? false;
     }
 
-    if (Platform.isAndroid) {
-      routeObserver.subscribe(this, Get.routing.route as GetPageRoute);
+    if (Get.routing.route case final GetPageRoute route
+        when Platform.isAndroid) {
+      routeObserver.subscribe(this, route);
     }
+    if (_waitingForCookies) unawaited(_prepareTvSession());
   }
 
   @override
@@ -339,6 +362,22 @@ document.addEventListener('click', function(e) {
   Widget build(BuildContext context) {
     if (Platform.isLinux) {
       return _buildLinuxView(context);
+    }
+    if (_waitingForCookies || _cookieError) {
+      return Scaffold(
+        body: Center(
+          child: _waitingForCookies
+              ? const CircularProgressIndicator()
+              : TextButton(
+                  autofocus: true,
+                  onPressed: () {
+                    setState(() => _waitingForCookies = true);
+                    unawaited(_prepareTvSession());
+                  },
+                  child: const Text('网页组件暂时不可用，按确认重试或返回退出'),
+                ),
+        ),
+      );
     }
     return Scaffold(
       appBar: widget.url != null

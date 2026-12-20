@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:math' as math;
 
@@ -230,6 +231,65 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
       await tester.pump(const Duration(milliseconds: 200));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'audience skips hidden intervals, catches up once on resume and ignores late video replies',
+    (tester) async {
+      int calls = 0;
+      final delayed = Completer<String?>();
+      Widget screen(int cid) => app(
+        TvVideoAudience(
+          key: ValueKey(cid),
+          load: () async {
+            calls++;
+            if (cid == 2) return delayed.future;
+            if (cid == 4) throw StateError('offline');
+            return 'audience $calls';
+          },
+        ),
+      );
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pumpWidget(screen(1));
+      await tester.pumpAndSettle();
+      expect(calls, 1);
+      expect(find.text('audience 1'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.hidden);
+      await tester.pump(const Duration(minutes: 3));
+      expect(calls, 1);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      await tester.pump();
+      expect(find.text('audience 2'), findsOneWidget);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.inactive);
+      tester.binding.handleAppLifecycleStateChanged(AppLifecycleState.resumed);
+      await tester.pump();
+      expect(calls, 2);
+      final ctx = tester.element(find.byType(TvVideoAudience));
+      unawaited(
+        showDialog<void>(context: ctx, builder: (_) => const Text('menu')),
+      );
+      await tester.pumpAndSettle();
+      await tester.pump(const Duration(seconds: 46));
+      expect(calls, 2);
+      Navigator.of(ctx).pop();
+      await tester.pumpAndSettle();
+      expect(calls, 3);
+      await tester.pumpWidget(screen(2));
+      await tester.pump(const Duration(seconds: 50));
+      expect(calls, 4);
+      await tester.pumpWidget(screen(3));
+      await tester.pump();
+      delayed.complete('wrong episode');
+      await tester.pump();
+      expect(find.text('wrong episode'), findsNothing);
+      expect(find.text('audience 5'), findsOneWidget);
+      await tester.pumpWidget(screen(4));
+      await tester.pump();
+      expect(find.byType(Text), findsNothing);
+      expect(tester.takeException(), isNull);
+      await tester.pumpWidget(const SizedBox());
     },
   );
 

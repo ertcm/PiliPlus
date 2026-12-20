@@ -2,7 +2,6 @@ part of 'package:PiliPlus/pages/live_room/controller.dart';
 
 mixin _LiveDMMixin
     on GetxController, _LiveDataMixin, _LiveSCMixin, _LiveBlockMixin {
-  LiveDmInfoData? dmInfo;
   List<RichTextItem>? savedDanmaku;
 
   int builtLength = 0;
@@ -19,38 +18,41 @@ mixin _LiveDMMixin
     super.onInit();
   }
 
-  Future<void> prefetchDM() async {
-    final res = await LiveHttp.liveRoomDmPrefetch(roomId: roomId);
-    if (res case Success(:final response)) {
-      if (response != null && response.isNotEmpty) {
-        messages.addAll(
-          response.where((item) => !isBlocked(item.text, item.extra.mid)),
-        );
-        scrollToBottom();
+  Future<void> prefetchDM(bool Function() current) async {
+    try {
+      final res = await LiveHttp.liveRoomDmPrefetch(roomId: roomId);
+      if (!current()) return;
+      if (res case Success(:final response)) {
+        if (response != null && response.isNotEmpty) {
+          messages.addAll(
+            response.where((item) => !isBlocked(item.text, item.extra.mid)),
+          );
+          scrollToBottom();
+        }
       }
-    } else {
-      if (kDebugMode) {
-        Utils.reportError(res.toString());
-      }
+    } catch (_) {
+      // Old chat history is optional.
     }
   }
 
   void refreshMsgIfNeeded() {
     if (shouldRefresh) {
-      WidgetsBinding.instance.addPostFrameCallback((_) => messages.refresh());
+      WidgetsBinding.instance.addPostFrameCallback((_) {
+        if (!isClosed) messages.refresh();
+      });
     }
   }
 
   void scrollToBottom() {
     EasyThrottle.throttle(
-      'liveDm',
+      'liveDm$roomId',
       const Duration(milliseconds: 500),
       () => WidgetsBinding.instance.addPostFrameCallback(_scrollToBottom),
     );
   }
 
   void _scrollToBottom([_]) {
-    if (scrollController.hasClients) {
+    if (!isClosed && scrollController.hasClients) {
       scrollController.animateTo(
         scrollController.position.maxScrollExtent,
         duration: const Duration(milliseconds: 500),
@@ -70,7 +72,7 @@ mixin _LiveDMMixin
   }
 
   void _jumpToBottom([_]) {
-    if (scrollController.hasClients) {
+    if (!isClosed && scrollController.hasClients) {
       scrollController.jumpTo(scrollController.position.maxScrollExtent);
     }
   }

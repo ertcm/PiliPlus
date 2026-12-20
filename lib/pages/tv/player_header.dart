@@ -6,11 +6,11 @@ extension _PlayerHeader on TvPlayerState {
       : intro is UgcIntroController
       ? intro!.videoDetail.value.owner?.mid
       : null;
-  bool get _canFollow =>
+  bool get _hasAuthor =>
       tvPref('tv.author', true) &&
       (_authorId ?? 0) > 0 &&
-      _authorName != null &&
-      _authorId != Accounts.main.mid;
+      _authorName?.trim().isNotEmpty == true;
+  bool get _canFollow => _hasAuthor && _authorId != Accounts.main.mid;
 
   Widget _authorBar() => Obx(() {
     final name = _authorName;
@@ -19,26 +19,30 @@ extension _PlayerHeader on TvPlayerState {
     final face = streaming
         ? live!.roomInfoH5.value?.anchorInfo?.baseInfo?.face
         : intro?.videoDetail.value.owner?.face;
-    if (streaming && !_checkedAuthors.contains(id) && Accounts.main.isLogin) {
+    if (streaming &&
+        id != Accounts.main.mid &&
+        !_checkedAuthors.contains(id) &&
+        Accounts.main.isLogin) {
       WidgetsBinding.instance.addPostFrameCallback(
         (_) => _readLiveRelation(id),
       );
     }
     final followed = streaming
         ? liveFollow[id] == true
-        : const {1, 2, 6}.contains(
+        : const {-10, 1, 2, 6}.contains(
             (intro as UgcIntroController).followStatus.value.attribute,
           );
     final color = tvAccent(context);
+    final foreground = authorFocus || !followed ? ink : Colors.white;
     return Row(
       children: [
         GestureDetector(
           onTap: _member,
           child: Container(
-            padding: const EdgeInsets.all(1.5),
-            decoration: const BoxDecoration(
+            padding: EdgeInsets.all(authorFocus && !_canFollow ? 3 : 1.5),
+            decoration: BoxDecoration(
               shape: BoxShape.circle,
-              color: Colors.white70,
+              color: authorFocus && !_canFollow ? color : Colors.white70,
             ),
             child: ClipOval(
               child: SizedBox.square(
@@ -90,7 +94,7 @@ extension _PlayerHeader on TvPlayerState {
                   Icon(
                     followed ? Icons.check : Icons.add,
                     size: 18,
-                    color: authorFocus ? Colors.black : Colors.white,
+                    color: foreground,
                   ),
                   const SizedBox(width: 4),
                   Text(
@@ -98,7 +102,7 @@ extension _PlayerHeader on TvPlayerState {
                     style: TextStyle(
                       fontSize: 15,
                       fontWeight: FontWeight.w700,
-                      color: authorFocus ? Colors.black : Colors.white,
+                      color: foreground,
                     ),
                   ),
                 ],
@@ -119,10 +123,15 @@ extension _PlayerHeader on TvPlayerState {
     final ctr = video!;
     final cid = ctr.cid.value;
     if (cid < 1) return const SizedBox.shrink();
-    return _VideoAudience(
-      key: ValueKey((ctr.bvid, cid)),
-      bvid: ctr.bvid,
-      cid: cid,
+    final bv = ctr.bvid;
+    return TvVideoAudience(
+      key: ValueKey((bv, cid)),
+      load: () async {
+        final response = await VideoHttp.onlineTotal(bvid: bv, cid: cid);
+        return response.isSuccess && response.data.isNotEmpty
+            ? '${response.data} 人正在看'
+            : null;
+      },
     );
   });
 }
@@ -130,55 +139,3 @@ extension _PlayerHeader on TvPlayerState {
 Widget _countLabel(String? label) => label == null || label.isEmpty
     ? const SizedBox.shrink()
     : Text(label, maxLines: 1);
-
-class _VideoAudience extends StatefulWidget {
-  const _VideoAudience({super.key, required this.bvid, required this.cid});
-  final String bvid;
-  final int cid;
-  @override
-  State<_VideoAudience> createState() => _VideoAudienceState();
-}
-
-class _VideoAudienceState extends State<_VideoAudience> {
-  Timer? timer;
-  String? count;
-  @override
-  void initState() {
-    super.initState();
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted) _read();
-    });
-  }
-
-  Future<void> _read() async {
-    try {
-      if (WidgetsBinding.instance.lifecycleState != AppLifecycleState.resumed ||
-          ModalRoute.of(context)?.isCurrent == false) {
-        return;
-      }
-      final res = await VideoHttp.onlineTotal(
-        bvid: widget.bvid,
-        cid: widget.cid,
-      );
-      if (!mounted) return;
-      if (res.isSuccess && res.data.isNotEmpty) {
-        setState(() => count = '${res.data} 人正在看');
-      } else {
-        setState(() => count = null);
-      }
-    } catch (_) {
-      if (mounted) setState(() => count = null);
-    } finally {
-      if (mounted) timer = Timer(const Duration(seconds: 45), _read);
-    }
-  }
-
-  @override
-  void dispose() {
-    timer?.cancel();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) => _countLabel(count);
-}

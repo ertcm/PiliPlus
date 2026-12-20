@@ -3,6 +3,37 @@ import 'dart:io';
 
 import 'package:PiliPlus/http/tv_ipv4.dart';
 
+/// Numeric throughput is kept separately so KB/s and MB/s can be compared
+/// without parsing a rounded, localized label.
+class TvCdnSample {
+  const TvCdnSample.error(this.label) : bytesPerSecond = 0;
+  const TvCdnSample._(this.label, this.bytesPerSecond);
+  factory TvCdnSample.speed(int bytes, int micros, {bool ipv4 = false}) {
+    if (bytes <= 0) return const TvCdnSample.error('样本为空');
+    final rate =
+        bytes * Duration.microsecondsPerSecond / micros.clamp(1, 1 << 50);
+    final text = rate < 1024 * 1024
+        ? '${(rate / 1024).toStringAsFixed(1)} KB/s'
+        : '${(rate / 1048576).toStringAsFixed(2)} MB/s';
+    return TvCdnSample._(ipv4 ? '$text · IPv4' : text, rate);
+  }
+  final String label;
+  final double bytesPerSecond;
+  bool get usable => bytesPerSecond > 0;
+
+  static T? fastest<T>(Map<T, TvCdnSample> samples) {
+    T? best;
+    double speed = 0;
+    for (final e in samples.entries) {
+      if (e.value.bytesPerSecond > speed) {
+        best = e.key;
+        speed = e.value.bytesPerSecond;
+      }
+    }
+    return best;
+  }
+}
+
 /// Only a media response counts as a speed sample. In particular a CDN can
 /// return an HTML error page with status 200, or ignore Range entirely.
 class TvCdnProbe {
@@ -28,23 +59,25 @@ class TvCdnProbe {
     _client?.close(force: true);
   }
 
-  Future<String> measure(Uri uri) async {
-    if (_cancelled) return '已取消';
+  Future<String> measure(Uri uri) async => (await sample(uri)).label;
+
+  Future<TvCdnSample> sample(Uri uri) async {
+    const cancelled = TvCdnSample.error('已取消');
+    if (_cancelled) return cancelled;
     try {
       return await _download(uri, ipv4Only);
     } catch (e) {
-      if (_cancelled) return '已取消';
+      if (_cancelled) return cancelled;
       if (!ipv4Only &&
           proxy == null &&
           (e is SocketException || e is TimeoutException)) {
         try {
-          return '${await _download(uri, true)} · IPv4';
+          return await _download(uri, true, reportIPv4: true);
         } catch (retry) {
-          if (_cancelled) return '已取消';
-          return describe(retry);
+          return _cancelled ? cancelled : TvCdnSample.error(describe(retry));
         }
       }
-      return describe(e);
+      return TvCdnSample.error(describe(e));
     }
   }
 
@@ -67,7 +100,11 @@ class TvCdnProbe {
     return '测速失败';
   }
 
-  Future<String> _download(Uri uri, bool ipv4) async {
+  Future<TvCdnSample> _download(
+    Uri uri,
+    bool ipv4, {
+    bool reportIPv4 = false,
+  }) async {
     final client = _client = HttpClient()
       ..userAgent = userAgent
       ..connectionTimeout = timeout
@@ -76,16 +113,12 @@ class TvCdnProbe {
     if (ipv4) configureTvIPv4(client);
     final timer = Stopwatch()..start();
     int received = 0;
-    String speed() {
-      final micros = timer.elapsedMicroseconds.clamp(1, 1 << 50);
-      final mbps =
-          received * Duration.microsecondsPerSecond / micros / (1024 * 1024);
-      return mbps < 1
-          ? '${(mbps * 1024).toStringAsFixed(1)} KB/s'
-          : '${mbps.toStringAsFixed(2)} MB/s';
-    }
-
-    Future<String> read() async {
+    TvCdnSample speed() => TvCdnSample.speed(
+      received,
+      timer.elapsedMicroseconds,
+      ipv4: reportIPv4,
+    );
+    Future<TvCdnSample> read() async {
       final request = await client.getUrl(uri);
       request.headers
         ..set(HttpHeaders.refererHeader, referer)
@@ -94,13 +127,23 @@ class TvCdnProbe {
       final response = await request.close();
       final code = response.statusCode;
       if (code != HttpStatus.ok && code != HttpStatus.partialContent) {
-        return switch (code) {
+        return TvCdnSample.error(switch (code) {
           403 => 'HTTP 403 · 拒绝访问',
           404 => 'HTTP 404 · 无此资源',
           416 => 'HTTP 416 · 范围错误',
           429 => 'HTTP 429 · 请求频繁',
           _ => 'HTTP $code',
-        };
+        });
+      }
+      if (code == HttpStatus.partialContent) {
+        final range = response.headers.value(HttpHeaders.contentRangeHeader);
+        if (range != null &&
+            !RegExp(
+              r'^bytes\s+0-\d+/(?:\d+|\*)$',
+              caseSensitive: false,
+            ).hasMatch(range.trim())) {
+          return const TvCdnSample.error('响应范围错误');
+        }
       }
       final mime = response.headers.contentType?.mimeType.toLowerCase();
       if (mime != null &&
@@ -109,17 +152,29 @@ class TvCdnProbe {
           mime != 'application/octet-stream' &&
           mime != 'application/mp4' &&
           mime != 'binary/octet-stream') {
-        return '非媒体响应';
+        return const TvCdnSample.error('非媒体响应');
       }
       await for (final bytes in response) {
-        if (_cancelled) return '已取消';
+        if (_cancelled) return const TvCdnSample.error('已取消');
+        // Some gateways mark a rejection page as generic binary or omit
+        // Content-Type. Do not reward such a response as a fast media node.
+        if (received == 0 &&
+            bytes.isNotEmpty &&
+            (mime == null || mime.endsWith('octet-stream'))) {
+          final first = String.fromCharCodes(bytes.take(128))
+              .trimLeft()
+              .toLowerCase();
+          if (first.startsWith('<') || first.startsWith('{"')) {
+            return const TvCdnSample.error('非媒体响应');
+          }
+        }
         received += bytes.length;
         if (received >= maxBytes) {
           received = maxBytes;
           break;
         }
       }
-      return received == 0 ? '样本为空' : speed();
+      return speed();
     }
 
     try {

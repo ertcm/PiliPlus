@@ -9,6 +9,24 @@ extension _RemoteControls on TvPlayerState {
     return [for (final id in _buttonIds) buttons[id]!];
   }
 
+  String get _remoteHint {
+    if (selected != null && _buttonIds.elementAtOrNull(selected!) == 2) {
+      return '确认 开关弹幕     长按确认 弹幕设置';
+    }
+    if (authorFocus) {
+      return _canFollow
+          ? '确认 关注设置     ← 主页     ↑ 菜单     ↓ 进度条'
+          : '确认 查看主页     ↑ 菜单     ↓ 进度条';
+    }
+    final up = tvPref('tv.key.0', 0) != 0
+        ? '快捷键'
+        : _hasAuthor
+        ? (_canFollow ? '关注' : '主页')
+        : '菜单';
+    final down = tvPref('tv.key.1', 0) != 0 ? '快捷键' : '控制栏';
+    return '左右 调整进度     确认 播放 / 暂停     ↑ $up     ↓ $down';
+  }
+
   int get _downTarget => math.max(0, _buttonIds.indexOf(tvPref('tv.down', 0)));
   bool _shortcut(int key) {
     if (key < 0 || panelOpen) return false;
@@ -80,9 +98,9 @@ extension _RemoteControls on TvPlayerState {
     }
     return [
       if (core is TvMedia3)
-        'ExoPlayer · ${core.texture ? "TextureView" : "SurfaceView"}'
+        'ExoPlayer · ${core.renderLabel} · ${core.decoderLabel}'
       else if (core is NativePlayer)
-        'mpv',
+        player.tvSoftwareSession ? tvEngineLabels[tvSoftwareEngine] : 'mpv',
       if (decoder != null && decoder.isNotEmpty) '解码器  $decoder',
       [
         if (fps != null && fps.isFinite) '${fps.toStringAsFixed(1)} fps',

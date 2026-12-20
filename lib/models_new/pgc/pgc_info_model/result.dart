@@ -10,7 +10,6 @@ import 'package:PiliPlus/models_new/pgc/pgc_info_model/section.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/stat.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/up_info.dart';
 import 'package:PiliPlus/models_new/pgc/pgc_info_model/user_status.dart';
-import 'package:collection/collection.dart';
 
 class PgcInfoModel {
   String? actors;
@@ -43,36 +42,63 @@ class PgcInfoModel {
 
   bool get hasSections => sections?.isNotEmpty ?? false;
 
-  (EpisodeItem? episode, int? sectionIndex) findEpisode([int? epId]) {
-    epId ??= userStatus?.progress?.lastEpId;
-
-    if (epId == null) {
-      var episode = episodes?.firstOrNull;
-      if (episode != null) return (episode, null);
-      episode = sections?.firstOrNull?.episodes?.firstOrNull;
-      return (episode, 0);
+  /// A null index represents the main series. Keep the service's section
+  /// index even when there are empty groups between two playable groups.
+  Iterable<({int? index, String title, List<EpisodeItem> items})>
+  get episodeGroups sync* {
+    if (episodes case final items? when items.isNotEmpty) {
+      yield (index: null, title: hasSections ? '正片' : '选集', items: items);
     }
-
-    if (episodes != null && episodes!.isNotEmpty) {
-      final episode = episodes!.firstWhereOrNull((e) => e.epId == epId);
-      if (episode != null) return (episode, null);
-    }
-
-    if (sections != null && sections!.isNotEmpty) {
-      for (final (index, section) in sections!.indexed) {
-        for (final episode in section.episodes!) {
-          if (episode.epId == epId) {
-            return (episode, index);
-          }
-        }
+    for (final (index, section) in (sections ?? const <Section>[]).indexed) {
+      if (section.episodes case final items? when items.isNotEmpty) {
+        final name = section.title?.trim();
+        yield (
+          index: index,
+          title: name == null || name.isEmpty ? '其他分集 ${index + 1}' : name,
+          items: items,
+        );
       }
     }
+  }
 
-    var episode = episodes?.firstOrNull;
-    if (episode != null) return (episode, null);
-    episode = sections?.firstOrNull?.episodes?.firstOrNull;
-    if (episode != null) return (episode, 0);
-    return const (null, null);
+  final _reversed = <int?>{};
+  bool reversed(int? group) => _reversed.contains(group);
+
+  List<EpisodeItem> episodesIn(int? group) =>
+      (group == null
+          ? episodes
+          : group < 0
+          ? null
+          : sections?.elementAtOrNull(group)?.episodes) ??
+      const [];
+
+  void setEpisodeOrder(int? group, {required bool reverse}) {
+    final items = episodesIn(group);
+    if (items.length < 2 || reversed(group) == reverse) return;
+    final result = items.reversed.toList();
+    if (group == null) {
+      episodes = result;
+    } else {
+      sections![group].episodes = result;
+    }
+    if (reverse) {
+      _reversed.add(group);
+    } else {
+      _reversed.remove(group);
+    }
+  }
+
+  (EpisodeItem? episode, int? sectionIndex) findEpisode([int? epId]) {
+    epId ??= userStatus?.progress?.lastEpId;
+    (EpisodeItem?, int?)? first;
+    for (final group in episodeGroups) {
+      first ??= (group.items.first, group.index);
+      if (epId == null) break;
+      for (final e in group.items) {
+        if ((e.epId ?? e.id) == epId) return (e, group.index);
+      }
+    }
+    return first ?? const (null, null);
   }
 
   PgcInfoModel({

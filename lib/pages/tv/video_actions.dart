@@ -36,12 +36,16 @@ Future<void> tvChooseVideoFolders(
   required bool Function() current,
   required ValueChanged<bool> onSaved,
 }) async {
-  final user = Accounts.main.mid;
+  final user = Accounts.mainSession;
   if (!Accounts.main.isLogin) {
     SmartDialog.showToast('请先登录');
     return;
   }
-  bool valid() => context.mounted && user == Accounts.main.mid && current();
+  bool valid() =>
+      context.mounted &&
+      user == Accounts.mainSession &&
+      Accounts.main.isLogin &&
+      current();
   try {
     final response = await load();
     if (!valid()) return;

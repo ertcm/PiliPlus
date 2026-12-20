@@ -20,8 +20,15 @@ class TvSearchPosition {
     if (column == 1 && m == 0 || column == 2 && h == 0) column = 0;
   }
 
-  bool move(TvKey k, int m, int h) {
+  bool move(TvKey k, int m, int h, {int page = 1}) {
     clamp(m, h);
+    if (k == .previous || k == .next) {
+      final step = (k == .next ? 1 : -1) * math.max<int>(1, page);
+      if (column == 1) middle += step;
+      if (column == 2) hot += step;
+      clamp(m, h);
+      return true;
+    }
     final dx = k == TvKey.left
         ? -1
         : k == TvKey.right
@@ -89,6 +96,7 @@ class TvSearchBoard extends StatefulWidget {
     required this.active,
     required this.search,
     required this.input,
+    this.edit,
     required this.history,
     required this.clear,
     required this.exit,
@@ -102,6 +110,7 @@ class TvSearchBoard extends StatefulWidget {
   final VoidCallback exit, input;
   final Future<void> Function(String?) clear;
   final ValueChanged<String> search;
+  final ValueChanged<String>? edit;
   final Future<List<String>> Function(String) suggest;
   final Future<List<String>> Function() trending, discover;
   @override
@@ -115,14 +124,36 @@ class TvSearchBoardState extends State<TvSearchBoard> {
   int revision = 0;
   Timer? debounce;
   bool loading = true;
-  List<String> get local => widget
-      .history()
-      .where((v) => v.toLowerCase().contains(p.query.toLowerCase()))
-      .toList();
-  List<String> get middle =>
-      {...local, ...(p.query.isEmpty ? discover : suggest)}.toList();
-  bool get clearable => p.query.isEmpty && local.isNotEmpty;
-  int get midCount => middle.length + (clearable ? 1 : 0);
+  static const _rowHeight = 45.0;
+
+  // Count and label the same snapshot. The history can change while a
+  // suggestion is loading or a confirmation dialog is on top of this board.
+  ({List<String> words, int local, bool clearable, int count}) get _matches {
+    final query = p.query.toLowerCase();
+    final values = <String>{
+      for (final word in widget.history())
+        if (word.isNotEmpty && word.toLowerCase().contains(query)) word,
+    };
+    final local = values.length;
+    final clearable = query.isEmpty && local > 0;
+    values.addAll(query.isEmpty ? discover : suggest);
+    return (
+      words: values.toList(),
+      local: local,
+      clearable: clearable,
+      count: values.length + (clearable ? 1 : 0),
+    );
+  }
+
+  String? _word(List<String> middle) {
+    final list = p.column == 1
+        ? middle
+        : p.column == 2
+        ? trending
+        : const <String>[];
+    return p.cursor >= 0 && p.cursor < list.length ? list[p.cursor] : null;
+  }
+
   @override
   void initState() {
     super.initState();
@@ -131,36 +162,91 @@ class TvSearchBoardState extends State<TvSearchBoard> {
     _reveal();
   }
 
-  Future<void> _load() async {
-    widget
-        .discover()
-        .then((v) {
-          if (mounted) setState(() => discover = v);
-        })
-        .catchError((_) {});
-    try {
-      final result = await widget.trending();
-      if (mounted) setState(() => trending = result);
-    } catch (_) {
-    } finally {
-      if (mounted) setState(() => loading = false);
+  @override
+  void didUpdateWidget(TvSearchBoard oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.position != widget.position) {
+      _suggest();
+      _reveal();
     }
+  }
+
+  bool _discoverBusy = true, _suggestBusy = false;
+  bool get _waiting => p.query.isEmpty ? _discoverBusy : _suggestBusy;
+  // A response from one column must not clamp the saved scroll position in
+  // the other column while its request is still pending.
+  void _syncPosition() {
+    final count = _matches.count;
+    if (!_waiting) {
+      p.middle = p.middle.clamp(0, math.max(0, count - 1));
+      if (count == 0 && p.column == 1) {
+        p.column = 0;
+        p.key = -3;
+      }
+    }
+    if (!loading) p.hot = p.hot.clamp(0, math.max(0, trending.length - 1));
     _reveal();
   }
 
-  void _suggest() {
+  void refresh() {
+    if (loading) return;
+    setState(() {
+      loading = true;
+      _suggest(keep: true);
+    });
+    _load();
+  }
+
+  int _request = 0;
+  Future<void> _readDiscover(int id) async {
+    try {
+      final result = await widget.discover();
+      if (mounted && id == _request) discover = result;
+    } catch (_) {
+      // A failed refresh keeps the last usable list.
+    } finally {
+      if (mounted && id == _request) {
+        _discoverBusy = false;
+        if (p.query.isEmpty) setState(_syncPosition);
+      }
+    }
+  }
+
+  Future<void> _load() async {
+    final id = ++_request;
+    _discoverBusy = true;
+    unawaited(_readDiscover(id));
+    try {
+      final result = await widget.trending();
+      if (mounted && id == _request) trending = result;
+    } catch (_) {
+    } finally {
+      if (mounted && id == _request) {
+        loading = false;
+        setState(_syncPosition);
+      }
+    }
+  }
+
+  void _suggest({bool keep = false}) {
     debounce?.cancel();
     final id = ++revision;
-    suggest = [];
-    if (p.query.trim().isEmpty) return;
+    if (!keep) suggest = [];
+    _suggestBusy = p.query.trim().isNotEmpty;
+    if (!_suggestBusy) return;
+    final term = p.query;
     debounce = Timer(const Duration(milliseconds: 260), () async {
+      bool current() => mounted && revision == id && term == p.query;
       try {
-        final result = await widget.suggest(p.query);
-        if (mounted && revision == id) {
-          setState(() => suggest = result);
-          _reveal();
+        final result = await widget.suggest(term);
+        if (current()) suggest = result;
+      } catch (_) {
+      } finally {
+        if (current()) {
+          _suggestBusy = false;
+          setState(_syncPosition);
         }
-      } catch (_) {}
+      }
     });
   }
 
@@ -179,8 +265,8 @@ class TvSearchBoardState extends State<TvSearchBoard> {
       for (final (i, c) in scroll.indexed) {
         if (!c.hasClients) continue;
         final position = c.position;
-        final row = (i == 0 ? p.middle : p.hot) * 45.0;
-        final edge = position.viewportDimension - 45;
+        final row = (i == 0 ? p.middle : p.hot) * _rowHeight;
+        final edge = math.max(0.0, position.viewportDimension - _rowHeight);
         final to = position.pixels
             .clamp(row - edge, row)
             .clamp(0.0, position.maxScrollExtent);
@@ -207,6 +293,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
   }
 
   void _activate(int col, int i) {
+    final matches = col == 1 ? _matches : null;
     if (col == 0) {
       switch (i) {
         case -3:
@@ -222,7 +309,9 @@ class TvSearchBoardState extends State<TvSearchBoard> {
         default:
           if (p.query.length < 120) _change(p.query + TvSearchPosition.keys[i]);
       }
-    } else if (col == 1 && i == middle.length) {
+    } else if (matches != null &&
+        matches.clearable &&
+        i == matches.words.length) {
       _clear(null);
     } else if (col == 2 && trending.isEmpty) {
       if (!loading) {
@@ -230,8 +319,14 @@ class TvSearchBoardState extends State<TvSearchBoard> {
         _load();
       }
     } else {
-      final word = (col == 1 ? middle : trending)[i];
+      final words = matches?.words ?? trending;
+      if (i < 0 || i >= words.length) {
+        setState(_syncPosition);
+        return;
+      }
+      final word = words[i];
       p.query = word;
+      p.middle = 0;
       widget.search(word);
     }
   }
@@ -239,37 +334,58 @@ class TvSearchBoardState extends State<TvSearchBoard> {
   Future<void> _clear(String? word) async {
     await widget.clear(word);
     if (mounted) {
-      setState(() => p.clamp(midCount, math.max(1, trending.length)));
+      setState(_syncPosition);
     }
   }
 
   void hold() {
-    if (p.column == 1 && p.middle < local.length) {
-      _clear(local[p.middle]);
+    final matches = _matches;
+    final value = _word(matches.words);
+    if (p.column == 1 && value != null && p.middle < matches.local) {
+      _clear(value);
+    } else if (value != null && widget.edit != null) {
+      widget.edit!(value);
     } else {
       widget.input();
     }
   }
 
   void key(TvKey k) {
-    p.clamp(midCount, math.max(1, trending.length));
-    if (k == TvKey.ok) {
-      _activate(p.column, p.cursor);
+    final matches = _matches;
+    final hotCount = math.max(1, trending.length);
+    if (k == TvKey.back) {
+      widget.exit();
       return;
     }
     if (k == TvKey.menu) {
       widget.input();
       return;
     }
+    if (p.column == 1 && _waiting && p.middle >= matches.count ||
+        p.column == 2 && loading && p.hot >= trending.length) {
+      // Don't submit an unrelated keyboard key when a selected row has
+      // temporarily disappeared. Left and right can still leave the column.
+      if (k != TvKey.left && k != TvKey.right) return;
+    }
+    p.clamp(matches.count, hotCount);
+    if (k == TvKey.ok) {
+      _activate(p.column, p.cursor);
+      return;
+    }
     if (k == TvKey.play || k == TvKey.toggle) {
-      _go();
+      if (_word(matches.words) != null) {
+        _activate(p.column, p.cursor);
+      } else {
+        _go();
+      }
       return;
     }
-    if (k == TvKey.back) {
-      widget.exit();
-      return;
-    }
-    if (!p.move(k, midCount, math.max(1, trending.length))) {
+    final list = p.column > 0 ? scroll[p.column - 1] : null;
+    final page =
+        list != null && list.hasClients && list.position.hasViewportDimension
+        ? (list.position.viewportDimension / _rowHeight).floor()
+        : 1;
+    if (!p.move(k, matches.count, hotCount, page: page)) {
       widget.exit();
       return;
     }
@@ -285,6 +401,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
     bool primary = false,
     String? rank,
     bool left = false,
+    VoidCallback? hold,
   }) {
     final selected = widget.active && col == p.column && p.cursor == i;
     final accent = tvAccent(context);
@@ -307,7 +424,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
         });
         _activate(col, i);
       },
-      onLongPress: col == 1 && i < local.length ? () => _clear(label) : null,
+      onLongPress: hold,
       child: AnimatedContainer(
         duration: const Duration(milliseconds: 100),
         margin: const EdgeInsets.all(3),
@@ -341,7 +458,9 @@ class TvSearchBoardState extends State<TvSearchBoard> {
                     color: selected
                         ? ink
                         : i < 3
-                        ? const Color(0xffffaa71)
+                        ? TvLook.light
+                              ? const Color(0xffa6450f)
+                              : const Color(0xffffaa71)
                         : TvLook.hint,
                   ),
                 ),
@@ -370,7 +489,13 @@ class TvSearchBoardState extends State<TvSearchBoard> {
     );
   }
 
-  Widget _list(int col, String title, List<String> words) {
+  Widget _list(
+    int col,
+    String title,
+    List<String> words, {
+    int localCount = 0,
+    bool clearable = false,
+  }) {
     return Container(
       padding: const EdgeInsets.fromLTRB(10, 14, 10, 10),
       decoration: BoxDecoration(
@@ -408,7 +533,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
                 ? col == 1
                       ? Center(
                           child: Text(
-                            '暂无内容',
+                            _waiting ? '加载中…' : '暂无内容',
                             style: TextStyle(color: TvLook.hint),
                           ),
                         )
@@ -420,7 +545,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
                         )
                 : ListView.builder(
                     controller: scroll[col - 1],
-                    itemExtent: 45,
+                    itemExtent: _rowHeight,
                     itemCount: words.length + (col == 1 && clearable ? 1 : 0),
                     itemBuilder: (_, i) => i == words.length
                         ? _cell(
@@ -435,10 +560,15 @@ class TvSearchBoardState extends State<TvSearchBoard> {
                             i,
                             words[i],
                             left: true,
+                            hold: col == 1 && i < localCount
+                                ? () => _clear(words[i])
+                                : widget.edit == null
+                                ? null
+                                : () => widget.edit!(words[i]),
                             rank: col == 2 ? '${i + 1}' : null,
                             icon: col == 2
                                 ? null
-                                : i < local.length
+                                : i < localCount
                                 ? Icons.history
                                 : p.query.isEmpty
                                 ? Icons.explore_outlined
@@ -453,7 +583,8 @@ class TvSearchBoardState extends State<TvSearchBoard> {
 
   @override
   Widget build(BuildContext context) {
-    final mid = middle;
+    final matches = _matches;
+    final preview = widget.active ? _word(matches.words) : null;
     return Padding(
       padding: const EdgeInsets.only(bottom: 16),
       child: Column(
@@ -528,10 +659,12 @@ class TvSearchBoardState extends State<TvSearchBoard> {
                     1,
                     p.query.isNotEmpty
                         ? '搜索建议'
-                        : local.isEmpty
+                        : matches.local == 0
                         ? '搜索发现'
                         : '历史与发现',
-                    mid,
+                    matches.words,
+                    localCount: matches.local,
+                    clearable: matches.clearable,
                   ),
                 ),
                 const SizedBox(width: 14),
@@ -540,9 +673,49 @@ class TvSearchBoardState extends State<TvSearchBoard> {
             ),
           ),
           const SizedBox(height: 12),
-          Text(
-            '菜单键  中文输入      ·      长按历史词  删除      ·      播放键  搜索      ·      返回  侧栏',
-            style: TextStyle(fontSize: 13, color: TvLook.hint),
+          SizedBox(
+            height: 23,
+            child: preview == null
+                ? FittedBox(
+                    fit: BoxFit.scaleDown,
+                    child: Text(
+                      '长按菜单键  中文输入      ·      长按历史词  删除      ·      播放键  搜索      ·      返回  侧栏',
+                      style: TextStyle(fontSize: 13, color: TvLook.hint),
+                    ),
+                  )
+                : Row(
+                    children: [
+                      Icon(
+                        Icons.search_rounded,
+                        color: tvLabelAccent(context),
+                        size: 19,
+                      ),
+                      const SizedBox(width: 7),
+                      Expanded(
+                        child: Text(
+                          preview,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            fontSize: 15,
+                            fontWeight: FontWeight.w600,
+                            color: TvLook.text,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(width: 12),
+                      Text(
+                        p.column == 1 && p.middle < matches.local
+                            ? '长按删除历史'
+                            : '长按编辑',
+                        style: TextStyle(fontSize: 13, color: TvLook.hint),
+                      ),
+                      Text(
+                        '    ·    翻页键翻页',
+                        style: TextStyle(fontSize: 13, color: TvLook.hint),
+                      ),
+                    ],
+                  ),
           ),
         ],
       ),

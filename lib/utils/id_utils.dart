@@ -26,6 +26,25 @@ abstract final class IdUtils {
   static final digitOnlyRegExp = RegExp(r'^\d+$');
 
   /// av转bv
+  /// Validate identifiers from share cards and user input before navigation.
+  static String? videoId(String? bvid, {int? aid}) {
+    if (bvid != null &&
+        bvRegexExact.hasMatch(bvid) &&
+        bvid.codeUnits.skip(3).every(invData.containsKey)) {
+      final normalized = 'BV${bvid.substring(2)}';
+      final number = bv2av(normalized);
+      if (number > 0 && av2bv(number) == normalized) return normalized;
+    }
+    return aid != null && aid > 0 && aid < MAX_AID ? av2bv(aid) : null;
+  }
+
+  static String? videoLink(String? link) {
+    if (link == null) return null;
+    final bv = bvRegex.firstMatch(link)?.group(0);
+    final av = avRegex.firstMatch(link)?.group(1);
+    return videoId(bv, aid: av == null ? null : int.tryParse(av));
+  }
+
   static String av2bv(int aid) {
     final bytes = ['B', 'V', '1', '0', '0', '0', '0', '0', '0', '0', '0', '0'];
     int bvIndex = bytes.length - 1;
@@ -64,7 +83,7 @@ abstract final class IdUtils {
     if (bvid != null) {
       return (av: null, bv: bvid);
     } else if (aid != null) {
-      return (av: int.parse(aid), bv: null);
+      return (av: int.tryParse(aid), bv: null);
     }
     return const (av: null, bv: null);
   }

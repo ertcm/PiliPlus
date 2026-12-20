@@ -48,7 +48,6 @@ extension _TvLayout on _TvHomeState {
   ];
   bool get _custom => rail == Channel.custom.index;
   int get _activeTab => _custom ? customCursor : tab;
-  String _pageName(int i) => _custom ? _customPages[i].$3 : labels[i];
 
   void _bindPage(int id) {
     final destination = _customPages[id];
@@ -253,7 +252,18 @@ extension _TvLayout on _TvHomeState {
     }
   }
 
+  bool get _homeDetails => tvPref('tv.homeDetail', tvPref('tv.detail', false));
+
+  _Option get _homeClick => _choice(
+    '首页封面点击行为',
+    _homeDetails,
+    const [false, true],
+    (details) => details ? '进入详情页' : '直接播放',
+    (details) => GStorage.setting.put('tv.homeDetail', details),
+  );
+
   List<_Option> get _layoutOptions => [
+    _homeClick,
     _choice(
       '启动页面',
       tvPref('tv.start', 1),
@@ -293,10 +303,19 @@ extension _TvLayout on _TvHomeState {
         value: '${_tabOrder(v).length} 项',
         action: () => _reorder('${v.title}栏目', 'tv.tabs.${v.name}', v.tabs('')),
       ),
-    _flag('焦点切换栏目', 'tv.followFocus', true),
+    _flag('顶部焦点切换栏目', 'tv.followFocus', true),
     _flag('进入内容时收起侧栏', 'tv.collapse', true),
     _select('返回键焦点', 'tv.back', ['顶部栏目', '左侧导航']),
-    _flag('播放前查看详情', 'tv.detail'),
+    _choice(
+      '其他列表播放前查看详情',
+      tvPref('tv.detail', false),
+      const [false, true],
+      (enabled) => enabled ? '已开启' : '已关闭',
+      (enabled) => GStorage.setting.putAll({
+        'tv.homeDetail': _homeDetails,
+        'tv.detail': enabled,
+      }),
+    ),
     _select('长按视频卡片', 'tv.holdCard', [
       '更多操作',
       '查看主页',
@@ -334,6 +353,7 @@ extension _TvLayout on _TvHomeState {
   ];
 
   List<_Option> get _remoteOptions => [
+    _homeClick,
     (label: '自定义快捷键', value: '播放器', action: _shortcuts),
     (
       label: '控制栏按钮',

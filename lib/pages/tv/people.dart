@@ -25,6 +25,7 @@ import 'package:PiliPlus/pages/tv/block_settings.dart';
 import 'package:PiliPlus/pages/tv/comment_service.dart';
 import 'package:PiliPlus/pages/tv/comments.dart';
 import 'package:PiliPlus/pages/tv/dynamic_actions.dart';
+import 'package:PiliPlus/pages/tv/dynamic_content.dart';
 import 'package:PiliPlus/pages/tv/shelf.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -47,12 +48,21 @@ Future<void> playTvVideo(
   BuildContext context,
   String bvid, {
   int? cid,
+  int? pageNumber,
   String? title,
   String? cover,
   int? progress,
   TvDetailProgress? detailProgress,
 }) async {
-  final part = (cid ?? 0) > 0 ? cid : await SearchHttp.ab2c(bvid: bvid);
+  final valid = IdUtils.videoId(bvid);
+  if (valid == null) {
+    SmartDialog.showToast('无效的视频编号');
+    return;
+  }
+  bvid = valid;
+  final part = (cid ?? 0) > 0
+      ? cid
+      : await SearchHttp.ab2c(bvid: bvid, part: pageNumber);
   if (!context.mounted || ModalRoute.of(context)?.isCurrent != true) return;
   if (part == null || part <= 0) {
     SmartDialog.showToast('未找到可以播放的分集');
@@ -111,6 +121,7 @@ ShelfEntry tvVideoShelfEntry(TvItem item, {String? info, String? body}) {
 
   return ShelfEntry(
     item.title,
+    id: item.identity,
     info: [
       ?item.badge,
       if ((item.duration ?? 0) > 0)
@@ -119,7 +130,7 @@ ShelfEntry tvVideoShelfEntry(TvItem item, {String? info, String? body}) {
       ?tvPublishedDate(item.published),
     ].join('    ·    '),
     image: item.cover,
-    body: body ?? '',
+    body: body == null || body.trim() == '-' ? '' : body,
     verb: detailsFirst ? '查看详情' : '播放',
     open: detailsFirst ? details : play,
     actions: {
@@ -132,16 +143,40 @@ Future<void> tvManageRelation(
   BuildContext context,
   int mid, {
   bool unblock = false,
+  ValueChanged<int>? onChanged,
 }) async {
   if (!Accounts.main.isLogin) {
     SmartDialog.showToast('请在「我的」登录后操作');
     return;
   }
-  final user = Accounts.main.mid;
-  final attr = unblock
-      ? 128
-      : (await UserHttp.userRelation(mid)).data.attribute ?? 0;
-  if (!context.mounted) return;
+  final session = Accounts.mainSession;
+  if (mid <= 0 || Accounts.main.mid == mid) {
+    SmartDialog.showToast('无法对该账号执行操作');
+    return;
+  }
+  int? attr = 128;
+  if (!unblock) {
+    final status = await UserHttp.userRelation(mid);
+    if (!context.mounted ||
+        session != Accounts.mainSession ||
+        ModalRoute.isCurrentOf(context) == false) {
+      return;
+    }
+    if (!status.isSuccess) {
+      await status.toast();
+      return;
+    }
+    attr = status.data.attribute;
+  }
+  if (!context.mounted ||
+      session != Accounts.mainSession ||
+      ModalRoute.isCurrentOf(context) == false) {
+    return;
+  }
+  if (!const {0, 1, 2, 6, 128, -10}.contains(attr)) {
+    SmartDialog.showToast('暂时无法确认关注状态，请刷新后重试');
+    return;
+  }
   final (label, act) = switch (attr) {
     128 => ('移除黑名单', 6),
     0 => ('关注', 1),
@@ -149,11 +184,13 @@ Future<void> tvManageRelation(
   };
   if (await chooseTv(context, '$label · UID $mid', ['取消', '确认$label']) != 1 ||
       !context.mounted ||
-      Accounts.main.mid != user) {
+      session != Accounts.mainSession ||
+      ModalRoute.isCurrentOf(context) == false) {
     return;
   }
   final result = await VideoHttp.relationMod(mid: mid, act: act, reSrc: 11);
   if (result.isSuccess) {
+    if (session == Accounts.mainSession) onChanged?.call(act);
     SmartDialog.showToast('$label成功');
   } else {
     await result.toast();
@@ -165,6 +202,7 @@ Future<void> openTvMember(
   int mid, {
   bool hot = false,
   String? word,
+  ValueChanged<int>? onRelation,
 }) {
   String? anchor;
   int? next;
@@ -183,22 +221,33 @@ Future<void> openTvMember(
       icon: Icons.account_circle_outlined,
       empty: '没有可查看的投稿',
       tools: {
-        '播放全部': (ctx) =>
-            tvPlayUploads(ctx, mid, '${name ?? "UID $mid"} · $sort', hot, word),
-        '图文': (ctx) => _opus(ctx, mid),
+        '播放全部': (ctx) => tvPlayUploads(
+          ctx,
+          mid,
+          '${name ?? "UID $mid"} · ${word == null ? sort : "空间搜索"}',
+          hot,
+          word,
+        ),
+        '图文': (ctx) => _opus(ctx, mid, name),
         '搜索 TA 的视频': (ctx) async {
           final query = await tvInput(ctx, '搜索空间投稿', maxLength: 60);
           if (query != null && query.trim().isNotEmpty && ctx.mounted) {
-            await openTvMember(ctx, mid, word: query.trim());
+            await openTvMember(
+              ctx,
+              mid,
+              word: query.trim(),
+              onRelation: onRelation,
+            );
           }
         },
         if (word == null)
-          hot ? '最新发布' : '最多播放': (ctx) => openTvMember(ctx, mid, hot: !hot),
+          hot ? '最新发布' : '最多播放': (ctx) =>
+              openTvMember(ctx, mid, hot: !hot, onRelation: onRelation),
         '查看动态': (ctx) => _memberDynamics(ctx, mid),
         '搜索 TA 的动态': (ctx) => _searchDynamics(ctx, mid),
         if (mid != Accounts.main.mid) '举报用户': (ctx) => tvReportMember(ctx, mid),
         if (mid != Accounts.main.mid)
-          '关注管理': (ctx) => tvManageRelation(ctx, mid),
+          '关注管理': (ctx) => tvManageRelation(ctx, mid, onChanged: onRelation),
       },
       load: (page) async {
         if (page == 1) {
@@ -257,10 +306,11 @@ Future<void> openTvMember(
             return ShelfBatch(
               [
                 for (final v in data.item ?? [])
-                  if (v.bvid != null || int.tryParse(v.param ?? '') != null)
+                  if (IdUtils.videoId(v.bvid, aid: int.tryParse(v.param ?? ''))
+                      case final bv?)
                     _video(
                       v.title,
-                      v.bvid ?? IdUtils.av2bv(int.parse(v.param!)),
+                      bv,
                       v.cover,
                       cid: v.cid,
                       duration: v.duration,
@@ -311,29 +361,40 @@ Future<void> openTvMember(
   );
 }
 
-Future<void> _opus(BuildContext ctx, int mid) {
+Future<void> _opus(BuildContext ctx, int mid, String? name) {
   String offset = '';
   return openShelf(
     ctx,
     TvShelf(
-      title: '图文   /   UID $mid',
+      title: '图文   /   ${name ?? "UID $mid"}',
+      icon: Icons.article_outlined,
+      empty: '暂无公开图文',
+      tools: {'查看空间动态': (context) => _memberDynamics(context, mid)},
       load: (page) async {
-        if (page == 1) offset = '';
+        final before = page == 1 ? '' : offset;
         final data = (await MemberHttp.spaceOpus(
           hostMid: mid,
           page: page,
-          offset: offset,
+          offset: before,
         )).data;
         final more =
             data.hasMore == true &&
-            data.offset != null &&
-            data.offset != offset;
+            data.offset?.isNotEmpty == true &&
+            data.offset != before;
         offset = data.offset ?? '';
         return ShelfBatch([
           for (final item in data.items ?? [])
             if (item.opusId != null)
               ShelfEntry(
-                item.content ?? '图文',
+                item.content?.isNotEmpty == true
+                    ? item.content!.split('\n').first.trim()
+                    : '图文',
+                id: item.opusId,
+                info: [
+                  name ?? 'UID $mid',
+                  if (item.stat?.like?.isNotEmpty == true)
+                    '${item.stat!.like} 赞',
+                ].join('  ·  '),
                 image: item.cover?.url,
                 body: item.content ?? '',
                 verb: '阅读全文',
@@ -345,79 +406,158 @@ Future<void> _opus(BuildContext ctx, int mid) {
   );
 }
 
-Future<void> openTvPeople(BuildContext context, TvPeople list) => openShelf(
-  context,
-  TvShelf(
-    title: list.label,
-    icon: Icons.people_outline,
-    tools: {if (list == TvPeople.follow) '关注分组管理': tvGroups},
-    load: (page) async {
-      if (list == TvPeople.blocked) {
-        final data = (await BlackHttp.blackList(pn: page)).data;
-        return ShelfBatch([
-          for (final u in data.list ?? [])
-            if (u.mid != null)
-              ShelfEntry(
-                u.uname ?? 'UID ${u.mid}',
-                info: 'UID ${u.mid}',
-                image: u.face,
-                avatar: true,
-                verb: '黑名单管理',
-                open: (ctx) => tvManageRelation(ctx, u.mid!, unblock: true),
-                actions: {'查看主页': (ctx) => openTvMember(ctx, u.mid!)},
-              ),
-        ], more: page * 50 < (data.total ?? 0));
-      }
-      final mid = Accounts.main.mid;
-      final data =
-          (list == TvPeople.follow
-                  ? await FollowHttp.followings(
-                      vmid: mid,
-                      pn: page,
-                      orderType: Pref.followOrderType.type,
-                    )
-                  : await FanHttp.fans(
-                      vmid: mid,
-                      pn: page,
-                      orderType: 'attention',
-                    ))
-              .data;
-      return ShelfBatch(
-        [
-          for (final u in data.list ?? [])
-            ShelfEntry(
-              u.uname ?? 'UID ${u.mid}',
-              info: 'UID ${u.mid}',
-              body: u.sign ?? '',
-              avatar: true,
-              image: u.face,
-              verb: '查看投稿',
-              open: (ctx) => openTvMember(ctx, u.mid),
-              actions: {
-                '查看动态': (ctx) => _memberDynamics(ctx, u.mid),
-                if (list == TvPeople.follow)
-                  '设置分组': (ctx) => tvGroups(ctx, mid: u.mid),
-                if (list == TvPeople.fans)
-                  '移除粉丝': (ctx) async {
-                    await tvWrite(
+bool tvPeopleMore({
+  required int page,
+  required int pageSize,
+  required int received,
+  int? total,
+}) {
+  if (received <= 0 || pageSize <= 0 || page <= 0) return false;
+  return total == null ? received >= pageSize : page * pageSize < total;
+}
+
+Future<void> openTvPeople(BuildContext context, TvPeople list) {
+  final owner = Accounts.main;
+  final state = TvShelfController();
+  final size = list == TvPeople.blocked ? 50 : 20;
+  int? count;
+  bool active() => owner.isLogin && identical(owner, Accounts.main);
+  void removed(int uid) {
+    if (!active()) return;
+    if (count != null && count! > 0) count = count! - 1;
+    state.remove(
+      uid,
+      numbered: true,
+      summary: count == null ? '' : '共 $count 人',
+    );
+  }
+
+  void changed(int uid, int act) {
+    if (list == TvPeople.follow && act == 2 ||
+        list == TvPeople.blocked && act == 6) {
+      removed(uid);
+    }
+  }
+
+  Future<void> member(BuildContext ctx, int mid) =>
+      openTvMember(ctx, mid, onRelation: (act) => changed(mid, act));
+  return openShelf(
+    context,
+    TvShelf(
+      title: list.label,
+      icon: Icons.people_outline,
+      controller: state,
+      tools: {
+        if (list == TvPeople.follow)
+          '关注分组管理': (c) => tvGroups(c, onUnfollow: removed),
+      },
+      load: (page) async {
+        if (!active()) throw StateError('账号已切换');
+        final mid = owner.mid;
+        if (list == TvPeople.blocked) {
+          final data = (await BlackHttp.blackList(pn: page, ps: size)).data;
+          if (!active()) throw StateError('账号已切换');
+          count = data.total;
+          return ShelfBatch(
+            [
+              for (final u in data.list ?? [])
+                if (u.mid case final uid? when uid > 0)
+                  ShelfEntry(
+                    u.uname ?? 'UID $uid',
+                    id: uid,
+                    info: 'UID $uid',
+                    image: u.face,
+                    avatar: true,
+                    verb: '黑名单管理',
+                    open: (ctx) => tvManageRelation(
                       ctx,
-                      '移除粉丝',
-                      '${u.uname ?? ""} · UID ${u.mid}',
-                      () =>
-                          VideoHttp.relationMod(mid: u.mid, act: 7, reSrc: 11),
-                      owner: mid,
-                    );
-                  },
-                '关注管理': (ctx) => tvManageRelation(ctx, u.mid),
-              },
+                      uid,
+                      unblock: true,
+                      onChanged: (act) => changed(uid, act),
+                    ),
+                    actions: {'查看主页': (ctx) => member(ctx, uid)},
+                  ),
+            ],
+            more: tvPeopleMore(
+              page: page,
+              pageSize: size,
+              received: data.list?.length ?? 0,
+              total: count,
             ),
-        ],
-        more: page * 50 < (data.total ?? 0),
-        summary: '共 ${data.total ?? 0} 人',
-      );
-    },
-  ),
-);
+            summary: count == null ? null : '共 $count 人',
+          );
+        }
+        final data =
+            (list == TvPeople.follow
+                    ? await FollowHttp.followings(
+                        vmid: mid,
+                        pn: page,
+                        ps: size,
+                        orderType: Pref.followOrderType.type,
+                      )
+                    : await FanHttp.fans(
+                        vmid: mid,
+                        pn: page,
+                        ps: size,
+                        orderType: 'attention',
+                      ))
+                .data;
+        if (!active()) throw StateError('账号已切换');
+        count = data.total;
+        return ShelfBatch(
+          [
+            for (final u in data.list ?? [])
+              if (u.mid > 0)
+                ShelfEntry(
+                  u.uname ?? 'UID ${u.mid}',
+                  id: u.mid,
+                  info: 'UID ${u.mid}',
+                  body: u.sign ?? '',
+                  avatar: true,
+                  image: u.face,
+                  verb: '查看投稿',
+                  open: (ctx) => member(ctx, u.mid),
+                  actions: {
+                    '查看动态': (ctx) => _memberDynamics(ctx, u.mid),
+                    if (list == TvPeople.follow)
+                      '设置分组': (ctx) => tvGroups(ctx, mid: u.mid),
+                    if (list == TvPeople.fans)
+                      '移除粉丝': (ctx) async {
+                        if (active() &&
+                            await tvWrite(
+                              ctx,
+                              '移除粉丝',
+                              '${u.uname ?? ""} · UID ${u.mid}',
+                              () => VideoHttp.relationMod(
+                                mid: u.mid,
+                                act: 7,
+                                reSrc: 11,
+                              ),
+                              owner: mid,
+                            )) {
+                          removed(u.mid);
+                        }
+                      },
+                    '关注管理': (ctx) => tvManageRelation(
+                      ctx,
+                      u.mid,
+                      onChanged: (act) => changed(u.mid, act),
+                    ),
+                  },
+                ),
+          ],
+          more: tvPeopleMore(
+            page: page,
+            pageSize: size,
+            received: data.list?.length ?? 0,
+            total: count,
+          ),
+          summary: count == null ? null : '共 $count 人',
+        );
+      },
+    ),
+  );
+}
 
 Future<void> openTvSubscriptions(BuildContext context) => openShelf(
   context,
@@ -435,6 +575,7 @@ Future<void> openTvSubscriptions(BuildContext context) => openShelf(
           if (f.id != null)
             ShelfEntry(
               f.title ?? '我的订阅',
+              id: (f.type, f.id),
               info: '${f.type2Label}    ·    ${f.mediaCount ?? 0} 个视频',
               image: f.cover,
               body: f.intro ?? '',
@@ -507,86 +648,74 @@ Future<void> openTvCoins(BuildContext context, bool experience) => openShelf(
   ),
 );
 
-String tvDynamicText(DynamicItemModel item) {
-  final module = item.modules.moduleDynamic;
-  final original = item.orig?.modules;
-  final messages = <String?>[
-    module?.major?.opus?.title,
-    module?.desc?.text ?? module?.major?.opus?.summary?.text,
-    module?.major?.archive?.title,
-    if (original != null) '转发 @${original.moduleAuthor?.name ?? ''}',
-    original?.moduleDynamic?.desc?.text ??
-        original?.moduleDynamic?.major?.opus?.summary?.text,
-    original?.moduleDynamic?.major?.archive?.title,
-  ];
-  return messages
-      .whereType<String>()
-      .where((e) => e.trim().isNotEmpty)
-      .toSet()
-      .join('\n\n');
-}
-
-String? tvDynamicCover(DynamicItemModel item) {
-  final major = item.modules.moduleDynamic?.major;
-  return major?.archive?.cover ??
-      major?.opus?.pics?.firstOrNull?.url ??
-      item.orig?.modules.moduleDynamic?.major?.archive?.cover ??
-      item.modules.moduleAuthor?.face;
-}
-
 Future<void> showTvDynamic(
   BuildContext context,
   DynamicItemModel item, {
   VoidCallback? refresh,
 }) async {
   final author = item.modules.moduleAuthor;
-  final archive =
-      item.modules.moduleDynamic?.major?.archive ??
-      item.orig?.modules.moduleDynamic?.major?.archive;
+  final content = TvDynamicContent(item);
   final reply = item.basic?.replyInfo;
-  final images = item.modules.moduleDynamic?.major?.opus?.pics;
-  final photos = <String>[
-    for (final p in images ?? [])
-      if (p.liveUrl?.isNotEmpty == true) p.liveUrl!,
-  ];
+  final images = content.images, photos = content.photos;
+  final original = content.original;
+  final opusId = content.opusId;
+  final sourceId = original == null ? null : TvDynamicContent(original).opusId;
+  final id = TvDynamicContent.postId(item);
+  final video = content.video;
+  bool active() => context.mounted && ModalRoute.isCurrentOf(context) == true;
   final choices = <String, ShelfAction>{
+    if (opusId != null)
+      '阅读全文': (ctx) => openTvOpus(ctx, opusId, author?.mid ?? 0),
+    if (content.text.isNotEmpty || opusId == null)
+      (opusId == null ? '阅读动态' : '查看摘要'): (ctx) => readOnTv(
+        ctx,
+        author?.name ?? '动态',
+        content.text.isEmpty ? '这条动态暂无文字' : content.text,
+        note: author?.pubTime ?? tvPublishedDate(author?.pubTs),
+        emotes: content.emotes,
+      ),
+    if (sourceId != null)
+      '原动态全文': (ctx) =>
+          openTvOpus(ctx, sourceId, original?.modules.moduleAuthor?.mid ?? 0),
+    if (images.isNotEmpty)
+      '图片    ${images.length} 张': (ctx) => showTvPictures(ctx, images),
     if (Pref.enableLivePhoto && photos.isNotEmpty)
       'Live Photo    ${photos.length} 张': (ctx) => tvLivePhoto(ctx, photos),
-    '阅读全文': (ctx) => readOnTv(
-      ctx,
-      author?.name ?? '动态',
-      tvDynamicText(item),
-      note: author?.pubTime,
-    ),
-    if (archive?.bvid != null)
+    if (video != null) ...{
       '播放视频': (ctx) => playTvVideo(
         ctx,
-        archive!.bvid!,
-        title: archive.title,
-        cover: archive.cover,
+        video.bvid,
+        title: video.item.title,
+        cover: video.item.cover,
       ),
-    if (archive?.bvid?.startsWith('BV') == true)
       '查看详情': (ctx) async {
         await openTvVideoDetails(
           ctx,
           TvItem(
-            archive!.title ?? archive.bvid!,
-            bvid: archive.bvid,
-            cover: archive.cover,
+            video.item.title ?? video.bvid,
+            bvid: video.bvid,
+            cover: video.item.cover,
           ),
         );
       },
-    if (images != null && images.isNotEmpty)
-      '图片    ${images.length} 张': (ctx) async {
-        final urls = [
-          for (final p in images)
-            if (p.url != null) p.url!,
-        ];
-        if (urls.isNotEmpty) {
-          await showTvPictures(ctx, urls);
-        }
+    },
+    if (content.series case final series?)
+      (series.course ? '播放课程' : '播放剧集'): (ctx) => series.course
+          ? PageUtils.viewPugv(
+              seasonId: series.season,
+              epId: series.ep,
+              current: active,
+            )
+          : PageUtils.viewPgc(
+              seasonId: series.season,
+              epId: series.ep,
+              current: active,
+            ),
+    if (content.room case final room?)
+      '进入直播间': (ctx) async {
+        PageUtils.toLiveRoom(room);
       },
-    if (reply != null)
+    if (reply != null && reply.oid > 0 && reply.replyType > 0)
       '评论': (ctx) => showDialog<void>(
         context: ctx,
         builder: (_) => TvComments(
@@ -597,17 +726,20 @@ Future<void> showTvDynamic(
           ),
         ),
       ),
-    if (author?.mid != null) '查看主页': (ctx) => openTvMember(ctx, author!.mid!),
-    if (author?.mid != null &&
+    if (original != null && TvDynamicContent.postId(original) != null)
+      '查看原动态': (ctx) => showTvDynamic(ctx, original, refresh: refresh),
+    if ((author?.mid ?? 0) > 0)
+      '查看主页': (ctx) => openTvMember(ctx, author!.mid!),
+    if ((author?.mid ?? 0) > 0 &&
         author!.mid != Accounts.main.mid &&
-        item.idStr != null)
+        id != null)
       '举报动态': (ctx) => tvReport(
         ctx,
-        target: tvDynamicText(item),
-        oid: item.idStr!,
+        target: content.text,
+        oid: id,
         author: author.mid,
       ),
-    ...tvDynamicActions(item, tvDynamicText(item), refresh),
+    ...tvDynamicActions(item, content.text, refresh),
   };
   final i = await chooseTv(
     context,
@@ -661,28 +793,41 @@ Future<void> _memberDynamics(BuildContext context, int mid, {String? keyword}) {
                 .data;
         final more =
             data.hasMore == true &&
-            (page == 1 ||
-                data.offset != offset ||
-                keyword != null && data.offset == null);
+            ((data.offset?.isNotEmpty == true && data.offset != offset) ||
+                (keyword != null &&
+                    data.offset?.isNotEmpty != true &&
+                    data.items?.isNotEmpty == true));
         offset = data.offset;
         return ShelfBatch([
-          for (final d in data.items ?? [])
-            ShelfEntry(
-              d.modules.moduleAuthor?.name ?? '动态',
-              info: d.modules.moduleAuthor?.pubTime ?? '',
-              image: tvDynamicCover(d),
-              body: tvDynamicText(d),
-              verb: '查看动态',
-              open: (ctx) => showTvDynamic(
-                ctx,
-                d,
-                refresh: () {
-                  if (ctx.mounted) reload.value++;
-                },
-              ),
-            ),
+          for (final content in (data.items ?? const <DynamicItemModel>[]).map(
+            TvDynamicContent.new,
+          ))
+            _dynamicRow(content, reload),
         ], more: more);
       },
     ),
   ).whenComplete(reload.dispose);
+}
+
+ShelfEntry _dynamicRow(TvDynamicContent content, ValueNotifier<int> reload) {
+  final d = content.item;
+  return ShelfEntry(
+    content.headline,
+    id: d.idStr,
+    info: [
+      ?d.modules.moduleAuthor?.name,
+      ?d.modules.moduleAuthor?.pubTime,
+    ].where((value) => value.trim().isNotEmpty).join('    ·    '),
+    image: content.cover,
+    body: content.text,
+    emotes: content.emotes,
+    verb: '查看动态',
+    open: (ctx) => showTvDynamic(
+      ctx,
+      d,
+      refresh: () {
+        if (ctx.mounted) reload.value++;
+      },
+    ),
+  );
 }

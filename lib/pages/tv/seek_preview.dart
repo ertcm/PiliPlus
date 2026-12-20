@@ -11,23 +11,25 @@ extension _SeekPreview on TvPlayerState {
   }
 
   Future<VideoShotData?> _shots((String, int) source) async {
-    try {
-      final data = (await VideoHttp.videoshot(
-        bvid: source.$1,
-        cid: source.$2,
-      )).dataOrNull;
-      if (data != null && data.image.isNotEmpty && data.index.isNotEmpty) {
-        return data;
-      }
-    } catch (_) {
-      // A failed preview must not delay or cancel the actual seek.
-      if (mounted && previewSource == source) previewData = null;
+    final data = (await VideoHttp.videoshot(
+      bvid: source.$1,
+      cid: source.$2,
+    )).dataOrNull;
+    if (data == null ||
+        data.image.isEmpty ||
+        data.index.isEmpty ||
+        data.imgXLen <= 0 ||
+        data.imgYLen <= 0 ||
+        data.imgXLen > 128 ||
+        data.imgYLen > 128) {
+      return null;
     }
-    return null;
+    return data;
   }
 
   void _startSeekPreview((String, int) source, int second) {
     if (previewSource != source) {
+      _shotSheets.clear();
       previewSource = source;
       previewData = null;
     }
@@ -38,7 +40,7 @@ extension _SeekPreview on TvPlayerState {
       return;
     }
     previewSecond = second;
-    previewData ??= _shots(source);
+    previewData = _shotRequest.get(source, () => _shots(source));
     previewTimer?.cancel();
     previewTimer = Timer(const Duration(milliseconds: 1650), _clearSeekPreview);
   }
@@ -46,7 +48,7 @@ extension _SeekPreview on TvPlayerState {
   Widget _seekPreview() => Obx(() {
     final playingSource = (video!.bvid, video!.cid.value);
     final second = previewSecond;
-    if (second == null || playingSource != previewSource) {
+    if (second == null || !_seekCurrent) {
       return const SizedBox.shrink();
     }
     final duration = player.duration.value;
@@ -67,10 +69,18 @@ extension _SeekPreview on TvPlayerState {
         final ratio = data != null && data.imgXSize > 0 && data.imgYSize > 0
             ? (data.imgXSize / data.imgYSize).clamp(.5, 2.5)
             : 16 / 9;
-        final height = [82.0, 110.0, 142.0][tvPref('tv.previewSize', 1)];
-        final width = tile == null
-            ? 114.0
-            : (height * ratio).clamp(94.0, 240.0);
+        final height = [
+          82.0,
+          110.0,
+          142.0,
+        ][tvPref('tv.previewSize', 1).clamp(0, 2)];
+        final showFrame =
+            tile != null || snapshot.connectionState == ConnectionState.waiting;
+        final width = !showFrame ? 114.0 : (height * ratio).clamp(94.0, 240.0);
+        final image = tile == null || data == null
+            ? null
+            : _shotSheet(data, tile, width / height);
+        final delta = second - _seekStart;
         return LayoutBuilder(
           builder: (context, bounds) => Align(
             alignment: Alignment.bottomLeft,
@@ -101,12 +111,38 @@ extension _SeekPreview on TvPlayerState {
                       child: Column(
                         mainAxisSize: MainAxisSize.min,
                         children: [
-                          if (tile != null && data != null)
-                            _ShotImage(
-                              data: data,
-                              tile: tile,
+                          if (showFrame)
+                            TvShotWindow(
+                              sheet: image ?? 'loading',
+                              isCached: image == null
+                                  ? null
+                                  : () async =>
+                                        (await image.obtainCacheStatus(
+                                          configuration:
+                                              ImageConfiguration.empty,
+                                        ))?.tracked ==
+                                        true,
+                              fast:
+                                  _pendingPosition != null &&
+                                  (_stepFactor >= 4 ||
+                                      _held.isRunning && _stepFactor == 0),
+                              position: second,
+                              forward: delta == 0 ? _seekDir > 0 : delta > 0,
+                              distance: delta == 0
+                                  ? null
+                                  : '${delta > 0 ? "+" : "−"}${DurationUtils.formatDuration(delta.abs())}',
                               width: width,
                               height: height,
+                              frame: (_) =>
+                                  tile == null || data == null || image == null
+                                  ? const SizedBox.shrink()
+                                  : _ShotImage(
+                                      image: _shotSheets.track(image),
+                                      data: data,
+                                      tile: tile,
+                                      width: width,
+                                      height: height,
+                                    ),
                             ),
                           Padding(
                             padding: const EdgeInsets.symmetric(vertical: 5),
@@ -133,31 +169,50 @@ extension _SeekPreview on TvPlayerState {
   });
 }
 
+ImageProvider? _shotSheet(VideoShotData data, TvShotTile tile, double aspect) {
+  var url = data.image[tile.sheet];
+  if (url.startsWith('//')) url = 'https:$url';
+  url = url.replaceFirst('http://', 'https://');
+  final uri = Uri.tryParse(url);
+  if (uri == null ||
+      uri.scheme != 'https' ||
+      uri.host.isEmpty ||
+      uri.userInfo.isNotEmpty) {
+    return null;
+  }
+  final decode = tvShotDecodeSize(
+    columns: data.imgXLen,
+    rows: data.imgYLen,
+    aspect: aspect,
+  );
+  return ResizeImage(
+    NetworkImage(url, headers: const {'referer': 'https://www.bilibili.com/'}),
+    width: decode.width,
+    height: decode.height,
+  );
+}
+
 class _ShotImage extends StatelessWidget {
   const _ShotImage({
+    required this.image,
     required this.data,
     required this.tile,
     required this.width,
     required this.height,
   });
 
+  final ImageProvider image;
   final VideoShotData data;
   final TvShotTile tile;
   final double width, height;
 
   @override
   Widget build(BuildContext context) {
-    var url = data.image[tile.sheet];
-    if (url.startsWith('//')) url = 'https:$url';
-    url = url.replaceFirst('http://', 'https://');
-    if (!url.startsWith('https://')) return const SizedBox.shrink();
-    // Crop the sprite in the image's coordinate system. Flutter's image cache
-    // shares the decoded sheet between adjacent positions and repeated seeks.
-    return Image.network(
-      url,
-      key: ValueKey(url),
-      headers: const {'referer': 'https://www.bilibili.com/'},
-      cacheWidth: (data.imgXLen * 170).clamp(1, 1920),
+    // Crop using the sheet's own coordinate system. The same decoded image
+    // serves adjacent positions and subsequent seeks.
+    return Image(
+      image: image,
+      key: ValueKey(image),
       width: width * data.imgXLen,
       height: height * data.imgYLen,
       fit: BoxFit.fill,

@@ -1,9 +1,12 @@
-import 'package:flutter/foundation.dart' show Factory;
+import 'package:flutter/foundation.dart' show Factory, compute;
 import 'package:PiliPlus/pages/tv/vtt.dart';
+import 'package:PiliPlus/pages/tv/playback_logic.dart' show tvSegmentDurations;
 
+import 'dart:async' show unawaited;
 import 'dart:io';
 
 import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
 import 'package:PiliPlus/plugin/pl_player/models/video_fit_type.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:flutter/gestures.dart';
@@ -13,6 +16,24 @@ import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:media_kit_video/media_kit_video.dart'
     show SubtitleViewConfiguration;
+
+enum TvDecoderMode {
+  hardware('硬件优先'),
+  compatible('兼容硬解'),
+  software('启用软解');
+
+  const TvDecoderMode(this.label);
+  final String label;
+
+  static TvDecoderMode get preferred {
+    if (!Pref.enableHA || Pref.hardwareDecoding == HwDecType.no.hwdec) {
+      return software;
+    }
+    return Pref.hardwareDecoding == HwDecType.mediacodecCopy.hwdec
+        ? compatible
+        : hardware;
+  }
+}
 
 /// Media3 emits the same position and lifecycle streams consumed by the
 /// PiliPlus controller. An old player's events cannot affect a new episode.
@@ -24,17 +45,40 @@ class TvMedia3 extends PlatformPlayer {
   static const _channel = MethodChannel('piliplus.tv/media');
   static int _next = 0;
   static TvMedia3? _current;
+  static bool get hasOwner => _current != null;
   final int id = ++_next;
   final String userAgent;
-  final texture = tvPref('tv.render', 0) == 1;
+  final renderMode = tvRenderMode;
+  // null waits for a surface or the first decoded texture frame. A negative
+  // ID selects a platform view. Flutter texture zero is a valid identifier.
+  final output = ValueNotifier<int?>(null);
+  bool get texture => renderMode == 1;
+  String get renderLabel {
+    if ((output.value ?? -1) >= 0) {
+      return renderMode == 2 ? tvRenderModes[2] : '兼容纹理（自动）';
+    }
+    if (output.value == null) return tvRenderModes[renderMode];
+    return texture ? tvRenderModes[1] : tvRenderModes[0];
+  }
+
   int _generation = 0, _subtitleVersion = 0;
+  int get sourceGeneration => _generation;
+  bool get hasSource => !_disposed && _current == this && _source != null;
+  TvDecoderMode _decoderMode = TvDecoderMode.preferred;
+  TvDecoderMode get decoderMode => _decoderMode;
   bool _disposed = false;
   Map metrics = {};
+  bool get avcCompatibility => metrics['avcCompatibility'] == true;
+  String get decoderLabel => avcCompatibility ? 'AVC 兼容硬解' : decoderMode.label;
   Media? _source;
+  List<({String url, int durationMs})> _parts = const [];
+  String? lastFailure;
+  int _decoderRetry = -1;
+  bool get decoderRetried => _decoderRetry == _generation;
   final caption = ValueNotifier<String>('');
   List<(int, int, String)> _cues = [];
   Future<void> _send(String op, [Map<String, dynamic> extra = const {}]) async {
-    if (_disposed && op != 'dispose') return;
+    if ((_disposed || _current != this) && op != 'dispose') return;
     await _channel.invokeMethod<void>(op, {
       'id': id,
       'generation': _generation,
@@ -43,14 +87,38 @@ class TvMedia3 extends PlatformPlayer {
   }
 
   Future<void> _receive(MethodCall call) async {
-    final m = call.arguments as Map;
-    if (_disposed || m['id'] != id || m['generation'] != _generation) return;
-    if (call.method == 'failure') {
-      errorController.add('Media3 · ${m["error"]}');
+    final m = call.arguments;
+    if (m is! Map ||
+        _disposed ||
+        _current != this ||
+        m['id'] != id ||
+        m['generation'] != _generation) {
       return;
     }
-    if (call.method != 'state') return;
+    if (call.method == 'failure') {
+      if (lastFailure != null) return;
+      final code = 'Media3 · ${m["error"]}';
+      lastFailure = code;
+      if (m['position'] case final int offset when offset >= 0) {
+        final end = state.duration.inMilliseconds;
+        state.position = Duration(
+          milliseconds: end > 0 && offset > end ? end : offset,
+        );
+      }
+      if (state.playing) playingController.add(false);
+      if (state.buffering) bufferingController.add(false);
+      state
+        ..playing = false
+        ..buffering = false;
+      errorController.add(code);
+      return;
+    }
+    if (call.method != 'state' || lastFailure != null) return;
     final first = metrics.isEmpty;
+    final wasPlaying = state.playing,
+        wasBuffering = state.buffering,
+        wasCompleted = state.completed;
+    final position = state.position, buffer = state.buffer;
     metrics = m;
     final ended = m['ended'] == true;
     state.playing = m['playing'] == true;
@@ -74,16 +142,38 @@ class TvMedia3 extends PlatformPlayer {
       state.height = height;
       sizeController.add((state.width, state.height));
     }
-    positionController.add(state.position);
-    bufferController.add(state.buffer);
-    bufferingController.add(state.buffering);
-    playingController.add(state.playing);
-    completedController.add(ended);
-    _updateCaption();
+    final textureId = m['textureId'] as int? ?? -1;
+    output.value = textureId < 0 || m['frameReady'] == true ? textureId : null;
+    if (first || position != state.position) {
+      positionController.add(state.position);
+      _updateCaption();
+    }
+    if (first || buffer != state.buffer) bufferController.add(state.buffer);
+    if (first || wasBuffering != state.buffering) {
+      bufferingController.add(state.buffering);
+    }
+    if (first || wasPlaying != state.playing) {
+      playingController.add(state.playing);
+    }
+    if (first || wasCompleted != ended) completedController.add(ended);
+  }
+
+  static Duration _startPosition(Media media) {
+    final offset = media.start ?? Duration.zero;
+    return offset.isNegative || media.extras?['live'] == '1'
+        ? Duration.zero
+        : offset;
   }
 
   @override
-  Future<void> open(Playable playable, {bool play = true}) async {
+  Future<void> open(
+    Playable playable, {
+    bool play = true,
+    List<({String url, int durationMs})> parts = const [],
+  }) async {
+    if (_disposed || _current != this) return;
+    lastFailure = null;
+    _parts = parts;
     final media = playable as Media;
     _source = media;
     _generation++;
@@ -91,8 +181,12 @@ class TvMedia3 extends PlatformPlayer {
     _cues = [];
     caption.value = '';
     metrics = {};
+    if ((output.value ?? -1) >= 0) output.value = null;
+    if (state.playing) playingController.add(false);
     state
-      ..position = media.start ?? Duration.zero
+      ..width = 0
+      ..height = 0
+      ..position = _startPosition(media)
       ..buffer = Duration.zero
       ..duration = Duration.zero
       ..completed = false
@@ -101,8 +195,17 @@ class TvMedia3 extends PlatformPlayer {
     completedController.add(false);
     bufferingController.add(true);
     final live = media.extras?['live'] == '1';
+    final durations = tvSegmentDurations(
+      parts.map((p) => p.durationMs),
+      int.tryParse('${media.extras?['durationMs']}') ?? 0,
+    );
     await _send('open', {
       'url': media.uri,
+      if (parts.isNotEmpty)
+        'parts': [
+          for (final (i, p) in parts.indexed)
+            {'url': p.url, 'durationMs': durations[i]},
+        ],
       'audio': media.extras?['audio'],
       'live': live,
       'ua': userAgent,
@@ -110,8 +213,15 @@ class TvMedia3 extends PlatformPlayer {
       'offset': state.position.inMilliseconds,
       'volume': state.volume / 100,
       'rate': state.rate,
-      'software': !Pref.enableHA,
-      'ipv4': tvPref('tv.ipv4', false),
+      'render': renderMode,
+      'software': _decoderMode == .software,
+      'compatibility': _decoderMode == .compatible,
+      'ipv4': tvActiveNetwork.ipv4,
+      if (tvMediaProxy case final proxy?
+          when !media.uri.startsWith('file:')) ...{
+        'proxyHost': proxy.host,
+        'proxyPort': proxy.port,
+      },
       'buffer': (live ? Pref.liveBufferSec : Pref.bufferSec).round(),
       'mb':
           (live
@@ -123,11 +233,71 @@ class TvMedia3 extends PlatformPlayer {
     });
   }
 
-  Future<void> reload() async {
+  // Some codecs fail while flushing a seek or changing resolution. Reopen
+  // once with a fresh native decoder. A second failure must reach the user.
+  bool tryRecoverDecoder(String event, {required bool play}) {
+    if (!hasSource ||
+        decoderRetried ||
+        event != lastFailure ||
+        event != 'Media3 · ERROR_CODE_DECODING_FAILED' ||
+        _source?.extras?['live'] == '1') {
+      return false;
+    }
+    final target = _decoderRetry = _generation + 1;
+    unawaited(
+      reload(play: play).catchError((Object _) {
+        if (!hasSource || _generation != target || lastFailure != null) return;
+        lastFailure = event;
+        state
+          ..playing = false
+          ..buffering = false;
+        bufferingController.add(false);
+        errorController.add(event);
+      }),
+    );
+    return true;
+  }
+
+  /// Keep the override on this player only. A menu opened on a previous
+  /// episode is never allowed to restart its successor.
+  Future<void> changeDecoder(
+    TvDecoderMode mode,
+    int expectedGeneration, {
+    bool? play,
+  }) async {
+    if (mode == _decoderMode ||
+        _disposed ||
+        _current != this ||
+        _source == null ||
+        expectedGeneration != _generation) {
+      return;
+    }
+    _decoderMode = mode;
+    await reload(play: play ?? (state.playing || lastFailure != null));
+  }
+
+  Future<void> reload({bool play = true}) async {
     if (_source case final src?) {
-      await open(
-        src.extras?['live'] == '1' ? src : src.copyWith(start: state.position),
-      );
+      final cues = _cues;
+      final generation = _generation + 1, version = _subtitleVersion + 1;
+      try {
+        await open(
+          src.extras?['live'] == '1'
+              ? src
+              : src.copyWith(start: state.position),
+          play: play,
+          parts: _parts,
+        );
+      } finally {
+        // A failed platform call can be retried manually. Keep captions
+        // for that retry unless the user changed tracks or moved on.
+        if (hasSource &&
+            generation == _generation &&
+            version == _subtitleVersion) {
+          _cues = cues;
+          _updateCaption();
+        }
+      }
     }
   }
 
@@ -140,12 +310,27 @@ class TvMedia3 extends PlatformPlayer {
   @override
   Future<void> playOrPause() => state.playing ? pause() : play();
   @override
-  Future<void> seek(Duration duration) =>
-      _send('seek', {'value': duration.inMilliseconds});
+  Future<void> seek(Duration duration) {
+    final target = duration.isNegative
+        ? Duration.zero
+        : state.duration > Duration.zero && duration > state.duration
+        ? state.duration
+        : duration;
+    return _send('seek', {'value': target.inMilliseconds});
+  }
+
   @override
-  Future<void> setRate(double rate) {
+  Future<void> setRate(double rate) async {
+    final previous = state.rate, generation = _generation;
     state.rate = rate;
-    return _send('rate', {'value': rate});
+    try {
+      await _send('rate', {'value': rate});
+    } catch (_) {
+      if (generation == _generation && state.rate == rate) {
+        state.rate = previous;
+      }
+      rethrow;
+    }
   }
 
   @override
@@ -156,15 +341,26 @@ class TvMedia3 extends PlatformPlayer {
 
   @override
   Future<void> setSubtitleTrack(SubtitleTrack track) async {
+    if (_disposed || _current != this) return;
     final rev = ++_subtitleVersion;
-    _cues = [];
-    caption.value = '';
-    if (!track.uri) return;
+    if (!track.uri) {
+      _cues = [];
+      caption.value = '';
+      return;
+    }
     final raw = track.id.startsWith('memory://')
         ? track.id.substring(9)
-        : await File.fromUri(Uri.file(track.id)).readAsString();
-    if (_disposed || rev != _subtitleVersion) return;
-    _cues = tvVttCues(raw);
+        : await (track.id.startsWith('file:')
+                  ? File.fromUri(Uri.parse(track.id))
+                  : File(track.id))
+              .readAsString();
+    if (_disposed || _current != this || rev != _subtitleVersion) return;
+    final cues = raw.length > 32768
+        ? await compute(tvVttCues, raw)
+        : tvVttCues(raw);
+    if (_disposed || _current != this || rev != _subtitleVersion) return;
+    if (cues.isEmpty) throw const FormatException('没有有效的字幕内容');
+    _cues = cues;
     _updateCaption();
   }
 
@@ -190,6 +386,7 @@ class TvMedia3 extends PlatformPlayer {
       _current = null;
       _channel.setMethodCallHandler(null);
     }
+    output.dispose();
     caption.dispose();
     try {
       await _send('dispose');
@@ -230,6 +427,7 @@ class TvMediaView extends StatelessWidget {
         builder: (context, constraints) {
           final s = player.state;
           final size = constraints.biggest;
+          if (!size.isFinite || size.isEmpty) return const SizedBox.shrink();
           final ratio =
               fit.aspectRatio ?? (s.height > 0 ? s.width / s.height : 16 / 9);
           final source = Size(
@@ -250,7 +448,15 @@ class TvMediaView extends StatelessWidget {
                     source.height *
                     dest.destination.height /
                     dest.source.height,
-                child: platform,
+                child: ValueListenableBuilder<int?>(
+                  valueListenable: player.output,
+                  builder: (_, id, _) {
+                    if (id == null) {
+                      return const ColoredBox(color: Colors.black);
+                    }
+                    return id < 0 ? platform : Texture(textureId: id);
+                  },
+                ),
               ),
             ),
           );
@@ -280,8 +486,16 @@ class TvMediaSubtitle extends StatelessWidget {
                       value,
                       style: config.strokeStyle,
                       textAlign: config.textAlign,
+                      textScaler: TextScaler.linear(
+                        config.textScaleFactor ?? 1,
+                      ),
                     ),
-                  Text(value, style: config.style, textAlign: config.textAlign),
+                  Text(
+                    value,
+                    style: config.style,
+                    textAlign: config.textAlign,
+                    textScaler: TextScaler.linear(config.textScaleFactor ?? 1),
+                  ),
                 ],
               ),
             ),

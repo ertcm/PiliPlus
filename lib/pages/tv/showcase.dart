@@ -23,24 +23,50 @@ class _WorkBylineState extends State<_WorkByline> {
   Timer? _timer;
   bool _queued = false;
   bool get _missing =>
-      widget.item.queueEntry != null &&
       ((widget.item.published ?? 0) <= 0 ||
           (widget.item.by ?? '').trim().isEmpty) &&
-      !_cache.containsKey(widget.item.bvid);
+      !_cache.containsKey(widget.item.bvid) &&
+      widget.item.queueEntry != null;
 
   @override
   void didChangeDependencies() {
     super.didChangeDependencies();
+    _trackVisibility();
+  }
+
+  @override
+  void didUpdateWidget(_WorkByline oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!identical(widget.item, oldWidget.item)) _trackVisibility();
+  }
+
+  void _detach() {
+    _timer?.cancel();
     _position?.removeListener(_schedule);
+    _position?.isScrollingNotifier.removeListener(_schedule);
+    _position = null;
+    _scroll = null;
+  }
+
+  void _trackVisibility() {
+    _detach();
+    if (!_missing) return;
     _scroll = Scrollable.maybeOf(context);
     _position = _scroll?.position;
     _position?.addListener(_schedule);
+    _position?.isScrollingNotifier.addListener(_schedule);
     _schedule();
   }
 
   void _schedule() {
-    if (_queued || !_missing) return;
-    _timer?.cancel();
+    if (_queued) return;
+    // A settled viewport needs one visibility check. Avoid creating timers
+    // and resolving BV ids on every animation frame while the grid moves.
+    if (_position?.isScrollingNotifier.value == true) {
+      _timer?.cancel();
+      return;
+    }
+    if (_timer?.isActive == true) return;
     _timer = Timer(const Duration(milliseconds: 300), () {
       if (!mounted || !_visible()) return;
       _queued = true;
@@ -60,6 +86,7 @@ class _WorkBylineState extends State<_WorkByline> {
           // Keep the original author when the metadata service is unavailable.
         } finally {
           _queued = false;
+          if (mounted && !_missing) _detach();
         }
         await Future<void>.delayed(const Duration(milliseconds: 350));
       });
@@ -82,8 +109,7 @@ class _WorkBylineState extends State<_WorkByline> {
 
   @override
   void dispose() {
-    _timer?.cancel();
-    _position?.removeListener(_schedule);
+    _detach();
     super.dispose();
   }
 
@@ -102,6 +128,8 @@ class _WorkBylineState extends State<_WorkByline> {
 class _Showcase extends StatelessWidget {
   const _Showcase({
     required this.item,
+    required this.detailsFirst,
+    required this.moreHold,
     required this.count,
     required this.slide,
     required this.focused,
@@ -111,6 +139,8 @@ class _Showcase extends StatelessWidget {
   });
   final TvItem item;
   final int count, slide;
+  final bool detailsFirst;
+  final String moreHold;
   final bool focused;
   final VoidCallback onOpen, onActions;
   final ValueChanged<int> onSelect;
@@ -133,6 +163,50 @@ class _Showcase extends StatelessWidget {
         borderRadius: BorderRadius.circular(22),
         child: LayoutBuilder(
           builder: (_, size) {
+            final inset = (size.maxHeight * .065).clamp(8.0, 15.0);
+            final compact = size.maxHeight < 187 * TvLook.font;
+            final slim = size.maxHeight < 137 * TvLook.font;
+            final kicker = Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                Icon(
+                  Icons.auto_awesome_rounded,
+                  color: accent,
+                  size: 17,
+                ),
+                const SizedBox(width: 7),
+                Text(
+                  '今日精选',
+                  style: TextStyle(
+                    color: accent,
+                    fontSize: 15,
+                    fontWeight: FontWeight.w700,
+                    letterSpacing: 1.5,
+                  ),
+                ),
+                if (item.badge == '充电专属') ...[
+                  const SizedBox(width: 10),
+                  Text(
+                    '充电专属',
+                    style: TextStyle(
+                      color: accent,
+                      fontSize: 13,
+                      fontWeight: FontWeight.w700,
+                    ),
+                  ),
+                ],
+                const SizedBox(width: 14),
+                Text(
+                  '${(slide + 1).toString().padLeft(2, '0')}  /  ${count.toString().padLeft(2, '0')}',
+                  style: const TextStyle(
+                    fontSize: 12,
+                    color: Colors.white60,
+                    fontWeight: FontWeight.w600,
+                    fontFeatures: [FontFeature.tabularFigures()],
+                  ),
+                ),
+              ],
+            );
             return Stack(
               fit: StackFit.expand,
               children: [
@@ -181,8 +255,8 @@ class _Showcase extends StatelessWidget {
                 ),
                 Positioned(
                   left: 30,
-                  top: 0,
-                  bottom: 0,
+                  top: inset,
+                  bottom: inset,
                   width: size.maxWidth * .45,
                   child: FittedBox(
                     fit: BoxFit.scaleDown,
@@ -194,47 +268,11 @@ class _Showcase extends StatelessWidget {
                         crossAxisAlignment: CrossAxisAlignment.start,
                         mainAxisAlignment: MainAxisAlignment.center,
                         children: [
-                          Row(
-                            children: [
-                              Icon(
-                                Icons.auto_awesome_rounded,
-                                color: accent,
-                                size: 17,
-                              ),
-                              const SizedBox(width: 7),
-                              Text(
-                                '今日精选',
-                                style: TextStyle(
-                                  color: accent,
-                                  fontSize: 15,
-                                  fontWeight: FontWeight.w700,
-                                  letterSpacing: 1.5,
-                                ),
-                              ),
-                              if (item.badge == '充电专属') ...[
-                                const SizedBox(width: 10),
-                                Text(
-                                  '充电专属',
-                                  style: TextStyle(
-                                    color: accent,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w700,
-                                  ),
-                                ),
-                              ],
-                              const SizedBox(width: 14),
-                              Text(
-                                '${(slide + 1).toString().padLeft(2, '0')}  /  ${count.toString().padLeft(2, '0')}',
-                                style: const TextStyle(
-                                  fontSize: 12,
-                                  color: Colors.white60,
-                                  fontWeight: FontWeight.w600,
-                                  fontFeatures: [FontFeature.tabularFigures()],
-                                ),
-                              ),
-                            ],
-                          ),
-                          SizedBox(height: size.maxHeight * .061),
+                          if (!slim) kicker,
+                          if (!slim)
+                            SizedBox(
+                              height: compact ? 3 : size.maxHeight * .05,
+                            ),
                           Text(
                             item.title,
                             maxLines: 2,
@@ -242,15 +280,17 @@ class _Showcase extends StatelessWidget {
                             style: TextStyle(
                               fontWeight: FontWeight.w800,
                               color: Colors.white,
-                              fontSize: (size.maxHeight * .117).clamp(
-                                25.0,
-                                33.0,
-                              ),
+                              fontSize: slim
+                                  ? 21
+                                  : (size.maxHeight * .117).clamp(
+                                      25.0,
+                                      33.0,
+                                    ),
                               height: 1.22,
                               letterSpacing: .15,
                             ),
                           ),
-                          const SizedBox(height: 10),
+                          SizedBox(height: compact ? 4 : 10),
                           Row(
                             children: [
                               if (item.by?.isNotEmpty == true ||
@@ -296,12 +336,22 @@ class _Showcase extends StatelessWidget {
                                 ),
                             ],
                           ),
-                          SizedBox(height: size.maxHeight * .09),
+                          SizedBox(
+                            height: slim
+                                ? 5
+                                : compact
+                                ? 7
+                                : size.maxHeight * .08,
+                          ),
                           Row(
                             children: [
                               AnimatedContainer(
                                 duration: const Duration(milliseconds: 150),
-                                height: 41,
+                                height: slim
+                                    ? 30
+                                    : compact
+                                    ? 35
+                                    : 41,
                                 padding: const EdgeInsets.fromLTRB(
                                   15,
                                   0,
@@ -324,13 +374,15 @@ class _Showcase extends StatelessWidget {
                                 child: Row(
                                   children: [
                                     Icon(
-                                      Icons.play_arrow_rounded,
+                                      detailsFirst
+                                          ? Icons.article_outlined
+                                          : Icons.play_arrow_rounded,
                                       size: 25,
                                       color: focused ? ink : Colors.white,
                                     ),
                                     const SizedBox(width: 5),
                                     Text(
-                                      '立即播放',
+                                      detailsFirst ? '查看详情' : '立即播放',
                                       style: TextStyle(
                                         fontSize: 16,
                                         fontWeight: FontWeight.w800,
@@ -341,12 +393,23 @@ class _Showcase extends StatelessWidget {
                                 ),
                               ),
                               const SizedBox(width: 18),
-                              if (item.bvid != null && focused)
-                                const Text(
-                                  '长按确认 更多',
-                                  style: TextStyle(
-                                    color: Colors.white60,
-                                    fontSize: 13,
+                              if (slim)
+                                Flexible(
+                                  child: FittedBox(
+                                    fit: BoxFit.scaleDown,
+                                    child: kicker,
+                                  ),
+                                )
+                              else if (item.bvid != null && focused)
+                                Flexible(
+                                  child: Text(
+                                    '$moreHold 更多',
+                                    style: const TextStyle(
+                                      color: Colors.white60,
+                                      fontSize: 13,
+                                    ),
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                   ),
                                 ),
                             ],

@@ -7,7 +7,8 @@ PlayUrlModel _playUrl(List<int> audioIds) => PlayUrlModel.fromJson({
   'dash': {
     'duration': 0,
     'audio': [
-      for (final id in audioIds) {'id': id},
+      for (final id in audioIds)
+        {'id': id, 'base_url': 'https://example.invalid/$id.m4s'},
     ],
   },
 });

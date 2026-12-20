@@ -29,7 +29,7 @@ class FavFolderInfo {
     id: json['id'] as int? ?? 0,
     fid: json['fid'] as int?,
     mid: json['mid'] as int? ?? 0,
-    attr: json['attr'] as int? ?? 0,
+    attr: json['attr'] as int? ?? -1,
     title: json['title'] as String? ?? '',
     cover: json['cover'] as String? ?? '',
     upper: json['upper'] == null

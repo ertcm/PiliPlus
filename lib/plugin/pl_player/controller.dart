@@ -1,4 +1,4 @@
-import 'dart:async' show StreamSubscription, Timer;
+import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
 import 'dart:math' show max, min;
@@ -57,7 +57,7 @@ import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:easy_debounce/easy_throttle.dart';
 import 'package:flutter/foundation.dart' show kDebugMode;
 import 'package:flutter/services.dart'
-    show DeviceOrientation, HapticFeedback, KeyDownEvent;
+    show DeviceOrientation, HapticFeedback, KeyDownEvent, MethodChannel;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:get/get.dart';
@@ -65,7 +65,18 @@ import 'package:hive_ce/hive.dart';
 import 'package:material_ui/material_ui.dart';
 import 'package:media_kit/media_kit.dart';
 import 'package:PiliPlus/pages/tv/media3.dart';
+import 'package:PiliPlus/pages/tv/exit_history.dart';
+import 'package:PiliPlus/pages/danmaku/segment_cache.dart';
+import 'package:PiliPlus/pages/tv/playback_logic.dart'
+    show
+        TvBackgroundPlayback,
+        TvHistoryWrites,
+        TvLiveRecovery,
+        TvSourceChanges,
+        tvPlaybackHint,
+        tvReachedEnd;
 import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/pages/tv/audio_focus.dart';
 import 'package:media_kit_video/media_kit_video.dart';
 import 'package:native_device_orientation/native_device_orientation.dart';
 import 'package:nativeapi/nativeapi.dart' as nativeapi show Size, Rectangle;
@@ -79,6 +90,7 @@ typedef PlayOwner = ({String tag, Type? type});
 
 class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   PlatformPlayer? _videoPlayerController;
+  TvExitSession? _exitSession;
   VideoController? _videoController;
 
   static PlPlayerController? _instance;
@@ -86,6 +98,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   PlayerStatus playerStatus = .paused;
 
   final Rx<DataStatus> dataStatus = Rx(.none);
+  String? tvFailure;
+
+  void tvLoadFailed(String message) {
+    if (_playerCount == 0) return;
+    tvFailure = message;
+    isBuffering.value = false;
+    dataStatus.value = .error;
+  }
 
   Duration? seekToPos;
   bool hasToasted = false;
@@ -152,6 +172,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int? _pgcType;
   VideoType _videoType = VideoType.ugc;
   int _heartDuration = 0;
+  int _seekRequest = 0;
+  bool _waitingForOffset = false;
+  bool get acceptZero =>
+      !_waitingForOffset && !_processing && dataStatus.value == .loaded;
   int? width;
   int? height;
 
@@ -168,7 +192,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   String get bvid => _bvid!;
 
   /// 视频播放速度
-  double get playbackSpeed => _playbackSpeed.value;
+  double get playbackSpeed => _tvHeldRate ?? _playbackSpeed.value;
 
   // 长按倍速
   double get longPressSpeed => _longPressSpeed.value;
@@ -420,6 +444,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       : Pref.danmakuFilterRule;
   // 关联弹幕控制器
   DanmakuController<DanmakuExtra>? danmakuController;
+  DanmakuSegments? danmakuSegments;
   bool showDanmaku = true;
   Set<int> dmState = <int>{};
   late final mergeDanmaku = Pref.mergeDanmaku;
@@ -486,8 +511,19 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       ? null
       : Pref.defaultVideoQa;
   late int cacheAudioQa = Pref.defaultAudioQa;
-  bool enableHeart = true;
-  late final String? hwdec = Pref.enableHA ? Pref.hardwareDecoding : null;
+  static final _historyWrites = TvHistoryWrites.shared;
+  final _heartbeatOwner = Accounts.heartbeat;
+  bool get enableHeart =>
+      _heartbeatOwner.isLogin &&
+      identical(_heartbeatOwner, Accounts.heartbeat) &&
+      !Pref.historyPause;
+  late final bool tvSoftwareSession = PlatformUtils.isTV && tvMpv.forceSoftware;
+  late final String? hwdec =
+      Pref.enableHA &&
+          !tvSoftwareSession &&
+          (!PlatformUtils.isTV || Pref.hardwareDecoding != 'no')
+      ? Pref.hardwareDecoding
+      : null;
 
   late final progressType = Pref.btmProgressBehavior;
   late final enableQuickDouble = Pref.enableQuickDouble;
@@ -584,7 +620,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     bool notify = true,
     bool isInterrupt = false,
   }) {
-    if (_instance?.playerStatus.isPlaying ?? false) {
+    if (_instance?.playerStatus.isPlaying == true ||
+        _instance?.tvAudioFocus.interrupted == true ||
+        (PlatformUtils.isTV && _instance?._background.requested == true)) {
       return _instance?.pause(notify: notify, isInterrupt: isInterrupt);
     }
     return null;
@@ -659,19 +697,70 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
   }
 
+  static const _activity = MethodChannel('piliplus.tv/lifecycle');
+  final _background = TvBackgroundPlayback();
+  final tvAudioFocus = TvAudioFocus();
+
+  bool get tvWantsPlayback => _background.requested;
+  bool get tvMayPlayNow => _background.canPlayNow;
+
+  bool get tvPlayAfterChange => _background.afterChange(
+    playing: _requestingPlay || playerStatus.isPlaying,
+    failed: dataStatus.value == .error,
+  );
+
+  Future<void> pauseForTvTimer() {
+    _autoPlay = false;
+    return pause();
+  }
+
+  AppLifecycleListener? _lifecycle;
+  int _playCommand = 0;
+  bool _requestingPlay = false;
+
+  void _appStateChanged(AppLifecycleState state) {
+    if (_playerCount == 0 && state == .resumed) return;
+    _background.update(
+      state,
+      playing:
+          _requestingPlay ||
+          playerStatus.isPlaying ||
+          _videoPlayerController?.state.playing == true,
+      allowBackground: continuePlayInBackground.value,
+      pause: () => pause(temporary: true),
+      resume: () {
+        if (_playerCount > 0 &&
+            _videoPlayerController != null &&
+            dataStatus.value != .error &&
+            !isCompleted) {
+          play();
+        }
+      },
+    );
+  }
+
   // 添加一个私有构造函数
   PlPlayerController._() {
-    if (PlatformUtils.isMobile && !DeviceUtils.isChromeOS) {
+    if (PlatformUtils.isTV) {
+      _lifecycle = AppLifecycleListener(onStateChange: _appStateChanged);
+      _activity.setMethodCallHandler((call) async {
+        if (call.method == 'leaving' &&
+            _playerCount > 0 &&
+            !autoPiP &&
+            identical(this, _instance)) {
+          _appStateChanged(.hidden);
+        }
+      });
+      if (WidgetsBinding.instance.lifecycleState case final initial?) {
+        _appStateChanged(initial);
+      }
+    } else if (PlatformUtils.isMobile && !DeviceUtils.isChromeOS) {
       _orientationListener = NativeDeviceOrientationPlatform.instance
           .onOrientationChanged(
             checkIsAutoRotate: checkIsAutoRotate,
             angleDegrees: Platform.isAndroid ? Pref.angleDegrees : null,
           )
           .listen(_onOrientationChanged);
-    }
-
-    if (!Accounts.heartbeat.isLogin || Pref.historyPause) {
-      enableHeart = false;
     }
 
     if (Platform.isAndroid && autoPiP) {
@@ -701,6 +790,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       .._playerCount += 1;
   }
 
+  final _sourceChanges = TvSourceChanges();
+  int get sourceRevision => _sourceChanges.revision;
+  Timer? _streamRetry;
+  bool _retriedStream = false;
+  ({TvLiveRecovery session, bool Function() interrupt})? _liveRecovery;
   bool _processing = false;
   bool get processing => _processing;
 
@@ -733,69 +827,100 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Volume? volume,
     bool autoFullScreenFlag = false,
     int? rotate,
+    bool Function()? stillWanted,
+    ({TvLiveRecovery session, bool Function() interrupt})? liveRecovery,
   }) async {
-    try {
-      _processing = true;
-      this.isLive = isLive;
-      _videoType = videoType ?? VideoType.ugc;
-      this.width = width;
-      this.height = height;
-      this.dataSource = dataSource;
-      _autoPlay = autoplay;
-      // 初始化数据加载状态
-      dataStatus.value = DataStatus.loading;
-      // 初始化全屏方向
-      _isVertical = isVertical ?? false;
-      _aid = aid;
-      _bvid = bvid;
-      this.cid = cid;
-      _epid = epid;
-      _seasonId = seasonId;
-      _pgcType = pgcType;
+    if (_playerCount == 0) return;
+    _shaderRevision++;
+    _streamRetry?.cancel();
+    _retriedStream = false;
+    _liveRecovery = null;
+    _background.beginSource(autoplay: autoplay);
+    _autoPlay = autoplay;
+    tvAudioFocus.cancel();
+    _playCommand++;
+    _requestingPlay = false;
+    _processing = true;
+    _seekRequest++;
+    ++_rateCommand;
+    _tvHeldRate = null;
+    await _sourceChanges.replace((isLatest) async {
+      bool current() =>
+          isLatest() && _playerCount > 0 && (stillWanted?.call() ?? true);
+      try {
+        if (!current()) return;
+        this.isLive = isLive;
+        _videoType = videoType ?? VideoType.ugc;
+        this.width = width;
+        this.height = height;
+        this.dataSource = dataSource;
+        // 初始化数据加载状态
+        tvFailure = null;
+        dataStatus.value = DataStatus.loading;
+        // 初始化全屏方向
+        _isVertical = isVertical ?? false;
+        _aid = aid;
+        _bvid = bvid;
+        this.cid = cid;
+        _epid = epid;
+        _seasonId = seasonId;
+        _pgcType = pgcType;
 
-      if (showSeekPreview) {
-        _clearPreview();
+        if (showSeekPreview) {
+          _clearPreview();
+        }
+        cancelLongPressTimer();
+        if (_videoPlayerController != null &&
+            _videoPlayerController!.state.playing) {
+          // Stop the previous URL without cancelling the incoming autoplay.
+          await pause(notify: false, temporary: true);
+        }
+
+        if (!current()) return;
+        _liveRecovery = liveRecovery;
+        _liveRecovery?.session.requested = false;
+        // 配置Player 音轨、字幕等等
+        await _createVideoController(
+          dataSource,
+          seekTo,
+          volume,
+          rotate,
+          duration,
+          current,
+        );
+
+        if (_playerCount == 0) {
+          _removeListeners();
+          _videoPlayerController?.dispose();
+          _videoPlayerController = null;
+          _videoController = null;
+          return;
+        }
+
+        if (!current()) return;
+        updateDuration(duration ?? _videoPlayerController!.state.duration);
+        position.value = buffered.value = seekTo?.inSeconds ?? 0;
+
+        if (dataStatus.value == .error) return;
+        dataStatus.value = .loaded;
+
+        if (autoFullScreenFlag && autoEnterFullScreen) {
+          triggerFullScreen(status: true);
+        }
+
+        await _initializePlayer(current);
+        if (current() && dataStatus.value != .error) onInit?.call();
+      } catch (err, stackTrace) {
+        if (!current()) return;
+        tvLoadFailed(tvPlaybackHint(err.runtimeType.toString()));
+        if (kDebugMode) {
+          debugPrint(stackTrace.toString());
+          debugPrint('plPlayer err: ${err.runtimeType}');
+        }
+      } finally {
+        if (isLatest()) _processing = false;
       }
-      cancelLongPressTimer();
-      if (_videoPlayerController != null &&
-          _videoPlayerController!.state.playing) {
-        await pause(notify: false);
-      }
-
-      if (_playerCount == 0) {
-        return;
-      }
-      // 配置Player 音轨、字幕等等
-      await _createVideoController(dataSource, seekTo, volume, rotate);
-
-      if (_playerCount == 0) {
-        _removeListeners();
-        _videoPlayerController?.dispose();
-        _videoPlayerController = null;
-        _videoController = null;
-        return;
-      }
-
-      updateDuration(duration ?? _videoPlayerController!.state.duration);
-      position.value = buffered.value = seekTo?.inSeconds ?? 0;
-
-      dataStatus.value = .loaded;
-
-      if (autoFullScreenFlag && autoEnterFullScreen) {
-        triggerFullScreen(status: true);
-      }
-
-      await _initializePlayer();
-      onInit?.call();
-    } catch (err, stackTrace) {
-      dataStatus.value = DataStatus.error;
-      if (kDebugMode) {
-        debugPrint(stackTrace.toString());
-        debugPrint('plPlayer err:  $err');
-      }
-    } finally {
-      _processing = false;
-    }
+    });
   }
 
   String? shadersDirPath;
@@ -811,54 +936,72 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
   }
 
-  late final isAnim = _pgcType == 1 || _pgcType == 4;
-  late final Rx<SuperResolutionType> superResolutionType =
-      (isAnim ? Pref.superResolutionType : SuperResolutionType.disable).obs;
-  Future<void> setShader([SuperResolutionType? type, NativePlayer? pp]) async {
-    if (type == null) {
-      type = superResolutionType.value;
-    } else {
-      superResolutionType.value = type;
-      if (isAnim && !tempPlayerConf) {
-        setting.put(SettingBoxKey.superResolutionType, type.index);
-      }
-    }
-    if (pp == null && _videoPlayerController is! NativePlayer) {
-      SmartDialog.showToast('超分辨率仅在 mpv 内核可用');
+  bool get isAnim => SuperResolutionType.isAnime(_pgcType);
+  final superResolutionType = SuperResolutionType.disable.obs;
+  int _shaderRevision = 0;
+  SuperResolutionType? _animeOverride;
+  (String?, SuperResolutionType)? _videoOverride;
+  SuperResolutionType? _appliedShader = SuperResolutionType.disable;
+
+  Future<void> setShader([SuperResolutionType? selection]) async {
+    final player = _videoPlayerController;
+    if (player is! NativePlayer) {
+      if (selection != null) SmartDialog.showToast('超分辨率仅在 mpv 内核可用');
       return;
     }
-    pp ??= _videoPlayerController! as NativePlayer;
-    switch (type) {
-      case SuperResolutionType.disable:
-        return pp.command(const ['change-list', 'glsl-shaders', 'clr', '']);
-      case SuperResolutionType.efficiency:
-        return pp.command([
-          'change-list',
-          'glsl-shaders',
-          'set',
-          PathUtils.buildShadersAbsolutePath(
-            await copyShadersToExternalDirectory,
-            Assets.mpvAnime4KShadersLite,
-          ),
-        ]);
-      case SuperResolutionType.quality:
-        return pp.command([
-          'change-list',
-          'glsl-shaders',
-          'set',
-          PathUtils.buildShadersAbsolutePath(
-            await copyShadersToExternalDirectory,
-            Assets.mpvAnime4KShaders,
-          ),
-        ]);
+    final revision = ++_shaderRevision;
+    bool current() =>
+        revision == _shaderRevision &&
+        _playerCount > 0 &&
+        identical(player, _videoPlayerController);
+    final mode = SuperResolutionType.forSource(
+      hardware: hwdec != null,
+      live: isLive,
+      pgcType: _pgcType,
+      saved: isAnim ? Pref.superResolutionType : SuperResolutionType.disable,
+      manual:
+          selection ??
+          (isAnim
+              ? _animeOverride
+              : _videoOverride?.$1 == _bvid
+              ? _videoOverride?.$2
+              : null),
+    );
+    if (mode != _appliedShader) {
+      final shaders = mode == .disable
+          ? ''
+          : PathUtils.buildShadersAbsolutePath(
+              await copyShadersToExternalDirectory,
+              mode == .efficiency
+                  ? Assets.mpvAnime4KShadersLite
+                  : Assets.mpvAnime4KShaders,
+            );
+      if (!current()) return;
+      _appliedShader = null; // A superseding source must restore a known state.
+      await player.command([
+        'change-list',
+        'glsl-shaders',
+        mode == .disable ? 'clr' : 'set',
+        shaders,
+      ]);
+      if (!current()) return;
+      _appliedShader = mode;
+    }
+    superResolutionType.value = mode;
+    if (selection == null) return;
+    if (isAnim) {
+      _animeOverride = mode;
+      if (!tempPlayerConf) {
+        await setting.put(SettingBoxKey.superResolutionType, mode.index);
+      }
+    } else {
+      _videoOverride = (_bvid, mode);
     }
   }
 
   Future<PlatformPlayer> _initPlayer() async {
     assert(_videoPlayerController == null);
-    if (PlatformUtils.isTV &&
-        Platform.isAndroid &&
-        (tvPref('tv.engine', 0) == 1 || tvPref('tv.ipv4', false))) {
+    if (PlatformUtils.isTV && Platform.isAndroid && tvMpv.selectExo()) {
       final media = TvMedia3(BrowserUa.pc);
       _startListeners(media);
       return media;
@@ -880,32 +1023,41 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     );
 
     // >100% 的音量走 af 增益+限幅，避免直接放大 mpv volume 导致削波
-    await setVolumeCapped(
-      player,
-      PlatformUtils.isMobile ? Pref.playerVolume / 100 : volume.value,
-    );
+    try {
+      await setVolumeCapped(
+        player,
+        PlatformUtils.isMobile ? Pref.playerVolume / 100 : volume.value,
+      );
 
-    assert(_videoController == null);
+      assert(_videoController == null);
 
-    _videoController = await VideoController.create(
-      player,
-      configuration: VideoControllerConfiguration(
-        enableHardwareAcceleration: hwdec != null,
-        androidAttachSurfaceAfterVideoParameters: false,
-        hwdec: hwdec,
-      ),
-    );
+      _videoController = await VideoController.create(
+        player,
+        configuration: VideoControllerConfiguration(
+          enableHardwareAcceleration: hwdec != null,
+          androidAttachSurfaceAfterVideoParameters: false,
+          hwdec: hwdec,
+        ),
+      );
 
-    if (Platform.isAndroid) {
-      // Avoid sizing the surface using mpv's idle window between media loads.
-      player.setProperty('force-window', 'no');
+      if (Platform.isAndroid) {
+        // Avoid sizing the surface using mpv's idle window between media loads.
+        player.setProperty('force-window', 'no');
+      }
+
+      player.setMediaHeader(
+        userAgent: BrowserUa.pc,
+        referer: HttpString.baseUrl,
+      );
+
+      _startListeners(player);
+      return player;
+    } catch (_) {
+      _removeListeners();
+      _videoController = null;
+      await player.dispose();
+      rethrow;
     }
-
-    player.setMediaHeader(userAgent: BrowserUa.pc, referer: HttpString.baseUrl);
-
-    _startListeners(player);
-
-    return player;
   }
 
   late final buffer = Pref.initBuffer(_playbackSpeed.value);
@@ -917,9 +1069,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     Duration? seekTo,
     Volume? volume,
     int? rotate,
+    Duration? duration,
+    bool Function() current,
   ) async {
     isBuffering.value = false;
     _heartDuration = 0;
+    _waitingForOffset = (seekTo?.inMilliseconds ?? 0) > 0;
     danmakuController?.clear();
 
     var player = _videoPlayerController;
@@ -934,24 +1089,45 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         return;
       }
       _videoPlayerController = player;
-      if (player is NativePlayer &&
-          isAnim &&
-          superResolutionType.value != .disable) {
-        await setShader();
+      if (PlatformUtils.isTV && Platform.isAndroid && Pref.enableLog) {
+        _exitSession = TvExitSession();
+        unawaited(_exitSession!.start(exo: player is TvMedia3));
       }
+      _appliedShader = SuperResolutionType.disable;
     }
-
+    if (!current()) return;
+    if (player is NativePlayer) {
+      try {
+        await setShader();
+      } catch (_) {
+        // An optional mpv filter must never prevent opening a video.
+        if (!current()) return;
+        _appliedShader = null;
+        superResolutionType.value = SuperResolutionType.disable;
+        SmartDialog.showToast('无法应用超分辨率，已继续播放');
+      }
+      if (!current()) return;
+    }
     if (player is TvMedia3) {
+      player.state.rate = isLive ? 1.0 : playbackSpeed;
+      String uri(String value) =>
+          dataSource is FileSource ? Uri.file(value).toString() : value;
       await player.open(
         Media(
-          dataSource.videoSource,
+          dataSource.parts.isNotEmpty
+              ? dataSource.parts.first.url
+              : uri(dataSource.videoSource),
           start: seekTo,
           extras: {
-            'audio': ?dataSource.audioSource,
+            if (dataSource.audioSource case final audio? when audio.isNotEmpty)
+              'audio': uri(audio),
+            if (duration != null)
+              'durationMs': duration.inMilliseconds.toString(),
             if (isLive) 'live': '1',
           },
         ),
         play: false,
+        parts: dataSource.parts,
       );
       return;
     }
@@ -965,7 +1141,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       'video-rotate': ?rotate?.toString(),
     };
 
-    String video = dataSource.videoSource;
+    String video = dataSource is FileSource && dataSource.parts.isNotEmpty
+        ? progressivePlaylist(dataSource.parts)
+        : dataSource.videoSource;
     if (dataSource.audioSource case final audio? when (audio.isNotEmpty)) {
       if (onlyPlayAudio.value) {
         video = audio;
@@ -975,10 +1153,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             ('edl://'
             '!no_chapters;'
             // '!delay_open,media_type=video;'
-            '%${isFileSource ? utf8.encode(video).length : video.length}%$video;'
+            '%${utf8.encode(video).length}%$video;'
             '!new_stream;!no_chapters;'
             // '!delay_open,media_type=audio;'
-            '%${isFileSource ? utf8.encode(audio).length : audio.length}%$audio');
+            '%${utf8.encode(audio).length}%$audio');
       }
       audioFilterExtras(volume, map: extras);
     }
@@ -998,18 +1176,21 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (dataSource is FileSource) {
       return null;
     }
-    if (_videoPlayerController case final TvMedia3 media) return media.reload();
+    final resume = !PlatformUtils.isTV || tvMayPlayNow;
+    if (_videoPlayerController case final TvMedia3 media) {
+      return media.reload(play: resume);
+    }
     if (_videoPlayerController case final NativePlayer ctr
         when (ctr.current.isNotEmpty)) {
       var media = ctr.current.last;
       if (!isLive) media = media.copyWith(start: ctr.state.position);
-      return ctr.open(media, play: true);
+      return ctr.open(media, play: resume);
     }
     return null;
   }
 
   // 开始播放
-  Future<void> _initializePlayer() async {
+  Future<void> _initializePlayer(bool Function() current) async {
     if (_instance == null) return;
     // 设置倍速
     if (_videoPlayerController != null) {
@@ -1018,11 +1199,12 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         await setPlaybackSpeed(speed);
       }
     }
+    if (!current() || dataStatus.value == .error) return;
     _initVideoFit();
 
     // 自动播放
     if (_autoPlay) {
-      playIfExists();
+      await playIfExists();
     }
   }
 
@@ -1047,16 +1229,23 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   void _stopWakeLock() {
     WakelockPlus.disable();
-    _updatePlaybackState(debugLabel: 'onVideoPaused');
+    if (!PlatformUtils.isTV) _updatePlaybackState(debugLabel: 'onVideoPaused');
+  }
+
+  void syncTvMediaState() {
+    if (PlatformUtils.isTV && dataStatus.value == .loaded) {
+      _updatePlaybackState();
+    }
   }
 
   void _updatePlaybackState({Duration? position, String? debugLabel}) {
+    if (_playerCount == 0 || _videoPlayerController == null) return;
     videoPlayerServiceHandler?.onUpdateState(
       playerStatus,
       isBuffering.value,
       isLive,
       position: position ?? _videoPlayerController!.state.position,
-      speed: playbackSpeed,
+      speed: isLive ? 1 : playbackSpeed,
       debugLabel: debugLabel,
     );
     _updateIOSPip(position);
@@ -1069,6 +1258,13 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     _subscriptions = [
       /// playing
       stream.playing.listen((bool playing) {
+        if (_playerCount == 0 || !identical(player, _videoPlayerController)) {
+          return;
+        }
+        if (playing && PlatformUtils.isTV && !tvMayPlayNow) {
+          pause(temporary: true, isInterrupt: tvAudioFocus.interrupted);
+          return;
+        }
         if (playing) {
           playerStatus = .playing;
           _stopWakeLockTimer();
@@ -1084,6 +1280,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
           }
         } else {
           playerStatus = .paused;
+          if (PlatformUtils.isTV) {
+            _updatePlaybackState(debugLabel: 'onVideoPaused');
+          }
           _startWakeLockTimer();
           _disableAutoEnterPip();
           _updateIOSPip();
@@ -1101,20 +1300,34 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
       ///completed
       stream.completed.listen((bool completed) {
-        if (completed) {
+        if (completed &&
+            _playerCount > 0 &&
+            identical(player, _videoPlayerController)) {
+          // Live EOF can be a temporary loss of the current stream.
+          if (_liveRecovery == null) _background.cancel();
           playerStatus = .completed;
+          if (PlatformUtils.isTV) _updatePlaybackState();
           _startWakeLockTimer();
 
           for (final element in _statusListeners) {
             element(.completed);
           }
 
-          makeHeartBeat(-1, type: .completed);
+          if (_liveRecovery case final live?) {
+            if (!live.interrupt()) tvLoadFailed('直播流已中断，请重新加载');
+          } else {
+            makeHeartBeat(-1, type: .completed);
+          }
         }
       }),
 
       /// position
       stream.position.listen((Duration position) {
+        if (_playerCount == 0 || !identical(player, _videoPlayerController)) {
+          return;
+        }
+        if (!_processing && position > Duration.zero) _waitingForOffset = false;
+        _liveRecovery?.session.progress(position);
         final posInSeconds = position.inSeconds;
 
         if (posInSeconds != this.position.value) {
@@ -1141,7 +1354,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       stream.buffering.listen((bool buffering) {
         isBuffering.value = buffering;
         if (!playerStatus.isCompleted) {
-          _stopWakeLockTimer();
+          if (playerStatus.isPlaying || !PlatformUtils.isTV) {
+            _stopWakeLockTimer();
+          }
           _updatePlaybackState();
         }
       }),
@@ -1158,12 +1373,73 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         })),
       stream.error.listen((String event) {
         if (player is TvMedia3) {
-          SmartDialog.showToast('播放失败 $event，尝试重新加载或切换到 mpv');
-          isBuffering.value = false;
+          if (player == _videoPlayerController && player.lastFailure == event) {
+            if (!isLive &&
+                visible &&
+                _playerCount > 0 &&
+                !_processing &&
+                dataStatus.value == .loaded &&
+                player.tryRecoverDecoder(
+                  event,
+                  play:
+                      tvWantsPlayback &&
+                      tvMayPlayNow &&
+                      !tvAudioFocus.interrupted,
+                )) {
+              return;
+            }
+            if (isLive &&
+                !event.contains('DECOD') &&
+                !event.contains('FORMAT_UNSUPPORTED') &&
+                _liveRecovery?.interrupt() == true) {
+              return;
+            }
+            tvLoadFailed(tvPlaybackHint(event));
+          }
+          return;
+        }
+        if (PlatformUtils.isTV &&
+            player == _videoPlayerController &&
+            (event.startsWith('Failed to open https://') ||
+                event.startsWith('Can not open external file https://') ||
+                event.startsWith('tcp: ffurl_read returned '))) {
+          if (_liveRecovery case final live?) {
+            if (!live.interrupt()) tvLoadFailed(tvPlaybackHint('NETWORK'));
+            return;
+          }
+          // A delayed reconnect from an old episode must never restart its
+          // successor. A second failure exposes the normal retry action.
+          if (_streamRetry?.isActive == true) return;
+          if (_retriedStream) {
+            tvLoadFailed(tvPlaybackHint('NETWORK'));
+            return;
+          }
+          final source = dataSource;
+          _streamRetry = Timer(const Duration(seconds: 3), () async {
+            if (!identical(player, _videoPlayerController) ||
+                !identical(dataSource, source) ||
+                _playerCount == 0 ||
+                dataStatus.value == .error ||
+                !visible) {
+              return;
+            }
+            if (!isLive && !isBuffering.value && player.state.playing) return;
+            _retriedStream = true;
+            try {
+              await refreshPlayer();
+            } catch (_) {
+              if (identical(dataSource, source)) {
+                tvLoadFailed(tvPlaybackHint('NETWORK'));
+              }
+            }
+          });
           return;
         }
         if (dataSource is FileSource &&
             event.startsWith("Failed to open file")) {
+          if (PlatformUtils.isTV && player == _videoPlayerController) {
+            tvLoadFailed(tvPlaybackHint('FILE_NOT_FOUND'));
+          }
           return;
         }
         if (isLive) {
@@ -1208,7 +1484,11 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             return;
           }
           if (!kDebugMode) {
-            Utils.reportError('$event\n${player.state.playlist}');
+            Utils.reportError(
+              PlatformUtils.isTV
+                  ? 'mpv: ${tvPlaybackHint(event)}'
+                  : '$event\n${player.state.playlist}',
+            );
           }
           // SmartDialog.showToast('视频加载错误, $event');
         }
@@ -1225,27 +1505,96 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   /// 跳转至指定位置
   Future<void> seekTo(Duration position) async {
-    if (_playerCount == 0) return;
-
-    _heartDuration = position.inSeconds;
-
+    final player = _videoPlayerController;
+    if (_playerCount == 0 || player == null || isLive) return;
+    final target = position.isNegative
+        ? Duration.zero
+        : durationInMilliseconds > 0 &&
+              position.inMilliseconds > durationInMilliseconds
+        ? Duration(milliseconds: durationInMilliseconds)
+        : position;
+    final request = ++_seekRequest;
+    final previous = _heartDuration;
+    _heartDuration = target.inSeconds;
     danmakuController?.clear();
     try {
-      await _videoPlayerController?.seek(position);
-      _updateIOSPip(position);
+      await player.seek(target);
+      if (request != _seekRequest ||
+          _playerCount == 0 ||
+          !identical(player, _videoPlayerController)) {
+        return;
+      }
+      _waitingForOffset = false;
+      if (PlatformUtils.isTV) {
+        _updatePlaybackState(position: target);
+      } else {
+        _updateIOSPip(target);
+      }
     } catch (e) {
-      if (kDebugMode) debugPrint('seek failed: $e');
+      if (request == _seekRequest) _heartDuration = previous;
+      if (kDebugMode) debugPrint('seek failed: ${e.runtimeType}');
     }
   }
 
+  // A press belongs only to the current source. Replacing the URL or setting
+  // a permanent rate supersedes both the press and its eventual pointer-up.
+  int _rateCommand = 0;
+  double? _tvHeldRate;
+
+  VoidCallback? holdTvRate(double speed) {
+    if (_playerCount == 0 ||
+        _processing ||
+        isLive ||
+        !playerStatus.isPlaying ||
+        _videoPlayerController == null ||
+        _tvHeldRate != null ||
+        !speed.isFinite ||
+        speed <= 0 ||
+        speed == playbackSpeed) {
+      return null;
+    }
+    _tvHeldRate = speed;
+    final command = ++_rateCommand;
+    _applyRate(speed, command, temporary: true);
+    return () {
+      if (command != _rateCommand) return;
+      _tvHeldRate = null;
+      _applyRate(_playbackSpeed.value, ++_rateCommand, temporary: true);
+    };
+  }
+
   /// 设置倍速
-  Future<void> setPlaybackSpeed(double speed) async {
-    lastPlaybackSpeed = playbackSpeed;
+  Future<void> setPlaybackSpeed(double speed) {
+    lastPlaybackSpeed = _playbackSpeed.value;
+    _tvHeldRate = null;
+    return _applyRate(speed, ++_rateCommand, temporary: false);
+  }
 
-    if (speed == _videoPlayerController?.state.rate) return;
-
-    await _videoPlayerController?.setRate(speed);
-    if (!isLive) _playbackSpeed.value = speed;
+  Future<void> _applyRate(
+    double speed,
+    int command, {
+    required bool temporary,
+  }) async {
+    final target = _videoPlayerController;
+    if (!speed.isFinite || speed <= 0) return;
+    try {
+      if (target != null && (target.state.rate != speed || temporary)) {
+        await target.setRate(speed);
+      }
+    } catch (_) {
+      if (!PlatformUtils.isTV) rethrow;
+      if (command == _rateCommand && _playerCount > 0) {
+        _tvHeldRate = null;
+        SmartDialog.showToast('当前播放内核未能切换倍速');
+      }
+      return;
+    }
+    if (command != _rateCommand ||
+        _playerCount == 0 ||
+        !identical(target, _videoPlayerController)) {
+      return;
+    }
+    if (!isLive && !temporary) _playbackSpeed.value = speed;
     _updatePlaybackState();
     if (danmakuController != null) {
       try {
@@ -1262,6 +1611,14 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   /// 播放视频
   Future<void> play({bool repeat = false, bool hideControls = true}) async {
     if (_playerCount == 0) return;
+    if (tvAudioFocus.interrupted) tvAudioFocus.cancel();
+    if (PlatformUtils.isTV && _processing && dataStatus.value != .loaded) {
+      // The outgoing backend may still be attached until the new URL opens.
+      _autoPlay = true;
+      _background.beginSource(autoplay: true);
+      return;
+    }
+    final command = ++_playCommand;
     // 播放时自动隐藏控制条
     if (hideControls) controls = false;
     // repeat为true，将从头播放
@@ -1269,7 +1626,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       await seekTo(Duration.zero);
     }
 
-    await _videoPlayerController?.play();
+    final target = _videoPlayerController;
+    if (target == null ||
+        command != _playCommand ||
+        !_background.requestPlay()) {
+      return;
+    }
+    _liveRecovery?.session.requested = true;
+    _requestingPlay = true;
+    try {
+      await target.play();
+    } finally {
+      if (command == _playCommand) _requestingPlay = false;
+    }
+    if (_playerCount == 0 ||
+        command != _playCommand ||
+        !identical(target, _videoPlayerController) ||
+        dataStatus.value == .error) {
+      return;
+    }
 
     audioSessionHandler?.setActive(true);
 
@@ -1277,8 +1652,26 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   /// 暂停播放
-  Future<void> pause({bool notify = true, bool isInterrupt = false}) async {
-    await _videoPlayerController?.pause();
+  Future<void> pause({
+    bool notify = true,
+    bool isInterrupt = false,
+    bool temporary = false,
+  }) async {
+    _liveRecovery?.session.requested = false;
+    if (!temporary) {
+      _background.cancel();
+      if (PlatformUtils.isTV) _autoPlay = false;
+    }
+    if (!isInterrupt) tvAudioFocus.cancel();
+    final command = ++_playCommand;
+    _requestingPlay = false;
+    final target = _videoPlayerController;
+    await target?.pause();
+    if (_playerCount == 0 ||
+        command != _playCommand ||
+        !identical(target, _videoPlayerController)) {
+      return;
+    }
     playerStatus = .paused;
 
     // 主动暂停时让出音频焦点
@@ -1412,15 +1805,20 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   }
 
   bool get isCompleted =>
-      videoPlayerController!.state.completed ||
-      durationInMilliseconds - positionInMilliseconds <= 50;
+      videoPlayerController?.state.completed == true ||
+      tvReachedEnd(
+        live: isLive,
+        duration: durationInMilliseconds,
+        position: positionInMilliseconds,
+      );
 
   // 双击播放、暂停
   Future<void> onDoubleTapCenter() async {
+    final target = videoPlayerController;
+    if (target == null) return;
     if (!isLive && isCompleted) {
-      await videoPlayerController!.seek(Duration.zero);
-      await videoPlayerController!.play();
-    } else if (videoPlayerController!.state.playing) {
+      await play(repeat: true, hideControls: false);
+    } else if (PlatformUtils.isTV ? tvWantsPlayback : target.state.playing) {
       await pause();
     } else {
       await play(hideControls: false);
@@ -1603,53 +2001,77 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     int progress, {
     HeartBeatType type = .playing,
     bool isManual = false,
-    dynamic aid,
-    dynamic bvid,
-    dynamic cid,
-    dynamic epid,
-    dynamic seasonId,
-    dynamic pgcType,
+    int? aid,
+    String? bvid,
+    int? cid,
+    int? epid,
+    int? seasonId,
+    int? pgcType,
     VideoType? videoType,
   }) {
-    if (isLive ||
+    final explicit = isManual && cid != null;
+    final part = cid ?? this.cid;
+    if (isLive && !explicit ||
+        PlatformUtils.isTV &&
+            !isManual &&
+            (_processing || dataStatus.value != .loaded) ||
         !enableHeart ||
+        part == null ||
+        part <= 0 ||
         progress == 0 ||
-        (playerStatus.isPaused && !isManual)) {
+        progress < -1 ||
+        type == .playing && !playerStatus.isPlaying) {
       return null;
     }
-
-    Future<void> send() {
-      return VideoHttp.heartBeat(
-        aid: aid ?? _aid,
-        bvid: bvid ?? _bvid,
-        cid: cid ?? this.cid,
-        progress: progress,
-        epid: epid ?? _epid,
-        seasonId: seasonId ?? _seasonId,
-        subType: pgcType ?? _pgcType,
-        videoType: videoType ?? _videoType,
-      );
-    }
+    final owner = _heartbeatOwner;
+    bool allowed() =>
+        owner.isLogin &&
+        identical(owner, Accounts.heartbeat) &&
+        !Pref.historyPause;
+    if (!allowed()) return null;
 
     switch (type) {
       case .playing:
-        if (progress - _heartDuration >= 5) {
-          _heartDuration = progress;
-          return send();
-        }
+        if (progress - _heartDuration < 5) return null;
+        _heartDuration = progress;
       case .status:
-        if (progress - _heartDuration >= 2) {
-          _heartDuration = progress;
-          return send();
-        }
+        if ((progress - _heartDuration).abs() < 2) return null;
+        _heartDuration = progress;
       case .completed:
-        if (playerStatus.isCompleted &&
-            (durationInMilliseconds - positionInMilliseconds) <= 1000) {
+        if ((!explicit || part == this.cid) &&
+            playerStatus.isCompleted &&
+            durationInMilliseconds > 0 &&
+            (durationInMilliseconds - positionInMilliseconds).abs() <= 1000) {
           progress = -1;
         }
-        return send();
     }
-    return null;
+
+    // Capture the entire source now. The shared player can be on another
+    // video by the time this request starts, including a different type.
+    final movie = videoType ?? _videoType;
+    final av = explicit ? aid : _aid;
+    final bv = explicit ? bvid : _bvid;
+    final ep = explicit ? epid : _epid;
+    final season = explicit ? seasonId : _seasonId;
+    final subtype = explicit ? pgcType : _pgcType;
+    return _historyWrites.enqueue(
+      uid: owner.mid,
+      cid: part,
+      bvid: bv,
+      seconds: progress,
+      allowed: allowed,
+      report: () => VideoHttp.heartBeat(
+        account: owner,
+        aid: av,
+        bvid: bv,
+        cid: part,
+        progress: progress,
+        epid: movie == .ugc ? null : ep,
+        seasonId: movie == .ugc ? null : season,
+        subType: movie == .ugc ? null : subtype,
+        videoType: movie,
+      ),
+    );
   }
 
   void setPlayRepeat(PlayRepeat type) {
@@ -1698,10 +2120,25 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     }
 
     _playerCount = 0;
+    ++_rateCommand;
+    _tvHeldRate = null;
+    _sourceChanges.close();
+    tvAudioFocus.cancel();
+    if (PlatformUtils.isTV) audioSessionHandler?.setActive(false);
+    _liveRecovery = null;
+    _background.cancel();
+    if (_lifecycle != null) _activity.setMethodCallHandler(null);
+    _lifecycle?.dispose();
+    _lifecycle = null;
+    _streamRetry?.cancel();
+    volumeTimer?.cancel();
+    _processing = false;
     if (removeSafeArea) {
       showSystemBar();
     }
     danmakuController = null;
+    danmakuSegments?.dispose();
+    danmakuSegments = null;
     if (PlatformUtils.isTV && tempPlayerConf) DanmakuOptions.reload();
     _stopOrientationListener();
     _disableAutoEnterPip();
@@ -1741,7 +2178,16 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     if (kDebugMode) {
       debugPrint('dispose player');
     }
-    _videoPlayerController?.dispose();
+    final diagnostic = _exitSession;
+    _exitSession = null;
+    final release = _videoPlayerController?.dispose();
+    if (diagnostic != null) {
+      if (release == null) {
+        unawaited(diagnostic.end());
+      } else {
+        unawaited(release.whenComplete(diagnostic.end));
+      }
+    }
     _videoPlayerController = null;
     _videoController = null;
     _instance = null;

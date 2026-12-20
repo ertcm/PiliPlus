@@ -1,3 +1,42 @@
+import 'package:PiliPlus/models/common/video/cdn_type.dart';
+
+typedef TvHttpProxy = ({String host, int port});
+
+// A proxy setting is a single host:port, never a URI, user info or a list of
+// directives. Keep Dio, the CDN probe and the native media client in sync.
+TvHttpProxy? tvParseProxy(String raw) {
+  if (raw.length > 259) return null;
+  final parts = raw.split(':');
+  if (parts.length != 2 || !RegExp(r'^[0-9]{1,5}$').hasMatch(parts.last)) {
+    return null;
+  }
+  final port = int.tryParse(parts.last);
+  if (port == null || port < 1 || port > 65535) return null;
+  final host = parts.first.toLowerCase();
+  if (host.isEmpty ||
+      host.length > 253 ||
+      host
+          .split('.')
+          .any(
+            (part) =>
+                part.isEmpty ||
+                part.length > 63 ||
+                part.startsWith('-') ||
+                part.endsWith('-') ||
+                !RegExp(r'^[a-z0-9_-]+$').hasMatch(part),
+          )) {
+    return null;
+  }
+  if (RegExp(r'^[0-9.]+$').hasMatch(host)) {
+    final fields = host.split('.');
+    if (fields.length != 4 ||
+        fields.any((s) => s.length > 3 || int.parse(s) > 255)) {
+      return null;
+    }
+  }
+  return (host: host, port: port);
+}
+
 List<int> tvVisibleOrder(
   Object? value,
   int count, [
@@ -29,8 +68,12 @@ Map<String, Object> tvLayoutData(Map source) {
     'tv.filmCols': [3, 4, 5, 6],
     'tvColumns': [3, 4, 5],
     'tv.mode': [0, 1, 2],
-    'tv.engine': [0, 1],
-    'tv.render': [0, 1],
+    'tv.engine': [0, 1, 2],
+    'superChatType': [0, 1, 2],
+    'superResolutionType': [0, 1, 2],
+    'pgcSkipType': [0, 1, 2, 3, 4],
+    'followOrderType': [0, 1],
+    'tv.render': [0, 1, 2],
     'btmProgressBehavior': [0, 1, 2, 3],
     'subtitlePreferenceV2': [0, 1, 2, 3],
     'rcmdSource': [0, 1, 2],
@@ -73,16 +116,22 @@ Map<String, Object> tvLayoutData(Map source) {
     'enableCommAntifraud',
     'enableCreateDynAntifraud',
     'enableSaveLastData',
+    'savedRcmdTip',
     'applyFilterToRelatedVideos',
     'exemptFilterForFollowed',
     'antiGoodsDyn',
     'antiGoodsReply',
     'tv.updates',
+    'tv.autoUpdate',
+    'reverseFromFirst',
+    'enableSponsorBlock',
+    'blockToast',
     'tvShowcase',
     'tv.custom',
     'tv.followFocus',
     'tv.collapse',
     'tv.detail',
+    'tv.homeDetail',
     'tv.safe',
     'tv.paid',
     'tv.preview',
@@ -132,10 +181,14 @@ Map<String, Object> tvLayoutData(Map source) {
     }
   }
   for (final e in const <String, (int, int)>{
+    'minDurationForRcmd': (0, 2147483647),
+    'minPlayForRcmd': (0, 2147483647),
+    'minLikeRatioForRecommend': (0, 100),
+    'tv.portraitQuality': (0, 129),
     'defaultAudioQa': (0, 40000),
     'defaultAudioQaCellular': (0, 40000),
-    'defaultVideoQa': (0, 128),
-    'defaultVideoQaCellular': (0, 128),
+    'defaultVideoQa': (1, 129),
+    'defaultVideoQaCellular': (1, 129),
     'liveQuality': (0, 40000),
     'liveQualityCellular': (0, 40000),
     'danmakuWeight': (0, 11),
@@ -156,6 +209,8 @@ Map<String, Object> tvLayoutData(Map source) {
     }
   }
   for (final e in const <String, (double, double)>{
+    'blockLimit': (0, double.maxFinite),
+    'subtitleStrokeWidth': (0, 8),
     'bufferSize': (1, 256),
     'bufferSec': (0, 300),
     'liveBufferSize': (0, 512),
@@ -180,10 +235,18 @@ Map<String, Object> tvLayoutData(Map source) {
   for (final key in ['preferCodecs', 'preferCodecsCellular']) {
     final codecs = source[key];
     if (codecs is List &&
-        codecs.length == 4 &&
-        codecs.toSet().containsAll(['DVH1', 'AV1', 'HEVC', 'AVC'])) {
+        codecs.isNotEmpty &&
+        codecs.length <= 4 &&
+        codecs.toSet().length == codecs.length &&
+        const {'DVH1', 'AV1', 'HEVC', 'AVC'}.containsAll(codecs)) {
       data[key] = codecs.cast<String>().toList();
     }
+  }
+  final blocked = source['danmakuBlockType'];
+  if (blocked is List &&
+      blocked.length <= 5 &&
+      blocked.every((e) => e is int && const {2, 4, 5, 6, 7}.contains(e))) {
+    data['danmakuBlockType'] = blocked.cast<int>().toSet().toList();
   }
   for (final e in const {
     'hardwareDecoding': [
@@ -193,14 +256,20 @@ Map<String, Object> tvLayoutData(Map source) {
       'auto-copy',
       'mediacodec',
       'mediacodec-copy',
+      'mediacodec,auto-safe',
     ],
     'audioNormalization': ['0', '1', '2'],
     'fallbackNormalization': ['0', '1', '2'],
   }.entries) {
     if (e.value.contains(source[e.key])) data[e.key] = source[e.key];
   }
+  // Store only the ID of a built-in CDN. Never import a custom endpoint.
+  final cdn = source['CDNService'];
+  if (cdn is String && CDNService.values.asNameMap().containsKey(cdn)) {
+    data['CDNService'] = cdn;
+  }
   final lang = source['tv.subtitleLanguage'];
-  if (lang is String && RegExp(r'^[a-zA-Z0-9-]{0,24}$').hasMatch(lang)) {
+  if (lang is String && RegExp(r'^[a-zA-Z0-9_-]{0,24}$').hasMatch(lang)) {
     data['tv.subtitleLanguage'] = lang;
   }
   if (source['tv.pinnedSearches'] is List) {
@@ -214,7 +283,7 @@ Map<String, Object> tvLayoutData(Map source) {
 
 Map<String, Object> tvVideoData(Map source) {
   final result = <String, Object>{};
-  for (final e in {'playRepeat': 4, 'cacheVideoFit': 6}.entries) {
+  for (final e in {'playRepeat': 4, 'cacheVideoFit': 8}.entries) {
     final v = source[e.key];
     if (v is int && v >= 0 && v <= e.value) result[e.key] = v;
   }
@@ -225,13 +294,12 @@ Map<String, Object> tvVideoData(Map source) {
   final speeds = source['speedsList'];
   if (speeds is List &&
       speeds.isNotEmpty &&
-      speeds.length <= 50 &&
+      (speeds.length <= 50 || speeds.length == 51 && speeds.contains(1)) &&
       speeds.every((n) => n is num && n >= .1 && n <= 8)) {
-    result['speedsList'] = speeds
-        .cast<num>()
-        .map((v) => v.toDouble())
-        .toSet()
-        .toList();
+    result['speedsList'] = <double>{
+      1,
+      for (final n in speeds.cast<num>()) n.toDouble(),
+    }.toList()..sort();
   }
   return result;
 }

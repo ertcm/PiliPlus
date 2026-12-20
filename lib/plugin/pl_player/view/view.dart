@@ -1,5 +1,6 @@
 import 'dart:async';
 
+import 'package:PiliPlus/pages/tv/danmaku_layer.dart' show TvSubtitleArea;
 import 'package:PiliPlus/pages/tv/media3.dart';
 
 import 'dart:io';
@@ -235,6 +236,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   @override
   void initState() {
     super.initState();
+    if (PlatformUtils.isTV) return;
     addObserverMobile(this);
 
     _controlsListener = plPlayerController.showControls.listen(
@@ -354,6 +356,10 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
 
   @override
   void dispose() {
+    if (PlatformUtils.isTV) {
+      super.dispose();
+      return;
+    }
     removeObserverMobile(this);
     _danmakuListener?.cancel();
     _tapGestureRecognizer.dispose();
@@ -630,10 +636,10 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
                   ),
                 ),
               ],
-              child: SizedBox(
+              child: const SizedBox(
                 width: widgetWidth,
                 height: 30,
-                child: const Icon(
+                child: Icon(
                   Icons.translate,
                   size: 18,
                   color: Colors.white,
@@ -880,7 +886,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
   @override
   void didUpdateWidget(covariant PLVideoPlayer oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (Platform.isAndroid && AndroidHelper.isPipMode) {
+    if (!PlatformUtils.isTV && Platform.isAndroid && AndroidHelper.isPipMode) {
       plPlayerController.controls = false;
     }
   }
@@ -1316,25 +1322,24 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
           if (plPlayerController.videoPlayerController case final TvMedia3 exo)
             Obx(() => TvMediaView(exo, plPlayerController.videoFit.value))
           else
-            _videoWidget,
+            _videoSurface,
           ?widget.danmuWidget,
-          if (!plPlayerController.isLive &&
-              plPlayerController.videoPlayerController is TvMedia3)
-            Obx(
-              () => TvMediaSubtitle(
-                plPlayerController.videoPlayerController! as TvMedia3,
-                plPlayerController.subtitleConfig.value,
-              ),
-            )
-          else if (!plPlayerController.isLive)
-            Obx(
-              () => SubtitleView(
-                controller: videoController,
-                configuration: plPlayerController.subtitleConfig.value,
-                enableDragSubtitle: false,
-                onUpdatePadding: plPlayerController.onUpdatePadding,
-              ),
-            ),
+          if (!plPlayerController.isLive)
+            Obx(() {
+              final config = plPlayerController.subtitleConfig.value;
+              final backend = plPlayerController.videoPlayerController;
+              return TvSubtitleArea(
+                bottom: config.padding.bottom,
+                child: backend is TvMedia3
+                    ? TvMediaSubtitle(backend, config)
+                    : SubtitleView(
+                        controller: videoController,
+                        configuration: config,
+                        enableDragSubtitle: false,
+                        onUpdatePadding: plPlayerController.onUpdatePadding,
+                      ),
+              );
+            }),
         ],
       );
     }
@@ -1998,6 +2003,27 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
     return child;
   }
 
+  Widget get _videoSurface => RepaintBoundary(
+    key: _videoKey,
+    child: Obx(
+      () {
+        final videoFit = plPlayerController.videoFit.value;
+        return Transform.flip(
+          flipX: plPlayerController.flipX.value,
+          flipY: plPlayerController.flipY.value,
+          child: FittedBox(
+            fit: videoFit.boxFit,
+            alignment: widget.alignment,
+            child: simpleVideo(
+              controller: plPlayerController.videoController!,
+              aspectRatio: videoFit.aspectRatio,
+            ),
+          ),
+        );
+      },
+    ),
+  );
+
   Widget get _videoWidget {
     return Obx(
       () => MouseInteractiveViewer(
@@ -2024,26 +2050,7 @@ class _PLVideoPlayerState extends State<PLVideoPlayer>
         panAxis: .aligned,
         transformationController: _transformationController,
         childKey: _videoKey,
-        child: RepaintBoundary(
-          key: _videoKey,
-          child: Obx(
-            () {
-              final videoFit = plPlayerController.videoFit.value;
-              return Transform.flip(
-                flipX: plPlayerController.flipX.value,
-                flipY: plPlayerController.flipY.value,
-                child: FittedBox(
-                  fit: videoFit.boxFit,
-                  alignment: widget.alignment,
-                  child: simpleVideo(
-                    controller: plPlayerController.videoController!,
-                    aspectRatio: videoFit.aspectRatio,
-                  ),
-                ),
-              );
-            },
-          ),
-        ),
+        child: _videoSurface,
       ),
     );
   }

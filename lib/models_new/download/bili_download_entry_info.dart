@@ -23,6 +23,8 @@ int downloadEntrySort(BiliDownloadEntryInfo a, BiliDownloadEntryInfo b) {
 class BiliDownloadEntryInfo with MultiSelectData {
   int mediaType;
   bool hasDashAudio;
+  List<int> progressiveDurations;
+  List<int> mediaBytes;
   bool isCompleted;
   int totalBytes;
   int downloadedBytes;
@@ -30,6 +32,9 @@ class BiliDownloadEntryInfo with MultiSelectData {
   String? typeTag;
   final String cover;
   int? videoQuality;
+  // The requested audio quality can differ from the downloaded DASH track.
+  int? audioQuality;
+  String? localCover;
   int preferedVideoQuality;
 
   /// 缓存时选择的音质，null 表示跟随设置中的默认音质
@@ -38,7 +43,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
   final int guessedTotalBytes;
   int totalTimeMilli;
   final int danmakuCount;
-  final int timeUpdateStamp;
+  int timeUpdateStamp;
   final int timeCreateStamp;
   final bool canPlayInAdvance;
   bool interruptTransformTempFile;
@@ -47,6 +52,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
   final String bvid;
   final int? ownerId;
   final String? ownerName;
+  int? published;
   PageInfo? pageData;
   final String? seasonId; // pgc
   final SourceInfo? source;
@@ -178,6 +184,8 @@ class BiliDownloadEntryInfo with MultiSelectData {
   BiliDownloadEntryInfo({
     this.mediaType = 1,
     this.hasDashAudio = false,
+    this.progressiveDurations = const [],
+    this.mediaBytes = const [],
     required this.isCompleted,
     required this.totalBytes,
     required this.downloadedBytes,
@@ -185,6 +193,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     this.typeTag,
     required this.cover,
     this.videoQuality,
+    this.audioQuality,
     required this.preferedVideoQuality,
     this.preferedAudioQuality,
     this.qualityPithyDescription = '',
@@ -200,6 +209,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     required this.bvid,
     this.ownerId,
     this.ownerName,
+    this.published,
     this.pageData,
     this.seasonId,
     this.source,
@@ -214,62 +224,80 @@ class BiliDownloadEntryInfo with MultiSelectData {
   factory BiliDownloadEntryInfo.fromJson(
     Map<String, dynamic> json,
     String entryDirPath,
-  ) => BiliDownloadEntryInfo(
-    mediaType: json['media_type'] as int,
-    hasDashAudio: json['has_dash_audio'] as bool,
-    isCompleted: json['is_completed'] as bool,
-    totalBytes: json['total_bytes'] as int,
-    downloadedBytes: json['downloaded_bytes'] as int,
-    title: json['title'] as String,
-    typeTag: json['type_tag'] as String?,
-    cover: json['cover'] as String,
-    videoQuality: json['video_quality'] as int?,
-    preferedVideoQuality: json['prefered_video_quality'] as int,
-    preferedAudioQuality: json['prefered_audio_quality'] as int?,
-    qualityPithyDescription: json['quality_pithy_description'] as String,
-    guessedTotalBytes: json['guessed_total_bytes'] as int,
-    totalTimeMilli: json['total_time_milli'] as int,
-    danmakuCount: json['danmaku_count'] as int,
-    timeUpdateStamp: json['time_update_stamp'] as int,
-    timeCreateStamp: json['time_create_stamp'] as int,
-    canPlayInAdvance: json['can_play_in_advance'] as bool,
-    interruptTransformTempFile: json['interrupt_transform_temp_file'] as bool,
-    avid: json['avid'] as int,
-    spid: json['spid'] as int?,
-    bvid: json['bvid'] as String,
-    ownerId: json['owner_id'] as int?,
-    ownerName: json['owner_name'] as String?,
-    pageData: json['page_data'] != null
-        ? PageInfo.fromJson(json['page_data'] as Map<String, dynamic>)
-        : null,
-    seasonId: json['season_id'] is int
-        ? json['season_id'].toString()
-        : json['season_id'] as String?,
-    source: json['source'] != null
-        ? SourceInfo.fromJson(json['source'] as Map<String, dynamic>)
-        : null,
-    ep: json['ep'] != null
-        ? EpInfo.fromJson(json['ep'] as Map<String, dynamic>)
-        : null,
-    segments: SegmentItemModel.fromCache(json['segments']),
-    seasonInfo: json['season_info'] != null
-        ? SeasonInfo.fromJson(json['season_info'] as Map<String, dynamic>)
-        : null,
-    subtitles: LocalSubtitle.fromCache(json['subtitles'], entryDirPath),
-    viewPoints: ViewPoint.fromCache(json['view_points']),
-    volume: .fromCache(json['volume']),
-  );
+  ) =>
+      BiliDownloadEntryInfo(
+          mediaType: json['media_type'] as int,
+          hasDashAudio: json['has_dash_audio'] as bool,
+          progressiveDurations:
+              (json['progressive_durations_ms'] as List?)?.cast<int>() ??
+              const [],
+          mediaBytes: List<int>.from(
+            json['tv_media_bytes'] as List? ?? const [],
+          ),
+          isCompleted: json['is_completed'] as bool,
+          totalBytes: json['total_bytes'] as int,
+          downloadedBytes: json['downloaded_bytes'] as int,
+          title: json['title'] as String,
+          typeTag: json['type_tag'] as String?,
+          cover: json['cover'] as String,
+          videoQuality: json['video_quality'] as int?,
+          audioQuality: json['audio_quality'] as int?,
+          preferedVideoQuality: json['prefered_video_quality'] as int,
+          preferedAudioQuality: json['prefered_audio_quality'] as int?,
+          qualityPithyDescription: json['quality_pithy_description'] as String,
+          guessedTotalBytes: json['guessed_total_bytes'] as int,
+          totalTimeMilli: json['total_time_milli'] as int,
+          danmakuCount: json['danmaku_count'] as int,
+          timeUpdateStamp: json['time_update_stamp'] as int,
+          timeCreateStamp: json['time_create_stamp'] as int,
+          canPlayInAdvance: json['can_play_in_advance'] as bool,
+          interruptTransformTempFile:
+              json['interrupt_transform_temp_file'] as bool,
+          avid: json['avid'] as int,
+          spid: json['spid'] as int?,
+          bvid: json['bvid'] as String,
+          ownerId: json['owner_id'] as int?,
+          ownerName: json['owner_name'] as String?,
+          published: int.tryParse(json['pubdate'].toString()),
+          pageData: json['page_data'] != null
+              ? PageInfo.fromJson(json['page_data'] as Map<String, dynamic>)
+              : null,
+          seasonId: json['season_id'] is int
+              ? json['season_id'].toString()
+              : json['season_id'] as String?,
+          source: json['source'] != null
+              ? SourceInfo.fromJson(json['source'] as Map<String, dynamic>)
+              : null,
+          ep: json['ep'] != null
+              ? EpInfo.fromJson(json['ep'] as Map<String, dynamic>)
+              : null,
+          segments: SegmentItemModel.fromCache(json['segments']),
+          seasonInfo: json['season_info'] != null
+              ? SeasonInfo.fromJson(json['season_info'] as Map<String, dynamic>)
+              : null,
+          subtitles: LocalSubtitle.fromCache(json['subtitles'], entryDirPath),
+          viewPoints: ViewPoint.fromCache(json['view_points']),
+          volume: .fromCache(json['volume']),
+        )
+        ..status = json['tv_paused'] == true
+            ? DownloadStatus.pause
+            : DownloadStatus.wait;
 
   Map<String, dynamic> toJson() => <String, dynamic>{
     'media_type': mediaType,
     'has_dash_audio': hasDashAudio,
+    if (progressiveDurations.length > 1)
+      'progressive_durations_ms': progressiveDurations,
+    if (mediaBytes.isNotEmpty) 'tv_media_bytes': mediaBytes,
     'is_completed': isCompleted,
+    if (!isCompleted && status == DownloadStatus.pause) 'tv_paused': true,
     'total_bytes': totalBytes,
     'downloaded_bytes': downloadedBytes,
     'title': title,
     'type_tag': ?typeTag,
     'cover': cover,
     'video_quality': ?videoQuality,
+    'audio_quality': ?audioQuality,
     'prefered_video_quality': preferedVideoQuality,
     'prefered_audio_quality': ?preferedAudioQuality,
     'quality_pithy_description': qualityPithyDescription,
@@ -285,6 +313,7 @@ class BiliDownloadEntryInfo with MultiSelectData {
     'bvid': bvid,
     'owner_id': ownerId,
     'owner_name': ownerName,
+    'pubdate': ?published,
     'page_data': ?pageData?.toJson(),
     'season_id': ?seasonId,
     'source': ?source?.toJson(),

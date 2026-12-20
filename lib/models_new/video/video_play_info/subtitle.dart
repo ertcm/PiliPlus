@@ -34,12 +34,16 @@ class Subtitle implements Comparable<Subtitle> {
   });
 
   Subtitle.fromJson(Map<String, dynamic> json) {
-    id = json["id"];
-    lan = json["lan"];
-    type = json["type"];
-    isAi = type == 1;
-    lanDoc = '${json["lan_doc"]}${isAi ? '（AI）' : ''}';
-    subtitleUrl = json["subtitle_url"];
+    id = int.tryParse((json['id'] ?? json['id_str']).toString());
+    lan = json['lan'] is String ? (json['lan'] as String).trim() : '';
+    type = int.tryParse(json['type'].toString());
+    isAi = type == 1 || RegExp(r'^ai[-_]', caseSensitive: false).hasMatch(lan);
+    final name = json['lan_doc'] is String
+        ? (json['lan_doc'] as String).trim()
+        : '';
+    lanDoc =
+        '${name.isEmpty ? lan : name}${isAi && !name.contains("（AI）") ? '（AI）' : ''}';
+    if (json['subtitle_url'] case final String url) subtitleUrl = url.trim();
   }
 
   @override
@@ -73,25 +77,19 @@ class LocalSubtitle extends Subtitle {
     path = toPath(entryDirPath);
   }
 
-  LocalSubtitle._fromLocal(Map<String, dynamic> json, String entryDirPath)
-    : super(id: json["id"], lan: json["lan"]) {
-    type = json["type"];
-    isAi = type == 1;
-    lanDoc = json["lan_doc"];
-    path = toPath(entryDirPath);
-  }
-
   static List<LocalSubtitle>? fromCache(
     dynamic subtitles,
     String entryDirPath,
   ) {
-    if (subtitles == null) return null;
-    try {
-      return (subtitles as List?)
-          ?.map((e) => LocalSubtitle._fromLocal(e, entryDirPath))
-          .toList()
-        ?..sort();
-    } catch (_) {}
-    return null;
+    if (subtitles is! List) return null;
+    final ids = <int>{};
+    final tracks = <LocalSubtitle>[];
+    for (final row in subtitles.whereType<Map<String, dynamic>>()) {
+      final track = Subtitle.fromJson(row);
+      final id = track.id;
+      if (id == null || track.lan.isEmpty || !ids.add(id)) continue;
+      tracks.add(track.toLocal(entryDirPath));
+    }
+    return tracks.isEmpty ? null : (tracks..sort());
   }
 }

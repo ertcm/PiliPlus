@@ -6,6 +6,7 @@ import 'package:PiliPlus/pages/tv/catalog.dart';
 import 'package:PiliPlus/pages/tv/emotes.dart';
 import 'package:PiliPlus/pages/tv/search_filters.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
+import 'package:PiliPlus/utils/accounts.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -16,25 +17,30 @@ class TvComposer {
   bool _loading = false;
   final Map<String, int> names = {};
   Future<String?> insert(BuildContext ctx, bool mention) async {
+    final session = Accounts.mainSession;
+    bool active() =>
+        ctx.mounted &&
+        ModalRoute.isCurrentOf(ctx) != false &&
+        session == Accounts.mainSession;
     try {
       if (mention) {
         final keyword = await tvInput(ctx, '@用户', hint: '输入昵称搜索');
-        if (keyword == null || keyword.trim().isEmpty) return null;
+        if (!active() || keyword == null || keyword.trim().isEmpty) return null;
         final feed = TvFeed(
           Channel.search,
           TvSearchTab.user.index,
           keyword: keyword.trim(),
         );
         await feed.load();
-        if (!ctx.mounted) return null;
+        if (!ctx.mounted || !active()) return null;
         if (feed.items.isEmpty) {
-          SmartDialog.showToast('没有匹配的用户');
+          SmartDialog.showToast(feed.error ?? '没有匹配的用户');
           return null;
         }
         final i = await chooseTv(ctx, '@用户', [
           for (final v in feed.items) '${v.title}    UID ${v.profile}',
         ]);
-        if (i == null) return null;
+        if (i == null || !active()) return null;
         final v = feed.items[i];
         names[v.title] = v.profile!;
         return '@${v.title} ';
@@ -46,12 +52,12 @@ class TvComposer {
           var packs = (await ReplyHttp.getEmoteList(business: 'reply'))
               .dataOrNull;
           // The guest panel can return code 0 with packages: null.
-          if (ctx.mounted &&
+          if (active() &&
               !(packs?.any((pack) => pack.emote?.isNotEmpty == true) ??
                   false)) {
             packs = (await ReplyHttp.getEmoteList(basicPacks: true)).data;
           }
-          if (!ctx.mounted || ModalRoute.of(ctx)?.isCurrent == false) {
+          if (!active()) {
             return null;
           }
           for (final pack in packs ?? const <Package>[]) {
@@ -94,21 +100,21 @@ class TvComposer {
         context: ctx,
         builder: (_) => TvEmotePicker(_packs, initialPack: _group),
       );
-      if (choice != null) {
+      if (choice != null && active()) {
         _group = choice.$1;
         final item = choice.$2;
         if (item.sources.isNotEmpty) emotes[item.text] = item;
         return item.text;
       }
     } catch (_) {
-      SmartDialog.showToast('加载失败，请重试');
+      if (active()) SmartDialog.showToast('加载失败，请重试');
     }
     return null;
   }
 
   Map<String, int> mentions(String text) => {
     for (final e in names.entries)
-      if (text.contains('@${e.key} ') || text.endsWith('@${e.key}'))
+      if (RegExp('@${RegExp.escape(e.key)}(?=\\s|\$)').hasMatch(text))
         e.key: e.value,
   };
   List<Map<String, dynamic>>? contents(String text) {

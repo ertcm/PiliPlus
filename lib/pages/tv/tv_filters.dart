@@ -1,3 +1,49 @@
+/// Some feeds are filtered locally or repeat the last entries of the previous
+/// batch. Follow the server cursor, with a bound even if it never advances.
+Future<({List<T> items, bool more})> tvDistinctPage<T>({
+  required Iterable<T> existing,
+  required String Function(T) identity,
+  required Future<({List<T> items, bool more})> Function() fetch,
+  bool skipEmpty = false,
+  int maxPages = 3,
+}) async {
+  final seen = existing.map(identity).toSet();
+  for (var n = 0; n < maxPages; n++) {
+    final page = await fetch();
+    final fresh = page.items.where((v) => seen.add(identity(v))).toList();
+    if (fresh.isNotEmpty) return (items: fresh, more: page.more);
+    if (!page.more || (!skipEmpty && page.items.isEmpty)) {
+      return (items: <T>[], more: false);
+    }
+  }
+  // A filtered window is not evidence that the feed has ended. Let a
+  // deliberate remote action continue, never loop automatically.
+  return (items: <T>[], more: skipEmpty && maxPages > 0);
+}
+
+/// Keep short service messages, never render request details on a shared TV.
+String tvLoadMessage(Object error, {String fallback = '暂时无法加载，请稍后重试'}) {
+  final line = error
+      .toString()
+      .split('\n')
+      .first
+      .trim()
+      .replaceFirst('Bad state: ', '');
+  if (line.isEmpty ||
+      line.length > 64 ||
+      RegExp(
+        r'[:/=?{}<>]|cookie|token|sessdata|bili_jct',
+        caseSensitive: false,
+      ).hasMatch(line)) {
+    return fallback;
+  }
+  if (RegExp('timeout|超时', caseSensitive: false).hasMatch(line)) {
+    return '请求超时，请检查网络后重试';
+  }
+  if (!RegExp(r'[\u4e00-\u9fff]').hasMatch(line)) return fallback;
+  return line;
+}
+
 /// Access decisions use metadata, never the title of a work.
 ({bool paid, bool preview}) tvPgcAccess(Map json) {
   final labels = <String>[];

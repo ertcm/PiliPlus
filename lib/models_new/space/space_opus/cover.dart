@@ -1,4 +1,5 @@
 import 'package:flutter/foundation.dart';
+import 'package:PiliPlus/utils/parse_int.dart';
 
 class Cover {
   String? url;
@@ -7,10 +8,11 @@ class Cover {
   Cover({required this.ratio});
 
   Cover.fromJson(Map<String, dynamic> json) {
-    url = json['url'] as String?;
-    final height = json['height'] as int?;
-    final width = json['width'] as int?;
-    if (height != null && width != null) {
+    final path = json['url'] ?? json['src'];
+    url = path is String ? path : null;
+    final height = safeToInt(json['height']) ?? 0;
+    final width = safeToInt(json['width']) ?? 0;
+    if (height > 0 && width > 0) {
       ratio = clampDouble(height / width, 0.68, 2.7);
     } else {
       ratio = 1;

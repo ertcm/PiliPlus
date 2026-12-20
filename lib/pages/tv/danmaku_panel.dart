@@ -53,6 +53,7 @@ class TvDmControl {
 }
 
 class TvDanmakuPanel extends StatefulWidget {
+  static const double panelWidth = 378;
   const TvDanmakuPanel({
     super.key,
     required this.controls,
@@ -123,7 +124,7 @@ class _TvDanmakuPanelState extends State<TvDanmakuPanel> {
       child: Align(
         alignment: Alignment.centerRight,
         child: Container(
-          width: 378,
+          width: TvDanmakuPanel.panelWidth,
           padding: const EdgeInsets.fromLTRB(18, 22, 18, 15),
           decoration: tvPanel(context),
           child: Column(

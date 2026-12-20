@@ -125,7 +125,9 @@ class ShutdownTimerService {
         isManual: true,
       );
       if (res != null) {
-        res.whenComplete(DeviceUtils.exitApp);
+        res
+            .timeout(const Duration(seconds: 3), onTimeout: () {})
+            .whenComplete(DeviceUtils.exitApp);
         return;
       }
     }

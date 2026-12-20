@@ -1,3 +1,5 @@
+import 'package:PiliPlus/utils/parse_int.dart';
+
 class ReplyPicture {
   String? imgSrc;
   int? imgWidth;
@@ -17,8 +19,8 @@ class ReplyPicture {
 
   factory ReplyPicture.fromJson(Map<String, dynamic> json) => ReplyPicture(
     imgSrc: json['img_src'] as String?,
-    imgWidth: json['img_width'] as int?,
-    imgHeight: json['img_height'] as int?,
+    imgWidth: safeToInt(json['img_width']),
+    imgHeight: safeToInt(json['img_height']),
     imgSize: (json['img_size'] as num?)?.toDouble(),
     topRightIcon: json['top_right_icon'] as String?,
     playGifThumbnail: json['play_gif_thumbnail'] as bool?,
