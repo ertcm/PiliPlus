@@ -1,9 +1,9 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 16,
-  "size": 74819343,
+  "versionCode": 17,
+  "size": 74835799,
   "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/93b66c008776e2e7d91717a7107d6e768c9f40e3/PiliPlus-TV-2.2.1-16.apk",
-  "sha256": "3bd3aed44aaf7cb5334b48d23f50d954dc64bf54529bb04c2645ddee69a03690",
-  "notes": "侧栏移动焦点不再刷新，首页封面可选直接播放或进入详情。默认 ExoPlayer，新增 mpv 兼容软解。优化弹幕、长视频快进和暂停重载，修正楼中楼回复逻辑。改进播放队列、离线缓存和更新下载，修复部分电视的竖屏兼容要求。"
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/b2161d0e6ba4191d2a18e973c97c1ae177c31c1f/PiliPlus-TV-2.2.1-17.apk",
+  "sha256": "026559dcba22cf5b224c99784e8d3124eba8209ac411f60dc529621a09339834",
+  "notes": "修复来回切换侧栏栏目时重复加载的问题，保留上次的标签、列表、焦点和滚动位置。再次确认当前栏目或短按菜单键刷新。直播刷新时保留原列表，失败时仍可继续浏览。"
 }
