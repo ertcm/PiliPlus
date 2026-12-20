@@ -66,10 +66,46 @@ class TvMedia3 extends PlatformPlayer {
   bool get hasSource => !_disposed && _current == this && _source != null;
   TvDecoderMode _decoderMode = TvDecoderMode.preferred;
   TvDecoderMode get decoderMode => _decoderMode;
+  int _balance = tvPref('tv.balance', 0).clamp(0, 3);
+  int get balance => _balance;
+  Future<void> setBalance(int value) async {
+    if (!hasSource) return;
+    final source = _generation;
+    final level = value.clamp(0, 3);
+    await _send('balance', {'value': level});
+    if (hasSource && _generation == source) _balance = level;
+  }
+
+  String? _preferredDecoder;
+  String? get preferredDecoder => _preferredDecoder;
+
+  Future<List<String>> decoderNames() async {
+    if (!hasSource) return const [];
+    final source = _generation;
+    try {
+      final names = await _channel.invokeListMethod<String>('decoders', {
+        'id': id,
+        'generation': source,
+      });
+      if (hasSource && source == _generation && names != null) return names;
+    } on Exception {
+      // The three standard modes are usable before a format is known.
+    }
+    return const [];
+  }
+
   bool _disposed = false;
   Map metrics = {};
   bool get avcCompatibility => metrics['avcCompatibility'] == true;
   String get decoderLabel => avcCompatibility ? 'AVC 兼容硬解' : decoderMode.label;
+  String get decoderChoiceLabel {
+    final requested = preferredDecoder;
+    final actual = metrics['decoder'];
+    if (requested == null) return decoderLabel;
+    if (actual == null || actual == '' || actual == requested) return requested;
+    return '已回退 · $actual';
+  }
+
   Media? _source;
   List<({String url, int durationMs})> _parts = const [];
   String? lastFailure;
@@ -175,6 +211,10 @@ class TvMedia3 extends PlatformPlayer {
     lastFailure = null;
     _parts = parts;
     final media = playable as Media;
+    // A named decoder belongs to one format. Keep it for seeks, retries and
+    // same-format quality changes, never carry AVC hardware into HEVC/AV1.
+    final codec = media.extras?['videoCodec'];
+    if (_source?.extras?['videoCodec'] != codec) _preferredDecoder = null;
     _source = media;
     _generation++;
     _subtitleVersion++;
@@ -212,8 +252,11 @@ class TvMedia3 extends PlatformPlayer {
       'play': play,
       'offset': state.position.inMilliseconds,
       'volume': state.volume / 100,
+      'balance': _balance,
       'rate': state.rate,
       'render': renderMode,
+      'videoCodec': ?codec,
+      if (_preferredDecoder != null) 'preferredDecoder': _preferredDecoder,
       'software': _decoderMode == .software,
       'compatibility': _decoderMode == .compatible,
       'ipv4': tvActiveNetwork.ipv4,
@@ -264,8 +307,9 @@ class TvMedia3 extends PlatformPlayer {
     TvDecoderMode mode,
     int expectedGeneration, {
     bool? play,
+    String? preferredDecoder,
   }) async {
-    if (mode == _decoderMode ||
+    if ((mode == _decoderMode && preferredDecoder == _preferredDecoder) ||
         _disposed ||
         _current != this ||
         _source == null ||
@@ -273,6 +317,7 @@ class TvMedia3 extends PlatformPlayer {
       return;
     }
     _decoderMode = mode;
+    _preferredDecoder = preferredDecoder;
     await reload(play: play ?? (state.playing || lastFailure != null));
   }
 
@@ -364,8 +409,16 @@ class TvMedia3 extends PlatformPlayer {
     _updateCaption();
   }
 
+  int _subtitleDelayMs = 0;
+  int get subtitleDelayMs => _subtitleDelayMs;
+  set subtitleDelayMs(int delay) {
+    if (_disposed) return;
+    _subtitleDelayMs = delay;
+    _updateCaption();
+  }
+
   void _updateCaption() {
-    final t = state.position.inMilliseconds;
+    final t = state.position.inMilliseconds - _subtitleDelayMs;
     var lo = 0, hi = _cues.length;
     while (lo < hi) {
       final mid = (lo + hi) ~/ 2;

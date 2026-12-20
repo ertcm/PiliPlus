@@ -30,6 +30,97 @@ Future<DanmakuController<void>> _mountDanmaku(
 }
 
 void main() {
+  testWidgets('repeat after expiry reuses pixels until pressure or clear', (
+    tester,
+  ) async {
+    final c = await _mountDanmaku(
+      tester,
+      const DanmakuOption(duration: .2, safeArea: false),
+    );
+    void send() => c.addDanmaku(DanmakuContentItem('repeat'));
+    send();
+    await tester.pump();
+    final first = c.scrollDanmaku.first.single;
+    final reference = first.image!.clone();
+    addTearDown(reference.dispose);
+    for (var n = 0; n < 26; n++) {
+      await tester.pump(const Duration(milliseconds: 20));
+    }
+    expect(first.image, isNull);
+    send();
+    final again = c.scrollDanmaku.first.single;
+    expect(again.image!.isCloneOf(reference), isTrue);
+    tester.binding.handleMemoryPressure();
+    expect(again.image!.isCloneOf(reference), isTrue);
+    send();
+    final second = c.scrollDanmaku[1].single.image!;
+    expect(second.isCloneOf(reference), isFalse);
+    final clone = second.clone();
+    addTearDown(clone.dispose);
+    c.clear();
+    send();
+    expect(c.scrollDanmaku.first.single.image!.isCloneOf(clone), isFalse);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'the raster limit evicts old entries without invalidating visible handles',
+    (
+      tester,
+    ) async {
+      final c = await _mountDanmaku(
+        tester,
+        const DanmakuOption(massiveMode: true, fontSize: 10),
+      );
+      for (var i = 0; i < 130; i++) {
+        c.addDanmaku(DanmakuContentItem('t$i'));
+      }
+      final items = c.scrollDanmaku.expand((lane) => lane);
+      final first = items.firstWhere((i) => i.content.text == 't0');
+      final last = items.firstWhere((i) => i.content.text == 't129');
+      c.addDanmaku(DanmakuContentItem('t0'));
+      c.addDanmaku(DanmakuContentItem('t129'));
+      expect(
+        items
+            .singleWhere((v) => v.content.text == 't0' && v != first)
+            .image!
+            .isCloneOf(first.image!),
+        isFalse,
+      );
+      expect(
+        items
+            .singleWhere((v) => v.content.text == 't129' && v != last)
+            .image!
+            .isCloneOf(last.image!),
+        isTrue,
+      );
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 17));
+      expect(items.length, 132);
+      expect(tester.takeException(), isNull);
+      c.clear();
+    },
+  );
+
+  testWidgets('changing stroke invalidates rasters even while paused', (
+    tester,
+  ) async {
+    final c = await _mountDanmaku(tester, const DanmakuOption());
+    c.addDanmaku(DanmakuContentItem('repeat'));
+    await tester.pump();
+    final first = c.scrollDanmaku.first.single;
+    final old = first.image!.clone();
+    addTearDown(old.dispose);
+    c.pause();
+    c.updateOption(c.option.copyWith(strokeWidth: 4));
+    c.addDanmaku(DanmakuContentItem('repeat'));
+    final next = c.scrollDanmaku[1].single;
+    expect(next.image!.isCloneOf(old), isFalse);
+    expect(next.width, greaterThan(first.width));
+    c.clear();
+    await tester.pump();
+  });
+
   testWidgets(
     'clearing and adding a fixed comment in one frame replaces the texture',
     (tester) async {
@@ -49,6 +140,29 @@ void main() {
       expect(second.drawTick, isNotNull);
       expect(second.xPosition, closeTo((360 - second.width) / 2, .01));
       expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets(
+    'rolling text uses the precise display timestamp and catches up after a skipped frame',
+    (
+      tester,
+    ) async {
+      final c = await _mountDanmaku(
+        tester,
+        const DanmakuOption(scrollFixedVelocity: true, duration: 2),
+      );
+      c.addDanmaku(DanmakuContentItem('vsync'));
+      await tester.pump();
+      await tester.pump(const Duration(milliseconds: 16));
+      final item = c.scrollDanmaku.first.single;
+      for (final us in [16667, 16667, 16667, 33334, 8333, 8333]) {
+        final x = item.xPosition;
+        await tester.pump(Duration(microseconds: us));
+        expect(x - item.xPosition, closeTo(us * 360 / 2000000, .0001));
+      }
+      c.clear();
+      await tester.pump();
     },
   );
 

@@ -37,6 +37,7 @@ int get tvPreferredEngine {
   return id >= 0 && id < tvEngineLabels.length ? id : tvDefaultEngine;
 }
 
+const tvBalanceLevels = ['关', '低', '中', '高'];
 const tvRenderModes = ['SurfaceView', 'TextureView', '兼容纹理'];
 int get tvRenderMode =>
     tvPref('tv.render', 0).clamp(0, tvRenderModes.length - 1);

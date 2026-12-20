@@ -62,7 +62,7 @@ $source = Join-Path $project 'lib/pages/tv'
 $tests = Join-Path $project 'test'
 New-Item -ItemType Directory -Force -Path $source,$tests | Out-Null
 foreach ($name in 'widgets.dart', 'text_input.dart', 'live_chat.dart', 'live_guide.dart', 'dynamic_editor.dart', 'library_panel.dart', 'series_logic.dart', 'search_filters.dart', 'search_board.dart', 'article_content.dart', 'playback_logic.dart', 'shot_window.dart', 'playback_menu.dart', 'tv_filters.dart', 'vtt.dart', 'update_manifest.dart', 'episode_panel.dart', 'comment_logic.dart', 'comment_editor.dart', 'segment_logic.dart', 'timeline.dart', 'shelf.dart', 'page_observer.dart',
-    'buffering.dart', 'cdn_probe.dart', 'color_wheel.dart', 'comment_card.dart', 'emotes.dart', 'danmaku_panel.dart', 'danmaku_layer.dart',
+    'buffering.dart', 'cdn_probe.dart', 'color_wheel.dart', 'comment_card.dart', 'emotes.dart', 'danmaku_panel.dart', 'danmaku_layer.dart', 'native_danmaku.dart',
     'detail_view.dart', 'pictures.dart', 'playback_corners.dart', 'update_page.dart') {
     Copy-Item -LiteralPath (Join-Path $root "lib/pages/tv/$name") -Destination $source
 }
@@ -77,7 +77,7 @@ foreach ($relative in 'http/tv_ipv4.dart', 'http/tv_network_diagnostics.dart', '
     Copy-Item -LiteralPath (Join-Path $root "lib/$relative") -Destination $target
 }
 $testFiles = @('tv_remote_test.dart', 'tv_input_test.dart', 'tv_live_test.dart', 'tv_dynamic_test.dart', 'tv_library_test.dart', 'tv_search_test.dart', 'tv_adaptation_test.dart', 'tv_playback_test.dart', 'tv_comments_test.dart', 'tv_segments_test.dart', 'tv_timeline_test.dart', 'tv_polish_test.dart', 'tv_cdn_test.dart', 'tv_network_diagnostics_test.dart')
-$testFiles += 'tv_danmaku_layer_test.dart', 'tv_danmaku_tracks_test.dart'
+$testFiles += 'tv_danmaku_layer_test.dart', 'tv_danmaku_tracks_test.dart', 'tv_native_danmaku_test.dart'
 foreach ($name in $testFiles) {
     Copy-Item -LiteralPath (Join-Path $root "test/$name") -Destination $tests
 }

@@ -64,20 +64,62 @@ abstract final class DmUtils {
 
   static String? fontFamily;
 
+  // A burst commonly contains dozens of different strings with the same
+  // font and outline. Keep one set of style descriptors, never a builder
+  // containing a previous message's text.
+  static String? _family;
+  static int? _weight;
+  static late ui.ParagraphStyle _style;
+  static ui.ParagraphStyle _paragraphStyle(int weight) {
+    if (_weight != weight || _family != fontFamily) {
+      _family = fontFamily;
+      _weight = weight;
+      _style = ui.ParagraphStyle(
+        textAlign: TextAlign.left,
+        fontWeight: FontWeight.values[weight],
+        textDirection: TextDirection.ltr,
+        fontFamily: fontFamily,
+        maxLines: 1,
+      );
+    }
+    return _style;
+  }
+
+  static Color? _color;
+  static double? _fillSize;
+  static late ui.TextStyle _fill;
+  static ui.TextStyle _fillStyle(Color color, double fontSize) {
+    if (_color != color || _fillSize != fontSize) {
+      _color = color;
+      _fillSize = fontSize;
+      _fill = ui.TextStyle(color: color, fontSize: fontSize);
+    }
+    return _fill;
+  }
+
+  static double? _strokeSize, _strokeWidth;
+  static late ui.TextStyle _outline;
+  static ui.TextStyle _outlineStyle(double fontSize, double width) {
+    if (_strokeSize != fontSize || _strokeWidth != width) {
+      _strokeSize = fontSize;
+      _strokeWidth = width;
+      _outline = ui.TextStyle(
+        fontSize: fontSize,
+        foreground: Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = width
+          ..color = _black,
+      );
+    }
+    return _outline;
+  }
+
   static ui.Paragraph generateParagraph({
     required DanmakuContentItem content,
     required double fontSize,
     required int fontWeight,
   }) {
-    final builder = ui.ParagraphBuilder(
-      ui.ParagraphStyle(
-        textAlign: TextAlign.left,
-        fontWeight: FontWeight.values[fontWeight],
-        textDirection: TextDirection.ltr,
-        fontFamily: fontFamily,
-        maxLines: 1,
-      ),
-    );
+    final builder = ui.ParagraphBuilder(_paragraphStyle(fontWeight));
 
     if (content.count case final count?) {
       builder
@@ -92,7 +134,7 @@ abstract final class DmUtils {
     }
 
     builder
-      ..pushStyle(ui.TextStyle(color: content.color, fontSize: fontSize))
+      ..pushStyle(_fillStyle(content.color, fontSize))
       ..addText(content.text);
 
     return builder.build()
@@ -120,44 +162,35 @@ abstract final class DmUtils {
     if (scale != 1) canvas.scale(scale);
 
     if (strokeWidth != 0) {
-      final builder = ui.ParagraphBuilder(
-        ui.ParagraphStyle(
-          textAlign: TextAlign.left,
-          fontWeight: FontWeight.values[fontWeight],
-          textDirection: TextDirection.ltr,
-          fontFamily: fontFamily,
-          maxLines: 1,
-        ),
-      );
-      final Paint strokePaint = Paint()
-        ..shader = content.isColorful
-            ? const LinearGradient(
-                colors: [_pink, _blue],
-              ).createShader(Rect.fromLTWH(0, 0, w, h))
-            : null
-        ..style = PaintingStyle.stroke
-        ..strokeWidth = strokeWidth;
-
-      if (!content.isColorful) {
-        strokePaint.color = _black;
+      final builder = ui.ParagraphBuilder(_paragraphStyle(fontWeight));
+      if (!content.isColorful && content.count == null) {
+        builder.pushStyle(_outlineStyle(fontSize, strokeWidth));
+      } else {
+        final strokePaint = Paint()
+          ..style = PaintingStyle.stroke
+          ..strokeWidth = strokeWidth
+          ..color = _black;
+        if (content.isColorful) {
+          strokePaint.shader = const LinearGradient(
+            colors: [_pink, _blue],
+          ).createShader(Rect.fromLTWH(0, 0, w, h));
+        }
+        if (content.count case final count?) {
+          builder
+            ..pushStyle(
+              ui.TextStyle(
+                fontSize: fontSize * 0.6,
+                foreground: strokePaint,
+              ),
+            )
+            ..addText('($count)')
+            ..pop();
+        }
+        builder.pushStyle(
+          ui.TextStyle(fontSize: fontSize, foreground: strokePaint),
+        );
       }
-
-      if (content.count case final count?) {
-        builder
-          ..pushStyle(
-            ui.TextStyle(
-              fontSize: fontSize * 0.6,
-              foreground: strokePaint,
-            ),
-          )
-          ..addText('($count)')
-          ..pop();
-      }
-
-      builder
-        ..pushStyle(ui.TextStyle(fontSize: fontSize, foreground: strokePaint))
-        ..addText(content.text);
-
+      builder.addText(content.text);
       final strokeParagraph = builder.build()
         ..layout(const ui.ParagraphConstraints(width: double.infinity));
 

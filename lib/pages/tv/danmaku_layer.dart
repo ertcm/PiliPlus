@@ -1,23 +1,24 @@
+import 'dart:async';
 import 'dart:collection';
 import 'dart:math' as math;
 
+import 'package:PiliPlus/pages/tv/native_danmaku.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:flutter/scheduler.dart';
 import 'package:flutter/widgets.dart';
+import 'package:piliplus_share/video_box_constraints.dart';
 
-class TvDanmakuInsets extends InheritedWidget {
-  const TvDanmakuInsets({
+class TvSubtitleInsets extends InheritedWidget {
+  const TvSubtitleInsets({
     super.key,
     required super.child,
     required this.controls,
-    required this.author,
-    required this.clock,
     required this.audience,
     this.preview = false,
     this.timeline = false,
     this.panelWidth = 0,
   });
-  final bool controls, author, clock, audience, preview, timeline;
+  final bool controls, audience, preview, timeline;
   final double panelWidth;
 
   // HUD distances are in the same design units as TvStage. The full bar
@@ -32,10 +33,8 @@ class TvDanmakuInsets extends InheritedWidget {
       : 0;
 
   @override
-  bool updateShouldNotify(TvDanmakuInsets oldWidget) =>
+  bool updateShouldNotify(TvSubtitleInsets oldWidget) =>
       oldWidget.controls != controls ||
-      oldWidget.author != author ||
-      oldWidget.clock != clock ||
       oldWidget.audience != audience ||
       oldWidget.preview != preview ||
       oldWidget.timeline != timeline ||
@@ -51,7 +50,7 @@ class TvSubtitleArea extends StatelessWidget {
 
   @override
   Widget build(BuildContext context) {
-    final hud = context.dependOnInheritedWidgetOfExactType<TvDanmakuInsets>();
+    final hud = context.dependOnInheritedWidgetOfExactType<TvSubtitleInsets>();
     return LayoutBuilder(
       builder: (context, bounds) {
         final scale = math.min(bounds.maxWidth / 1024, bounds.maxHeight / 504);
@@ -72,54 +71,22 @@ class TvSubtitleArea extends StatelessWidget {
   }
 }
 
-/// Clip the overlay only. Resizing the canvas on every key press would reset
-/// the track layout and make text jump while a video is playing.
-class TvDanmakuClipper {
-  const TvDanmakuClipper(this.insets, {this.rowHeight = 0});
-  final double rowHeight;
-
-  // The pinned renderer starts its first row at y=4. Clip complete lines
-  // when the HUD opens, preserving track positions and the animation clock.
-  double _after(double y) =>
-      rowHeight <= 0 ? y : 4 + ((y - 4) / rowHeight).ceil() * rowHeight;
-  double _before(double y) =>
-      rowHeight <= 0 ? y : 4 + ((y - 4) / rowHeight).floor() * rowHeight;
-  final TvDanmakuInsets insets;
-
-  DanmakuViewport getClip(Size size) {
-    final scale = math.min(size.width / 1024, size.height / 504);
-    final w = size.width, h = size.height;
-    if (insets.controls) {
-      final top = _after(scale * (insets.author ? 108 : 65));
-      final bottom = _before(h - TvDanmakuInsets.controlsBottom * scale);
-      return (
-        top: Rect.zero,
-        middle: bottom <= top ? Rect.zero : Rect.fromLTRB(0, top, w, bottom),
-        bottom: Rect.zero,
-      );
-    }
-    final top = insets.clock ? 38 * scale : 0.0;
-    final bottom = h - (insets.audience ? 47 * scale : 0.0);
-    return (
-      top: Rect.fromLTRB(0, 0, w - 83 * scale, top),
-      middle: Rect.fromLTRB(0, top, w, bottom),
-      bottom: Rect.fromLTRB(162 * scale, bottom, w, h),
-    );
-  }
-}
-
-/// Spread bursts of incoming messages across frames while retaining the
-/// canvas renderer's track rules and hit targets.
+/// Route normal items to Android in batches. Keep scripted effects and the
+/// fallback renderer on the same controller across texture changes.
 class TvDanmakuLayer<T> extends StatefulWidget {
   const TvDanmakuLayer({
     super.key,
     required this.option,
     required this.visible,
+    this.opacity = 1,
+    this.useNative = false,
     required this.createdController,
   });
 
   final DanmakuOption option;
   final bool visible;
+  final bool useNative;
+  final double opacity;
   final ValueChanged<DanmakuController<T>> createdController;
 
   @override
@@ -133,6 +100,34 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   int? _callback;
   double _width = 0;
   bool _paused = false;
+  bool _covered = false;
+  bool _nativeFailed = false;
+  bool _flushQueued = false;
+  TvNativeDanmaku? _native;
+
+  TvNativeDanmaku _openNative() => TvNativeDanmaku(
+    () {
+      if (!mounted) return;
+      setState(() {});
+      _flush();
+    },
+    () {
+      if (!mounted) return;
+      setState(() {
+        _native = null;
+        _nativeFailed = true;
+      });
+      if (!_paused && _pending.isNotEmpty) _schedule();
+    },
+  );
+
+  void _flush() {
+    _flushQueued = false;
+    final engine = _native;
+    if (engine == null || engine.textureId == null || _pending.isEmpty) return;
+    engine.add(_pending);
+    _pending.clear();
+  }
 
   late DanmakuOption _option = widget.option;
   late double _rowHeight = DanmakuScreen.measureRowHeight(_option);
@@ -144,9 +139,8 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
         next.lineHeight != _option.lineHeight;
     _option = next;
     _canvas.updateOption(next);
-    if (changed) {
-      setState(() => _rowHeight = DanmakuScreen.measureRowHeight(next));
-    }
+    if (changed) _rowHeight = DanmakuScreen.measureRowHeight(next);
+    if (changed || _native != null) setState(() {});
   }
 
   void _bind(DanmakuController<T> canvas) {
@@ -174,6 +168,19 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
     if (!mounted || !widget.visible || _canvas.option.hideWhat(item.type)) {
       return false;
     }
+    if (_native != null && item.type != DanmakuItemType.special) {
+      if ((_paused || _covered) && !item.selfSend) return false;
+      if (_pending.length >= 96) {
+        if (_pending.first.selfSend && !item.selfSend) return false;
+        _pending.removeFirst();
+      }
+      _pending.addLast(item);
+      if (!_flushQueued && _native!.textureId != null) {
+        _flushQueued = true;
+        scheduleMicrotask(_flush);
+      }
+      return true;
+    }
     // Preserve self-send priority, including the upstream static-to-scroll
     // policy. Scripted effects use their own animations and exact timestamps.
     if (item.selfSend || item.type == DanmakuItemType.special) {
@@ -190,44 +197,6 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
 
   void _schedule() {
     _callback ??= SchedulerBinding.instance.scheduleFrameCallback(_drain);
-  }
-
-  // Only borrow a texture that is still on screen. Cloning the image handle
-  // keeps disposal independent; each message retains its own ID and timing.
-  // The renderer invalidates these handles when typography or DPR changes.
-  bool _reuse(DanmakuContentItem<T> item, List<DanmakuItem<T>> lane) {
-    final tail = lane.lastOrNull;
-    for (final track in _canvas.scrollDanmaku) {
-      final source = track.lastOrNull;
-      if (source == null || source.expired || source.image == null) continue;
-      final text = source.content;
-      if (text.selfSend ||
-          text.type != DanmakuItemType.scroll ||
-          text.text != item.text ||
-          text.count != item.count ||
-          text.color != item.color ||
-          text.isColorful != item.isColorful) {
-        continue;
-      }
-      // A wider item may catch up. Delegate that collision test to the
-      // renderer, as well as all static, special and overflowing items.
-      if (tail != null &&
-          !_canvas.option.scrollFixedVelocity &&
-          tail.width < source.width) {
-        return false;
-      }
-      lane.add(
-        DanmakuItem<T>(
-          content: item,
-          xPosition: _width,
-          width: source.width,
-          height: source.height,
-          image: source.image!.clone(),
-        ),
-      );
-      return true;
-    }
-    return false;
   }
 
   bool _fits(List<DanmakuItem<T>> track, double width) {
@@ -330,7 +299,7 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
       if (avoidFixed && _canvas.staticDanmaku[i] != null) continue;
       final track = _canvas.scrollDanmaku[i];
       if (track.isEmpty || track.last.xPosition + track.last.width <= _width) {
-        return type != DanmakuItemType.scroll || !_reuse(item, track);
+        return true;
       }
     }
     return option.massiveMode;
@@ -365,17 +334,20 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   void _clear() {
     _cancel();
     _pending.clear();
+    _native?.clear();
     _canvas.clear();
   }
 
   void _pause() {
     _paused = true;
     _cancel();
+    _native?.pause(true);
     _canvas.pause();
   }
 
   void _resume() {
     _paused = false;
+    _native?.pause(_covered);
     _canvas.resume();
     if (mounted && _pending.isNotEmpty) _schedule();
   }
@@ -383,13 +355,19 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   @override
   void didUpdateWidget(TvDanmakuLayer<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.visible && !widget.visible) _clear();
+    if (oldWidget.visible && !widget.visible) {
+      _clear();
+      _native?.dispose();
+      _native = null;
+    }
   }
 
   @override
   void dispose() {
     _cancel();
     _pending.clear();
+    _native?.dispose();
+    _native = null;
     super.dispose();
   }
 
@@ -397,23 +375,84 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   Widget build(BuildContext context) => LayoutBuilder(
     builder: (context, constraints) {
       _width = constraints.maxWidth;
-      final insets = context
-          .dependOnInheritedWidgetOfExactType<TvDanmakuInsets>();
+      // HUD visibility never changes the danmaku region or running tracks.
+      final size = constraints.biggest;
+      _covered = !TickerMode.valuesOf(context).enabled;
+      double? textureHeight;
+      if (widget.visible &&
+          widget.useNative &&
+          !_nativeFailed &&
+          size.isFinite &&
+          !size.isEmpty &&
+          _rowHeight > 0) {
+        final height = constraints is VideoBoxConstraints
+            ? constraints.videoHeight
+            : size.height;
+        final reserved = _option.safeArea && _option.area == 1 ? 1 : 0;
+        final rows = math.max(
+          0,
+          (height * _option.area ~/ _rowHeight) - reserved,
+        );
+        // Keep the unused lower part of the video outside the transparent
+        // texture. Leave room for the outline and the renderer's 4 px origin.
+        textureHeight = math.min(
+          size.height,
+          8 + rows * _rowHeight + _option.strokeWidth,
+        );
+        // Use the system compositor only on a fullscreen player. While
+        // controls are open Flutter must draw them above the same tracks.
+        final hud = context
+            .dependOnInheritedWidgetOfExactType<TvSubtitleInsets>();
+        final screen = MediaQuery.sizeOf(context);
+        final fullscreen =
+            (screen.width - size.width).abs() < 1 &&
+            (screen.height - size.height).abs() < 1;
+        final direct =
+            fullscreen &&
+            !_covered &&
+            hud != null &&
+            !hud.controls &&
+            !hud.preview &&
+            hud.panelWidth == 0 &&
+            ModalRoute.isCurrentOf(context) == true;
+        (_native ??= _openNative())
+          ..configure((
+            size: Size(size.width, textureHeight),
+            rows: rows,
+            directHeight: direct
+                ? (View.of(context).physicalSize.height *
+                          textureHeight /
+                          size.height)
+                      .round()
+                : 0,
+            scale: MediaQuery.devicePixelRatioOf(context),
+            opacity: widget.opacity,
+            row: _rowHeight,
+            option: _option,
+          ))
+          ..pause(_paused || _covered);
+      }
+      final id = _native?.textureId;
       return TickerMode(
         enabled: widget.visible,
-        child: DanmakuScreen<T>(
-          option: _option,
-          // A full-surface non-rectangular clip is expensive even if only
-          // one message touches the clock. Apply the mask per image instead.
-          viewport:
-              insets == null ||
-                  !insets.controls && !insets.clock && !insets.audience
-              ? null
-              : TvDanmakuClipper(
-                  insets,
-                  rowHeight: _rowHeight,
-                ).getClip(constraints.biggest),
-          createdController: _bind,
+        child: Stack(
+          fit: StackFit.passthrough,
+          children: [
+            Positioned(
+              top: 0,
+              left: 0,
+              right: 0,
+              height: textureHeight,
+              child: id == null
+                  ? const SizedBox.shrink()
+                  : IgnorePointer(child: Texture(textureId: id)),
+            ),
+            DanmakuScreen<T>(
+              option: _option,
+              opacity: widget.opacity,
+              createdController: _bind,
+            ),
+          ],
         ),
       );
     },

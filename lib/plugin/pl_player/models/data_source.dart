@@ -30,7 +30,9 @@ sealed class DataSource {
 }
 
 class NetworkSource extends DataSource {
+  final String? videoCodec;
   NetworkSource({
+    this.videoCodec,
     required super.videoSource,
     required super.audioSource,
     super.parts,

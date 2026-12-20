@@ -1,3 +1,5 @@
+import 'package:PiliPlus/models/common/video/video_decode_type.dart';
+import 'package:PiliPlus/plugin/pl_player/models/hwdec_type.dart';
 import 'package:PiliPlus/pages/tv/later.dart';
 import 'package:PiliPlus/pages/tv/tv_filters.dart';
 import 'package:PiliPlus/pages/tv/social.dart';
@@ -33,7 +35,7 @@ import 'package:PiliPlus/pages/tv/playback_logic.dart';
 import 'package:PiliPlus/pages/tv/playback_menu.dart';
 import 'package:PiliPlus/pages/tv/playback_corners.dart';
 import 'package:PiliPlus/pages/tv/buffering.dart';
-import 'package:PiliPlus/pages/tv/danmaku_layer.dart' show TvDanmakuInsets;
+import 'package:PiliPlus/pages/tv/danmaku_layer.dart' show TvSubtitleInsets;
 import 'package:PiliPlus/pages/tv/danmaku_panel.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/pages/tv/series.dart';
@@ -81,6 +83,7 @@ import 'package:get/get.dart';
 import 'package:material_ui/material_ui.dart';
 
 part 'player_actions.dart';
+part 'player_settings.dart';
 part 'player_remote.dart';
 part 'player_header.dart';
 part 'player_danmaku.dart';
@@ -840,20 +843,40 @@ class TvPlayerState extends State<TvPlayer> {
         video?.isQuerying != true &&
         (streaming || player.cid == video?.cid.value);
     if (!current() || generation == 0) return;
-    final i = await _panel('硬解模式 · 本次播放', [
-      for (final mode in TvDecoderMode.values)
-        mode == TvDecoderMode.software && core.avcCompatibility
-            ? '启用软解（本机 AVC 自动使用兼容硬解）'
-            : mode.label,
-    ], initial: core.decoderMode.index);
+    final names = await core.decoderNames();
+    if (!mounted ||
+        !current() ||
+        generation != core.sourceGeneration ||
+        ModalRoute.isCurrentOf(context) != true) {
+      return;
+    }
+    final named = names.indexOf(core.preferredDecoder ?? '');
+    final i = await _panel(
+      '解码器 · 本次播放',
+      [
+        for (final mode in TvDecoderMode.values)
+          mode == TvDecoderMode.software && core.avcCompatibility
+              ? '启用软解（本机 AVC 自动使用兼容硬解）'
+              : mode.label,
+        for (final name in names)
+          name == core.metrics['decoder'] ? '$name · 使用中' : name,
+      ],
+      initial: named < 0
+          ? core.decoderMode.index
+          : TvDecoderMode.values.length + named,
+    );
     if (i == null ||
         !current() ||
         generation != core.sourceGeneration ||
-        i == core.decoderMode.index ||
         core.state.completed) {
       return;
     }
-    final mode = TvDecoderMode.values[i];
+    final mode =
+        TvDecoderMode.values.elementAtOrNull(i) ?? TvDecoderMode.hardware;
+    final preferred = i < TvDecoderMode.values.length
+        ? null
+        : names[i - TvDecoderMode.values.length];
+    if (mode == core.decoderMode && preferred == core.preferredDecoder) return;
     // Do not revive the old URL if a later request for this episode failed.
     if (failed && core.lastFailure == null) {
       SmartDialog.showToast('请先重新加载视频');
@@ -865,6 +888,7 @@ class TvPlayerState extends State<TvPlayer> {
       await core.changeDecoder(
         mode,
         generation,
+        preferredDecoder: preferred,
         play: player.tvMayPlayNow && player.tvPlayAfterChange,
       );
       if (!current() ||
@@ -875,7 +899,7 @@ class TvPlayerState extends State<TvPlayer> {
       }
       player.dataStatus.value = .loaded;
       if (!core.state.playing) _show();
-      SmartDialog.showToast('本次播放偏好 · ${mode.label}');
+      SmartDialog.showToast('本次播放偏好 · ${preferred ?? mode.label}');
     } catch (_) {
       if (current() && generation + 1 == core.sourceGeneration) {
         player.tvLoadFailed('无法切换解码模式，可重试或选择其他模式');
@@ -1013,10 +1037,9 @@ class TvPlayerState extends State<TvPlayer> {
     if (!active()) return;
     ctr.args['tvManualQuality'] = true;
     player.cacheVideoQa = codes[i];
-    ctr
-      ..currentVideoQa.value = VideoQuality.fromCode(codes[i])
-      ..updatePlayer();
-    _show();
+    ctr.currentVideoQa.value = VideoQuality.fromCode(codes[i]);
+    await ctr.updatePlayer();
+    if (active()) _show();
   }
 
   Future<void> _episodes() async {
@@ -1445,174 +1468,50 @@ class TvPlayerState extends State<TvPlayer> {
     if (i != null && mounted) player.setPlayRepeat(PlayRepeat.values[i]);
   }
 
+  bool _settingsActive = false;
   Future<void> _menu() async {
-    if (!mounted || panelOpen || _leaving) return;
-    final local = video?.isFileSource == true;
+    if (!mounted || _settingsActive || panelOpen || _leaving) return;
     final id = (video?.bvid, video?.cid.value, live?.roomId);
-    final groups = <String, TvPlaybackActions>{
-      '播放': [
-        if (!local) ('画质', _quality),
-        if (!streaming) ('倍速   ${player.playbackSpeed} ×', _speed),
-        if (!streaming && !local) ('离线缓存', _download),
-        ('画面比例   ${player.videoFit.value.desc}', _fit),
-        if (!streaming) ('字幕', _subtitles),
-        ('定时关闭   $_timerLabel', _sleep),
-        ('播放信息', _info),
-        ('重新加载', _retry),
-      ],
-      '弹幕': [
-        (
-          '弹幕   ${player.enableShowDanmakuAdaptive.value ? '开' : '关'}',
-          _danmaku,
-        ),
-        ('弹幕设置', _danmakuSettings),
-        if (streaming || !video!.isFileSource) ('发弹幕', _sendDanmaku),
-        if (streaming) ...[
-          ('直播弹幕屏蔽', _liveRules),
-          ('醒目留言', _superChats),
-        ] else
-          ('弹幕列表', _dmList),
-      ],
-      if (!streaming)
-        '选集': [
-          (
-            video!.isFileSource
-                ? '离线选集'
-                : queue != null
-                ? '播放列表'
-                : '选集',
-            _episodes,
-          ),
-          ('上一集', () => _switchEpisode(false)),
-          ('下一集', () => _switchEpisode(true)),
-          ('播放顺序   ${player.playRepeat.label}', _repeat),
-          if (video!.viewPointList.isNotEmpty) ('分段信息', _chapters),
-          if (hasBlocks) ('片段信息', _segments),
-          if (video!.isBlock &&
-              player.enableSponsorBlock &&
-              !video!.isFileSource)
-            ('提交片段', () => _segments(submit: true)),
-          if (_hasStory) ('互动视频', _story),
-        ],
-      if (!streaming)
-        '详情': [
-          if (!local) ...[
-            if (video!.isUgc) ('视频详情页', _videoDetails),
-            if (video!.isUgc) ('AI 总结', _ai),
-            ('视频 TAG', _tags),
-          ],
-          if (intro != null)
-            ('简介', () => _read(_title, intro!.videoDetail.value.desc ?? '')),
-          if (video!.isUgc && !local) ...[
-            ('查看主页', _member),
-            ('相关视频', _related),
-          ],
-          if (intro case final PgcIntroController pgc)
-            ('关联系列', () => _relations(pgc)),
-        ],
-      '互动': [
-        if (streaming) ...[
-          ('主播主页', _member),
-          ('关注 / 取消关注主播', () => _follow(null)),
-        ] else ...[
-          ('评论', _comments),
-          if (intro case final PgcIntroController pgc) ...[
-            ('评分点评', () => _reviews(pgc)),
-            if (!local && pgc.isPgc) ('番剧互动', _interact),
-          ],
-          if (video!.isUgc && !local) ...[
-            ('点赞 / 投币 / 收藏 / 三连 / 关注', _interact),
-            if (intro case final UgcIntroController ctr
-                when ctr.videoDetail.value.seasonId != null &&
-                    ctr.videoDetail.value.ugcSeason != null)
-              ('订阅合集 / 取消订阅', () => _subscribe(ctr)),
-            ('举报视频', () => tvReportVideo(context, video!.aid)),
-          ],
-        ],
-      ],
-      '音画': [
-        if (player.videoPlayerController case final TvMedia3 core
-            when core.sourceGeneration > 0)
-          ('硬解模式   ${core.decoderLabel}', () => _decoderMode(core)),
-        if (streaming)
-          (
-            '直播高码率   ${live!.highRate ? "开" : "关"}',
-            () async {
-              final room = live!;
-              room.highRate = !room.highRate;
-              if (tvPref('tv.global', false)) {
-                await GStorage.setting.put('tv.highRate', room.highRate);
-              }
-              if (mounted &&
-                  !_leaving &&
-                  live == room &&
-                  !room.tvCovered &&
-                  !room.isClosed) {
-                await room.queryLiveUrl(autoplay: null);
-              }
-            },
-          ),
-        if (!streaming) ...[
-          if (!video!.isFileSource && video!.currentAudioQa != null)
-            ('音质   ${video!.currentAudioQa!.desc}', _audio),
-          if (video!.languages.value?.isNotEmpty == true) ('翻译', _language),
-          if (player.videoPlayerController is NativePlayer)
-            (
-              '超分辨率   ${player.superResolutionType.value.label}',
-              _superResolution,
-            ),
-        ],
-      ],
-      '显示': [
-        if (!streaming && !local) ('在线人数', _online),
-        if (streaming || !video!.isFileSource)
-          (
-            '在线人数常驻   ${showOnline ? '开' : '关'}',
-            () async {
-              setState(() => showOnline = !showOnline);
-              await GStorage.setting.put('tv.online', showOnline);
-            },
-          ),
-        (
-          '常驻时钟   ${showClock ? '开' : '关'}',
-          () async {
-            setState(() => showClock = !showClock);
-            await GStorage.setting.put('tv.clock', showClock);
-          },
-        ),
-        if (!streaming) ...[
-          if (!video!.isFileSource)
-            ('滑动跳转预览视频缩略图    ${previewEnabled ? '开' : '关'}', _togglePreview),
-          ('底部进度条展示    ${bottomProgress.label}', _progressOptions),
-          if (!video!.isFileSource)
-            ('高能进度条    ${player.showDmChart ? '开' : '关'}', _toggleDmChart),
-        ],
-      ],
-    };
     final anchor = _captureControls();
-    _hide();
-    _panelWidth = TvPlaybackMenu.panelWidth;
-    final VoidCallback? selected;
+    final focus = TvPlaybackCursor();
+    bool current() =>
+        mounted &&
+        !_leaving &&
+        !panelOpen &&
+        id == (video?.bvid, video?.cid.value, live?.roomId) &&
+        ModalRoute.isCurrentOf(context) == true;
+    _settingsActive = true;
     try {
-      selected = await showDialog<VoidCallback>(
-        context: context,
-        barrierColor: Colors.black45,
-        builder: (_) => TvPlaybackMenu(groups),
-      );
+      while (current()) {
+        if (!mounted) return;
+        _hide();
+        _panelWidth = TvPlaybackMenu.panelWidth;
+        final TvPlaybackItem? item;
+        try {
+          final entries = _settingsItems();
+          item = await showGeneralDialog<TvPlaybackItem>(
+            context: context,
+            barrierDismissible: true,
+            barrierLabel: '关闭播放设置',
+            barrierColor: Colors.black26,
+            transitionDuration: Duration.zero,
+            pageBuilder: (_, _, _) => TvPlaybackMenu(entries, focus),
+          );
+        } finally {
+          _panelWidth = null;
+          if (mounted) setState(() {});
+        }
+        if (!current()) return;
+        if (item == null) {
+          _restoreControls(anchor);
+          return;
+        }
+        await item.action!();
+        if (!item.resume) return;
+      }
     } finally {
-      _panelWidth = null;
-      if (mounted) setState(() {});
+      _settingsActive = false;
     }
-    if (!mounted ||
-        _leaving ||
-        id != (video?.bvid, video?.cid.value, live?.roomId)) {
-      return;
-    }
-    if (selected == null) {
-      _restoreControls(anchor);
-      return;
-    }
-    selected();
   }
 
   Future<void> _progressOptions() async {
@@ -1682,12 +1581,9 @@ class TvPlayerState extends State<TvPlayer> {
   bool get _previewVisible =>
       !streaming && previewSecond != null && previewEnabled;
 
-  Widget get _videoLayer => TvDanmakuInsets(
+  Widget get _videoLayer => TvSubtitleInsets(
     controls: visible && !panelOpen,
-    author:
-        tvPref('tv.author', true) && (streaming || intro is UgcIntroController),
     audience: _countEnabled,
-    clock: showClock,
     preview: visible && !panelOpen && _previewVisible,
     timeline: !streaming && pinned && !panelOpen,
     panelWidth: _panelWidth ?? 0,
@@ -1833,7 +1729,7 @@ class TvPlayerState extends State<TvPlayer> {
                       ),
                     if (_previewVisible)
                       Positioned(
-                        bottom: TvDanmakuInsets.controlsBottom,
+                        bottom: TvSubtitleInsets.controlsBottom,
                         left: 36,
                         right: 36,
                         child: _seekPreview(),

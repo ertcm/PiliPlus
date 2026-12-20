@@ -7,6 +7,8 @@ import 'package:flutter/rendering.dart' show Canvas, Size, CustomPainter;
 final class StaticDanmakuPainter extends CustomPainter {
   final DanmakuViewport? viewport;
   final int count;
+  final double opacity;
+  late final _paint = BaseDanmakuPainter.imagePaint(opacity);
   final double trackHeight;
   final List<DanmakuItem?> danmakuItems;
   final double staticDurationInMilliseconds;
@@ -18,6 +20,7 @@ final class StaticDanmakuPainter extends CustomPainter {
 
   StaticDanmakuPainter({
     this.viewport,
+    this.opacity = 1,
     required this.count,
     required this.trackHeight,
     required this.danmakuItems,
@@ -51,6 +54,7 @@ final class StaticDanmakuPainter extends CustomPainter {
           item.xPosition,
           trackHeight * i,
           viewport,
+          _paint,
         );
       }
     }
@@ -59,6 +63,7 @@ final class StaticDanmakuPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant StaticDanmakuPainter oldDelegate) =>
       oldDelegate.viewport != viewport ||
+      oldDelegate.opacity != opacity ||
       oldDelegate.trackHeight != trackHeight ||
       oldDelegate.count != count ||
       oldDelegate.fontSize != fontSize ||

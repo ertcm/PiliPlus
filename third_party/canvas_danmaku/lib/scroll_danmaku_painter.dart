@@ -2,15 +2,17 @@ import 'dart:ui' as ui;
 
 import 'package:canvas_danmaku/base_danmaku_painter.dart';
 import 'package:canvas_danmaku/models/danmaku_item.dart';
-import 'package:flutter/rendering.dart' show Canvas;
 
 final class ScrollDanmakuPainter extends BaseDanmakuPainter {
   final double trackHeight;
   final List<List<DanmakuItem>> danmakuItems;
   final double durationInMilliseconds;
   final bool fixedVelocity;
+  final int Function()? currentTimeUs;
 
-  const ScrollDanmakuPainter({
+  late final _paint = BaseDanmakuPainter.imagePaint(opacity);
+
+  ScrollDanmakuPainter({
     required super.length,
     required this.trackHeight,
     required this.danmakuItems,
@@ -21,9 +23,10 @@ final class ScrollDanmakuPainter extends BaseDanmakuPainter {
     required super.running,
     required super.tick,
     this.fixedVelocity = false,
+    this.currentTimeUs,
     super.clock,
     super.viewport,
-    super.batchThreshold,
+    super.opacity,
   });
 
   @override
@@ -33,24 +36,11 @@ final class ScrollDanmakuPainter extends BaseDanmakuPainter {
 
   @override
   void paint(ui.Canvas canvas, ui.Size size) {
-    final ui.PictureRecorder? pictureRecorder;
-    final Canvas pictureCanvas;
-
-    // The same painter lives across frames. Its list can change at any tick.
-    var count = 0;
-    for (final track in danmakuItems) {
-      count += track.length;
-      if (count > batchThreshold) break;
-    }
-    if (count == 0) return;
-    if (count > batchThreshold) {
-      pictureRecorder = ui.PictureRecorder();
-      pictureCanvas = Canvas(pictureRecorder);
-    } else {
-      pictureRecorder = null;
-      pictureCanvas = canvas;
-    }
-
+    // CustomPaint already records a display list. A nested picture per
+    // frame does not batch the individual image textures.
+    // Sample once for the whole frame. Rounding a 60 Hz clock to whole
+    // milliseconds would alternate between 16 ms and 17 ms movements.
+    final nowUs = currentTimeUs?.call() ?? tick * 1000;
     DanmakuItem? suspend;
     int suspendIndex = 0;
     for (int index = 0; index < danmakuItems.length; index++) {
@@ -63,26 +53,21 @@ final class ScrollDanmakuPainter extends BaseDanmakuPainter {
           continue;
         }
 
-        paintDanmaku(pictureCanvas, size, i, index * trackHeight);
+        _draw(canvas, size, i, index * trackHeight, nowUs);
       }
     }
 
     if (suspend case final suspend?) {
-      paintDanmaku(pictureCanvas, size, suspend, suspendIndex * trackHeight);
-    }
-
-    if (pictureRecorder != null) {
-      final ui.Picture picture = pictureRecorder.endRecording();
-      canvas.drawPicture(picture);
-      picture.dispose();
+      _draw(canvas, size, suspend, suspendIndex * trackHeight, nowUs);
     }
   }
 
-  void paintDanmaku(
+  void _draw(
     ui.Canvas canvas,
     ui.Size size,
     DanmakuItem item,
     double yPos,
+    int nowUs,
   ) {
     item.drawParagraphIfNeeded(
       fontSize,
@@ -93,20 +78,16 @@ final class ScrollDanmakuPainter extends BaseDanmakuPainter {
       final startPosition = size.width;
       final endPosition = -item.width;
 
-      if (item.drawTick == null) {
-        item
-          ..drawTick = tick
-          ..xPosition = startPosition;
+      final last = item.drawTick;
+      if (last == null) {
+        item.xPosition = startPosition;
       } else {
-        if (fixedVelocity) {
-          item.xPosition -=
-              (tick - item.drawTick!) * size.width / durationInMilliseconds;
-        } else if (durationInMilliseconds.isNegative) {
-          item.xPosition += (tick - item.drawTick!) * durationInMilliseconds;
+        final delta = (nowUs - (item.lastScrollUs ?? last * 1000)) / 1000;
+        if (!fixedVelocity && durationInMilliseconds.isNegative) {
+          item.xPosition += delta * durationInMilliseconds;
         } else {
-          final distance = startPosition - endPosition;
-          item.xPosition +=
-              ((item.drawTick! - tick) / durationInMilliseconds) * distance;
+          final distance = fixedVelocity ? size.width : size.width + item.width;
+          item.xPosition -= delta * distance / durationInMilliseconds;
         }
       }
 
@@ -122,8 +103,11 @@ final class ScrollDanmakuPainter extends BaseDanmakuPainter {
       item.xPosition,
       yPos,
       viewport,
+      _paint,
     );
 
-    item.drawTick = tick;
+    item
+      ..drawTick = nowUs ~/ 1000
+      ..lastScrollUs = nowUs;
   }
 }

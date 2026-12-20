@@ -21,6 +21,7 @@ class PlDanmaku extends StatefulWidget {
   final bool isPipMode;
   final bool isFullScreen;
   final bool isFileSource;
+  final double opacity;
 
   const PlDanmaku({
     super.key,
@@ -29,6 +30,7 @@ class PlDanmaku extends StatefulWidget {
     this.isPipMode = false,
     required this.isFullScreen,
     required this.isFileSource,
+    this.opacity = 1,
   });
 
   @override
@@ -205,9 +207,9 @@ class _PlDanmakuState extends State<PlDanmaku> {
 
     if (PlatformUtils.isTV) {
       return TvDanmakuLayer<DanmakuExtra>(
-        visible:
-            playerController.enableShowDanmaku.value &&
-            playerController.danmakuOpacity.value > 0,
+        useNative: tvPref('tv.nativeDanmaku', true),
+        visible: widget.opacity > 0,
+        opacity: widget.opacity,
         createdController: bind,
         option: option,
       );

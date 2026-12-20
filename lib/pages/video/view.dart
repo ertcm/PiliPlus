@@ -1230,23 +1230,28 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
               ),
               danmuWidget: isPipMode && pipNoDanmaku
                   ? null
-                  : Obx(
-                      () => AnimatedOpacity(
-                        opacity: plPlayerController!.enableShowDanmaku.value
-                            ? plPlayerController!.danmakuOpacity.value
-                            : 0,
+                  : Obx(() {
+                      final opacity =
+                          plPlayerController!.enableShowDanmaku.value
+                          ? plPlayerController!.danmakuOpacity.value
+                          : 0.0;
+                      final layer = PlDanmaku(
+                        isPipMode: isPipMode,
+                        cid: videoDetailController.cid.value,
+                        playerController: plPlayerController!,
+                        isFullScreen:
+                            PlatformUtils.isTV ||
+                            plPlayerController!.isFullScreen.value,
+                        isFileSource: videoDetailController.isFileSource,
+                        opacity: opacity,
+                      );
+                      if (PlatformUtils.isTV) return layer;
+                      return AnimatedOpacity(
+                        opacity: opacity,
                         duration: const Duration(milliseconds: 100),
-                        child: PlDanmaku(
-                          isPipMode: isPipMode,
-                          cid: videoDetailController.cid.value,
-                          playerController: plPlayerController!,
-                          isFullScreen:
-                              PlatformUtils.isTV ||
-                              plPlayerController!.isFullScreen.value,
-                          isFileSource: videoDetailController.isFileSource,
-                        ),
-                      ),
-                    ),
+                        child: layer,
+                      );
+                    }),
               showEpisodes: showEpisodes,
               showViewPoints: showViewPoints,
             ),

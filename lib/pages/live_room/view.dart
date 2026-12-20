@@ -32,6 +32,7 @@ import 'package:PiliPlus/pages/live_room/widgets/live_player_layout.dart';
 import 'package:PiliPlus/pages/live_room/widgets/live_room_layout.dart';
 import 'package:PiliPlus/pages/video/widgets/player_focus.dart';
 import 'package:PiliPlus/pages/tv/player.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/danmaku_layer.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
@@ -336,6 +337,18 @@ class _LiveRoomPageState extends State<LiveRoomPage>
   Widget _playerBuilder(Alignment alignment, bool needDm, bool isPipMode) {
     if (liveController.isLoaded.value && plPlayerController.isLive) {
       final roomInfoH5 = liveController.roomInfoH5.value;
+      final opacity = needDm && plPlayerController.enableShowLiveDanmaku.value
+          ? plPlayerController.danmakuOpacity.value
+          : 0.0;
+      final danmaku = needDm
+          ? LiveDanmaku(
+              liveRoomController: liveController,
+              plPlayerController: plPlayerController,
+              isFullScreen: PlatformUtils.isTV || isFullScreen,
+              isPipMode: isPipMode,
+              opacity: opacity,
+            )
+          : null;
       return PLVideoPlayer(
         alignment: alignment,
         plPlayerController: plPlayerController,
@@ -356,19 +369,12 @@ class _LiveRoomPageState extends State<LiveRoomPage>
           liveRoomCtr: liveController,
           onRefresh: liveController.queryLiveUrl,
         ),
-        danmuWidget: !needDm
-            ? null
+        danmuWidget: PlatformUtils.isTV || danmaku == null
+            ? danmaku
             : AnimatedOpacity(
-                opacity: plPlayerController.enableShowLiveDanmaku.value
-                    ? plPlayerController.danmakuOpacity.value
-                    : 0,
+                opacity: opacity,
                 duration: const Duration(milliseconds: 100),
-                child: LiveDanmaku(
-                  liveRoomController: liveController,
-                  plPlayerController: plPlayerController,
-                  isFullScreen: PlatformUtils.isTV || isFullScreen,
-                  isPipMode: isPipMode,
-                ),
+                child: danmaku,
               ),
       );
     }
@@ -1003,7 +1009,10 @@ class LiveDanmaku extends StatefulWidget {
   final bool isPipMode;
   final bool isFullScreen;
 
+  final double opacity;
+
   const LiveDanmaku({
+    this.opacity = 1,
     super.key,
     required this.liveRoomController,
     required this.plPlayerController,
@@ -1062,9 +1071,9 @@ class _LiveDanmakuState extends State<LiveDanmaku> {
 
     if (PlatformUtils.isTV) {
       return TvDanmakuLayer<DanmakuExtra>(
-        visible:
-            plPlayerController.enableShowLiveDanmaku.value &&
-            plPlayerController.danmakuOpacity.value > 0,
+        useNative: tvPref('tv.nativeDanmaku', true),
+        visible: widget.opacity > 0,
+        opacity: widget.opacity,
         createdController: bind,
         option: option,
       );

@@ -190,38 +190,51 @@ void main() {
   );
 
   testWidgets(
-    'menu omits unavailable groups and remembers each section without firing an action',
+    'settings follow a single column and retain focus through nested choices',
     (tester) async {
+      final cursor = TvPlaybackCursor();
       int? action;
+      bool changed = false;
       await tester.pumpWidget(
         MaterialApp(
           home: Builder(
             builder: (context) => TextButton(
               onPressed: () async {
-                final picked = await showDialog<VoidCallback>(
-                  context: context,
-                  builder: (_) => TvPlaybackMenu({
-                    '播放': [
-                      for (var i = 0; i < 10; i++)
-                        (
-                          '分项$i',
-                          () {
-                            action = i;
-                          },
-                        ),
-                    ],
-                    '空组': const [],
-                    '显示': [
-                      (
-                        '高能进度条   开',
-                        () {
-                          action = 100;
-                        },
-                      ),
-                    ],
-                  }),
-                );
-                picked?.call();
+                while (context.mounted) {
+                  final selected = await showDialog<TvPlaybackItem>(
+                    context: context,
+                    builder: (_) => TvPlaybackMenu([
+                      TvPlaybackItem('画质', () {
+                        action = 1;
+                      }, value: '1080P'),
+                      if (changed)
+                        TvPlaybackItem('音质', () {
+                          action = 2;
+                        }),
+                      TvPlaybackItem('解码器', () {
+                        action = 3;
+                      }, value: '硬件优先'),
+                      const TvPlaybackItem.group('空组', []),
+                      TvPlaybackItem.group('字幕设置', [
+                        TvPlaybackItem('轨道', () {
+                          action = 4;
+                        }),
+                        TvPlaybackItem('大小', () async {
+                          await Future<void>.delayed(Duration.zero);
+                          action = 5;
+                          changed = true;
+                        }, value: changed ? '1.5 ×' : '1 ×'),
+                      ]),
+                      for (var i = 0; i < 11; i++)
+                        TvPlaybackItem('分项$i', () {
+                          action = 100 + i;
+                        }, resume: false),
+                    ], cursor),
+                  );
+                  if (selected == null) return;
+                  await selected.action!();
+                  if (!selected.resume) return;
+                }
               },
               child: const Text('菜单'),
             ),
@@ -231,21 +244,41 @@ void main() {
       await tester.tap(find.text('菜单'));
       await tester.pumpAndSettle();
       expect(find.text('空组'), findsNothing);
+      expect(find.text('1 / 14'), findsOneWidget);
+      expect(find.text('1080P'), findsOneWidget);
+      expect(find.text('硬件优先'), findsOneWidget);
       Future<void> press(LogicalKeyboardKey key) async {
         await tester.sendKeyEvent(key);
         await tester.pumpAndSettle();
       }
 
-      await press(LogicalKeyboardKey.arrowUp);
-      expect(find.text('10 / 10'), findsOneWidget);
+      await press(LogicalKeyboardKey.arrowDown);
+      await press(LogicalKeyboardKey.arrowDown);
       await press(LogicalKeyboardKey.arrowRight);
-      expect(find.text('高能进度条'), findsOneWidget);
-      expect(find.text('1 / 1'), findsOneWidget);
-      await press(LogicalKeyboardKey.arrowLeft);
-      expect(find.text('10 / 10'), findsOneWidget);
+      expect(find.text('1 / 2'), findsOneWidget);
+      await tester.binding.handlePopRoute();
+      await tester.pumpAndSettle();
+      expect(find.text('3 / 14'), findsOneWidget);
       expect(action, isNull);
       await press(LogicalKeyboardKey.select);
-      expect(action, 9);
+      await press(LogicalKeyboardKey.arrowDown);
+      await press(LogicalKeyboardKey.select);
+      expect(action, 5);
+      expect(find.text('2 / 2'), findsOneWidget);
+      expect(find.text('1.5 ×'), findsOneWidget);
+      await press(LogicalKeyboardKey.arrowLeft);
+      expect(find.text('4 / 15'), findsOneWidget);
+      await press(LogicalKeyboardKey.arrowUp);
+      await press(LogicalKeyboardKey.select);
+      expect(action, 3);
+      expect(find.text('3 / 15'), findsOneWidget);
+      for (var i = 0; i < 3; i++) {
+        await press(LogicalKeyboardKey.arrowUp);
+      }
+      expect(find.text('15 / 15'), findsOneWidget);
+      await press(LogicalKeyboardKey.select);
+      expect(action, 110);
+      expect(find.text('播放设置'), findsNothing);
       expect(tester.takeException(), isNull);
     },
   );

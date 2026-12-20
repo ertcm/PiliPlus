@@ -518,7 +518,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       identical(_heartbeatOwner, Accounts.heartbeat) &&
       !Pref.historyPause;
   late final bool tvSoftwareSession = PlatformUtils.isTV && tvMpv.forceSoftware;
-  late final String? hwdec =
+  late String? hwdec =
       Pref.enableHA &&
           !tvSoftwareSession &&
           (!PlatformUtils.isTV || Pref.hardwareDecoding != 'no')
@@ -1124,6 +1124,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
             if (duration != null)
               'durationMs': duration.inMilliseconds.toString(),
             if (isLive) 'live': '1',
+            if (dataSource case NetworkSource(videoCodec: final codec?))
+              'videoCodec': codec,
           },
         ),
         play: false,

@@ -1,4 +1,5 @@
 import 'dart:math';
+import 'dart:ui' as ui show Image;
 
 import 'package:canvas_danmaku/danmaku_controller.dart';
 import 'package:canvas_danmaku/models/danmaku_content_item.dart';
@@ -15,6 +16,7 @@ import 'package:flutter/widgets.dart';
 import 'package:piliplus_share/video_box_constraints.dart';
 
 part 'custom_paint.dart';
+part 'danmaku_rasters.dart';
 
 class DanmakuScreen<T> extends StatefulWidget {
   const DanmakuScreen({
@@ -22,11 +24,13 @@ class DanmakuScreen<T> extends StatefulWidget {
     required this.createdController,
     required this.option,
     this.viewport,
+    this.opacity = 1,
   });
 
   // 创建Screen后返回控制器
   final ValueChanged<DanmakuController<T>> createdController;
   final DanmakuOption option;
+  final double opacity;
 
   /// Optional visible regions in screen coordinates. Changing them never
   /// rebuilds the controller or resets the positions of existing items.
@@ -52,7 +56,13 @@ class DanmakuScreen<T> extends StatefulWidget {
 }
 
 class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
-    with SingleTickerProviderStateMixin {
+    with SingleTickerProviderStateMixin, WidgetsBindingObserver {
+  final _rasters = _DanmakuRasters();
+  String? _family;
+
+  @override
+  void didHaveMemoryPressure() => _rasters.clear();
+
   /// 视图宽度
   double _viewWidth = 0;
   double _viewHeight = 0;
@@ -88,8 +98,9 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   // directly, keeping layout and the widget tree out of the animation loop.
   final _scrollClock = ValueNotifier<int>(0);
   final _specialClock = ValueNotifier<int>(0);
-  int _now = 0;
-  int _lastTick = 0;
+  int _nowUs = 0;
+  int _lastTickUs = 0;
+  int get _now => _nowUs ~/ Duration.microsecondsPerMillisecond;
 
   /// 运行状态
   bool _running = true;
@@ -97,6 +108,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _option = widget.option;
     DmUtils.updateSelfSendPaint(_option.strokeWidth);
 
@@ -130,7 +142,10 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
     final devicePixelRatio = MediaQuery.devicePixelRatioOf(context);
     DmUtils.devicePixelRatio = devicePixelRatio;
-    if (devicePixelRatio != this.devicePixelRatio) {
+    if (devicePixelRatio != this.devicePixelRatio ||
+        _family != DmUtils.fontFamily) {
+      _family = DmUtils.fontFamily;
+      _rasters.clear();
       for (var i in _scrollDanmakuItems) {
         for (var e in i) {
           e.dispose();
@@ -148,7 +163,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
   int _time = 0;
   void _tick(Duration elapsed) {
-    _now = elapsed.inMilliseconds + _lastTick;
+    _nowUs = elapsed.inMicroseconds + _lastTickUs;
     if (_scrollDanmakuItems.any((lane) => lane.isNotEmpty)) {
       _scrollClock.value = _now;
     }
@@ -162,6 +177,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   @override
   void dispose() {
     _running = false;
+    WidgetsBinding.instance.removeObserver(this);
     _ticker.dispose();
     _clearDanmakus();
     _scrollClock.dispose();
@@ -175,82 +191,82 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     bool Function(int, double) canAdd, {
     bool scroll = false,
   }) {
-    bool added = false;
+    final moving = scroll || content.type == DanmakuItemType.scroll;
+    final key = _rasters.keyFor(content);
+    final cached = _rasters.lookup(key);
+    final paragraph = cached == null
+        ? DmUtils.generateParagraph(
+            content: content,
+            fontSize: _option.fontSize,
+            fontWeight: _option.fontWeight,
+          )
+        : null;
+    try {
+      final width =
+          cached?.width ??
+          paragraph!.maxIntrinsicWidth +
+              (content.selfSend ? 4 : 0) +
+              _option.strokeWidth;
+      final height = cached?.height ?? paragraph!.height + _option.strokeWidth;
+      if (width <= 0 ||
+          height <= 0 ||
+          (!moving && _option.static2Scroll && width > _viewWidth)) {
+        return false;
+      }
 
-    final paragraph = DmUtils.generateParagraph(
-      content: content,
-      fontSize: _option.fontSize,
-      fontWeight: _option.fontWeight,
-    );
-
-    final danmakuWidth =
-        (content.selfSend
-            ? paragraph.maxIntrinsicWidth + 4
-            : paragraph.maxIntrinsicWidth) +
-        _option.strokeWidth;
-    final danmakuHeight = paragraph.height + _option.strokeWidth;
-
-    if (danmakuWidth <= 0 ||
-        danmakuHeight <= 0 ||
-        (!scroll &&
-            content.type != DanmakuItemType.scroll &&
-            _option.static2Scroll &&
-            danmakuWidth > _viewWidth)) {
-      paragraph.dispose();
-      return false;
-    }
-
-    DanmakuItem<T> getItem() => DanmakuItem<T>(
-      xPosition: _viewWidth,
-      width: danmakuWidth,
-      height: danmakuHeight,
-      content: content,
-      image: DmUtils.recordDanmakuImage(
-        contentParagraph: paragraph,
-        content: content,
-        fontSize: _option.fontSize,
-        fontWeight: _option.fontWeight,
-        strokeWidth: _option.strokeWidth,
-      ),
-    );
-
-    for (var i = 0; i < _trackCount; i++) {
-      final index = content.type == DanmakuItemType.bottom
-          ? _trackCount - 1 - i
-          : i;
-
-      if (added = canAdd(index, danmakuWidth)) {
-        final item = getItem();
-        if (content.type == DanmakuItemType.scroll || scroll) {
-          _scrollDanmakuItems[index].add(item);
-        } else {
-          _staticDanmakuItems.value[index] = item;
-          if (_running) {
-            _staticDanmakuItems.refresh();
-          }
+      int? lane;
+      for (var i = 0; i < _trackCount; i++) {
+        final index = content.type == DanmakuItemType.bottom
+            ? _trackCount - 1 - i
+            : i;
+        if (canAdd(index, width)) {
+          lane = index;
+          break;
         }
-        break;
       }
-    }
+      if (lane == null) {
+        if (!moving) return false;
+        if (content.selfSend) {
+          lane = 0;
+        } else if (_option.massiveMode) {
+          lane = _random.nextInt(_trackCount);
+        } else {
+          return false;
+        }
+      }
 
-    if (added) {
-      if (_running && !_ticker.isActive) {
-        _ticker.start();
+      // Placement uses the real width even on a cache hit. Clone a handle
+      // only after acceptance so rejected messages allocate no GPU resources.
+      final image =
+          cached?.image.clone() ??
+          DmUtils.recordDanmakuImage(
+            contentParagraph: paragraph!,
+            content: content,
+            fontSize: _option.fontSize,
+            fontWeight: _option.fontWeight,
+            strokeWidth: _option.strokeWidth,
+          );
+      if (key != null && cached == null) {
+        _rasters.remember(key, (image: image, width: width, height: height));
       }
-    } else {
-      if (content.selfSend &&
-          (content.type == DanmakuItemType.scroll || scroll)) {
-        _scrollDanmakuItems[0].add(getItem());
-        added = true;
-      } else if ((content.type == DanmakuItemType.scroll || scroll) &&
-          _option.massiveMode) {
-        _scrollDanmakuItems[_random.nextInt(_trackCount)].add(getItem());
-        added = true;
+      final item = DanmakuItem<T>(
+        xPosition: _viewWidth,
+        width: width,
+        height: height,
+        content: content,
+        image: image,
+      );
+      if (moving) {
+        _scrollDanmakuItems[lane].add(item);
+      } else {
+        _staticDanmakuItems.value[lane] = item;
+        if (_running) _staticDanmakuItems.refresh();
       }
+      if (_running && !_ticker.isActive) _ticker.start();
+      return true;
+    } finally {
+      paragraph?.dispose();
     }
-
-    paragraph.dispose();
-    return added;
   }
 
   /// 添加弹幕
@@ -316,7 +332,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     if (!mounted) return;
     _running = false;
     if (_ticker.isActive) {
-      _lastTick = _now;
+      _lastTickUs = _nowUs;
       _ticker.stop();
     }
   }
@@ -336,7 +352,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     if (!mounted) return;
     _clearDanmakus();
     if (_ticker.isActive) {
-      _lastTick = _now;
+      _lastTickUs = _nowUs;
       _ticker.stop();
     }
     _scrollClock.refresh();
@@ -385,6 +401,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
     /// 清理已经存在的 Paragraph 缓存
     if (clearParagraph) {
+      _rasters.clear();
       DmUtils.updateSelfSendPaint(option.strokeWidth);
       for (var i in _scrollDanmakuItems) {
         for (var e in i) {
@@ -420,6 +437,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
   }
 
   void _clearDanmakus() {
+    _rasters.clear();
     for (var i in _scrollDanmakuItems) {
       for (var e in i) {
         e.dispose();
@@ -498,7 +516,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     );
     // 暂停动画
     if (_isEmpty && _ticker.isActive) {
-      _lastTick = tick;
+      _lastTickUs = _nowUs;
       _ticker.stop();
     }
   }
@@ -555,9 +573,11 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
               fontWeight: _option.fontWeight,
               strokeWidth: _option.strokeWidth,
               viewport: viewport,
+              opacity: widget.opacity,
               running: _running,
               tick: _now,
               clock: _scrollClock,
+              currentTimeUs: () => _nowUs,
             ),
             layoutCallback: _initIfNeeded,
           ),
@@ -577,6 +597,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
               fontWeight: _option.fontWeight,
               strokeWidth: _option.strokeWidth,
               viewport: viewport,
+              opacity: widget.opacity,
               tick: _now,
               currentTick: () => _now,
               changes: _staticDanmakuItems,
@@ -595,6 +616,7 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
               fontWeight: _option.fontWeight,
               strokeWidth: _option.strokeWidth,
               viewport: viewport,
+              opacity: widget.opacity,
               running: _running,
               tick: _now,
               clock: _specialClock,

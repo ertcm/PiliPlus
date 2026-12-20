@@ -1,29 +1,68 @@
+import 'dart:async';
+
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:material_ui/material_ui.dart';
 
-typedef TvPlaybackActions = List<(String, VoidCallback)>;
+typedef TvPlaybackAction = FutureOr<void> Function();
 
-/// The caller supplies the actions for this particular video or live room.
-/// Left/right changes sections without applying a setting or starting a request.
+class TvPlaybackItem {
+  const TvPlaybackItem(
+    this.label,
+    this.action, {
+    this.value,
+    this.resume = true,
+  }) : children = const [];
+  const TvPlaybackItem.group(this.label, this.children, {this.value})
+    : action = null,
+      resume = true;
+
+  final String label;
+  final String? value;
+  final TvPlaybackAction? action;
+  final List<TvPlaybackItem> children;
+  // Settings refresh the list after selection. Navigation leaves it entirely.
+  final bool resume;
+  bool get available => action != null || children.isNotEmpty;
+}
+
+/// Preserve the highlighted row even when a track change rebuilds the list.
+class TvPlaybackCursor {
+  String? root, child;
+}
+
 class TvPlaybackMenu extends StatefulWidget {
-  static const double panelWidth = 482;
-  const TvPlaybackMenu(this.groups, {super.key});
-  final Map<String, TvPlaybackActions> groups;
+  static const double panelWidth = 380;
+  const TvPlaybackMenu(this.items, this.focus, {super.key});
+  final List<TvPlaybackItem> items;
+  final TvPlaybackCursor focus;
   @override
   State<TvPlaybackMenu> createState() => _TvPlaybackMenuState();
 }
 
 class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
-  late final groups = widget.groups.entries
-      .where((g) => g.value.isNotEmpty)
-      .toList();
-  late final cursors = List<int>.filled(groups.length, 0);
+  late final roots = widget.items.where((item) => item.available).toList();
   final scroll = ScrollController();
-  int section = 0;
+  int root = 0;
+  int? child;
   bool closed = false;
-  int get cursor => cursors[section];
-  TvPlaybackActions get entries => groups[section].value;
+  int get cursor => child ?? root;
+  List<TvPlaybackItem> get entries =>
+      child == null ? roots : roots[root].children;
   double get extent => 14 + 36 * TvLook.font;
+
+  @override
+  void initState() {
+    super.initState();
+    root = roots
+        .indexWhere((i) => i.label == widget.focus.root)
+        .clamp(0, roots.length - 1);
+    if (widget.focus.child != null && roots[root].children.isNotEmpty) {
+      child = roots[root].children
+          .indexWhere((i) => i.label == widget.focus.child)
+          .clamp(0, roots[root].children.length - 1);
+    }
+    _reveal();
+  }
 
   @override
   void dispose() {
@@ -31,36 +70,67 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
     super.dispose();
   }
 
-  void _choose([int? i]) {
-    if (closed) return;
-    closed = true;
-    Navigator.pop(context, i == null ? null : entries[i].$2);
+  void _reveal() {
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted && !closed) revealRow(scroll, cursor, extent);
+    });
   }
 
-  void _move(int index) {
-    if (section == index) return;
-    setState(() => section = index);
-    if (scroll.hasClients) scroll.jumpTo(0);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && section == index) revealRow(scroll, cursor, extent);
-    });
+  void _choose(int i) {
+    if (closed) return;
+    final entry = entries[i];
+    if (entry.children.isNotEmpty) {
+      setState(() {
+        root = i;
+        child = 0;
+      });
+      if (scroll.hasClients) scroll.jumpTo(0);
+      _reveal();
+      return;
+    }
+    closed = true;
+    widget.focus
+      ..root = child == null ? entry.label : roots[root].label
+      ..child = child == null ? null : entry.label;
+    Navigator.pop(context, entry);
+  }
+
+  void _back({bool all = false}) {
+    if (closed) return;
+    if (!all && child != null) {
+      setState(() => child = null);
+      _reveal();
+    } else {
+      closed = true;
+      Navigator.pop(context);
+    }
   }
 
   void _key(TvKey key) {
     if (closed) return;
     switch (key) {
-      case TvKey.back || TvKey.menu:
-        _choose();
-      case TvKey.left || TvKey.previous:
-        _move((section - 1) % groups.length);
-      case TvKey.right || TvKey.next:
-        _move((section + 1) % groups.length);
-      case TvKey.up || TvKey.down:
-        setState(
-          () => cursors[section] =
-              (cursor + (key == TvKey.up ? -1 : 1)) % entries.length,
-        );
+      case TvKey.menu:
+        _back(all: true);
+      case TvKey.back || TvKey.left:
+        _back();
+      case TvKey.up || TvKey.down || TvKey.previous || TvKey.next:
+        final delta = switch (key) {
+          TvKey.previous => -5,
+          TvKey.next => 5,
+          TvKey.up => -1,
+          _ => 1,
+        };
+        final index = (cursor + delta) % entries.length;
+        setState(() {
+          if (child == null) {
+            root = index;
+          } else {
+            child = index;
+          }
+        });
         revealRow(scroll, cursor, extent);
+      case TvKey.right:
+        if (entries[cursor].children.isNotEmpty) _choose(cursor);
       case TvKey.ok:
         _choose(cursor);
       default:
@@ -85,10 +155,18 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
               children: [
                 Row(
                   children: [
-                    const Expanded(
+                    if (child != null)
+                      GestureDetector(
+                        onTap: _back,
+                        child: const Padding(
+                          padding: EdgeInsets.only(right: 8),
+                          child: Icon(Icons.arrow_back_rounded, size: 22),
+                        ),
+                      ),
+                    Expanded(
                       child: Text(
-                        '更多设置',
-                        style: TextStyle(
+                        child == null ? '播放设置' : roots[root].label,
+                        style: const TextStyle(
                           fontSize: 23,
                           fontWeight: FontWeight.bold,
                         ),
@@ -105,44 +183,6 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
                   ],
                 ),
                 const SizedBox(height: 13),
-                FittedBox(
-                  fit: BoxFit.scaleDown,
-                  alignment: Alignment.centerLeft,
-                  child: Row(
-                    children: [
-                      for (final (i, group) in groups.indexed)
-                        GestureDetector(
-                          behavior: HitTestBehavior.opaque,
-                          onTap: () => _move(i),
-                          child: Container(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 15,
-                              vertical: 9,
-                            ),
-                            decoration: BoxDecoration(
-                              border: Border(
-                                bottom: BorderSide(
-                                  width: 3,
-                                  color: section == i ? accent : Colors.white12,
-                                ),
-                              ),
-                            ),
-                            child: Text(
-                              group.key,
-                              style: TextStyle(
-                                fontWeight: section == i
-                                    ? FontWeight.bold
-                                    : FontWeight.w500,
-                                fontSize: 17,
-                                color: section == i ? accent : soft,
-                              ),
-                            ),
-                          ),
-                        ),
-                    ],
-                  ),
-                ),
-                const SizedBox(height: 11),
                 Expanded(
                   child: ListView.builder(
                     controller: scroll,
@@ -150,8 +190,7 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
                     itemExtent: extent,
                     itemBuilder: (context, i) {
                       final focused = cursor == i;
-                      final label = entries[i].$1;
-                      final split = label.indexOf('   ');
+                      final item = entries[i];
                       return GestureDetector(
                         onTap: () => _choose(i),
                         child: Container(
@@ -168,7 +207,7 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
                             children: [
                               Expanded(
                                 child: Text(
-                                  split < 0 ? label : label.substring(0, split),
+                                  item.label,
                                   maxLines: 2,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
@@ -181,14 +220,14 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
                                   ),
                                 ),
                               ),
-                              if (split >= 0) ...[
+                              if (item.value case final value?) ...[
                                 const SizedBox(width: 10),
                                 ConstrainedBox(
                                   constraints: const BoxConstraints(
                                     maxWidth: 146,
                                   ),
                                   child: Text(
-                                    label.substring(split).trim(),
+                                    value,
                                     maxLines: 2,
                                     textAlign: TextAlign.right,
                                     overflow: TextOverflow.ellipsis,
@@ -200,6 +239,12 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
                                   ),
                                 ),
                               ],
+                              if (item.children.isNotEmpty)
+                                Icon(
+                                  Icons.chevron_right_rounded,
+                                  size: 20,
+                                  color: focused ? ink : soft,
+                                ),
                             ],
                           ),
                         ),
@@ -212,7 +257,7 @@ class _TvPlaybackMenuState extends State<TvPlaybackMenu> {
                   fit: BoxFit.scaleDown,
                   alignment: Alignment.centerLeft,
                   child: Text(
-                    '← → 切换分组      ↑ ↓ 选择      确认 打开      返回 关闭',
+                    '↑ ↓ 选择      确认 打开      返回 上一级      菜单 关闭',
                     style: TextStyle(fontSize: 13, color: soft),
                   ),
                 ),

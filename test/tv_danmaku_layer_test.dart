@@ -7,34 +7,6 @@ import 'package:flutter/widgets.dart';
 import 'package:flutter_test/flutter_test.dart';
 
 void main() {
-  test('corners and playback controls reserve only their own regions', () {
-    DanmakuViewport clip({
-      bool controls = false,
-      bool author = true,
-      bool hints = true,
-    }) => TvDanmakuClipper(
-      TvDanmakuInsets(
-        controls: controls,
-        author: author,
-        audience: hints,
-        clock: hints,
-        child: const SizedBox.shrink(),
-      ),
-    ).getClip(const Size(1024, 576));
-    final regular = clip();
-    expect(regular.contains(const Offset(985, 21)), isFalse);
-    expect(regular.contains(const Offset(38, 550)), isFalse);
-    expect(regular.contains(const Offset(510, 21)), isTrue);
-    expect(regular.contains(const Offset(985, 56)), isTrue);
-    expect(clip(hints: false).contains(const Offset(985, 21)), isTrue);
-    expect(clip(controls: true).contains(const Offset(80, 81)), isFalse);
-    expect(
-      clip(controls: true, author: false).contains(const Offset(80, 81)),
-      isTrue,
-    );
-    expect(clip(controls: true).contains(const Offset(599, 300)), isTrue);
-    expect(clip(controls: true).contains(const Offset(599, 470)), isFalse);
-  });
   late DanmakuController<int> controller;
   Iterable<String> scroll() => controller.scrollDanmaku
       .expand((track) => track)
@@ -44,6 +16,7 @@ void main() {
     WidgetTester tester, {
     bool visible = true,
     double area = 1,
+    double opacity = 1,
   }) async {
     await tester.pumpWidget(
       Directionality(
@@ -51,6 +24,7 @@ void main() {
         child: TvDanmakuLayer<int>(
           option: DanmakuOption(fontSize: 20, area: area),
           visible: visible,
+          opacity: opacity,
           createdController: (c) => controller = c,
         ),
       ),
@@ -68,23 +42,6 @@ void main() {
       controller.addDanmaku(DanmakuContentItem('item$i'));
     }
   }
-
-  test('open controls clip whole tracks without cutting through glyphs', () {
-    final clip = const TvDanmakuClipper(
-      TvDanmakuInsets(
-        controls: true,
-        author: false,
-        audience: true,
-        clock: true,
-        child: SizedBox(),
-      ),
-      rowHeight: 40,
-    ).getClip(const Size(1024, 576));
-    expect(clip.contains(const Offset(130, 73)), isFalse);
-    expect(clip.contains(const Offset(130, 85)), isTrue);
-    expect(clip.contains(const Offset(130, 403)), isTrue);
-    expect(clip.contains(const Offset(130, 410)), isFalse);
-  });
 
   test(
     'corner cutouts preserve every visible pixel at both texture scales',
@@ -159,16 +116,13 @@ void main() {
     (tester) async {
       Future<void> hud({
         bool controls = false,
-        bool clock = true,
         bool audience = true,
       }) => tester.pumpWidget(
         Directionality(
           textDirection: TextDirection.ltr,
-          child: TvDanmakuInsets(
+          child: TvSubtitleInsets(
             controls: controls,
-            clock: clock,
             audience: audience,
-            author: true,
             child: TvDanmakuLayer<int>(
               option: const DanmakuOption(),
               visible: true,
@@ -187,9 +141,13 @@ void main() {
       expect(tick, isNotNull);
       expect(image, isNotNull);
       await hud(controls: true);
-      await hud(clock: false, audience: false);
+      expect(
+        tester
+            .widget<DanmakuScreen<int>>(find.byType(DanmakuScreen<int>))
+            .viewport,
+        isNull,
+      );
       await hud(audience: false);
-      await hud(clock: false);
       await hud();
       expect(controller, same(original));
       expect(item.image, same(image));
@@ -339,6 +297,67 @@ void main() {
       expect(tester.takeException(), isNull);
     },
   );
+
+  testWidgets('TV opacity changes keep positions, rasters and paused state', (
+    tester,
+  ) async {
+    await layer(tester);
+    controller
+      ..addDanmaku(DanmakuContentItem('fixed', type: DanmakuItemType.top))
+      ..addDanmaku(DanmakuContentItem('scroll'));
+    await frames(tester, 5);
+    controller.pause();
+    final fixed = controller.staticDanmaku.nonNulls.single;
+    final moving = controller.scrollDanmaku.expand((lane) => lane).single;
+    final image = moving.image;
+    final oldX = moving.xPosition;
+    final oldFixed = fixed.image;
+    await layer(tester, opacity: .35);
+    await frames(tester, 2);
+    expect(controller.isRunning(), isFalse);
+    expect(find.byType(Opacity), findsNothing);
+    expect(moving.image, same(image));
+    expect(moving.xPosition, oldX);
+    expect(fixed.image, same(oldFixed));
+    expect(
+      tester
+          .widget<DanmakuScreen<int>>(find.byType(DanmakuScreen<int>))
+          .opacity,
+      .35,
+    );
+    await layer(tester, visible: false, opacity: 0);
+    expect(moving.image, isNull);
+    expect(fixed.image, isNull);
+  });
+
+  test('a half-transparent cached bitmap is blended once per draw', () async {
+    final source = ui.PictureRecorder();
+    ui.Canvas(source).drawRect(
+      const Rect.fromLTWH(0, 0, 8, 8),
+      Paint()..color = const Color(0xffffffff),
+    );
+    final picture = source.endRecording();
+    final image = await picture.toImage(8, 8);
+    picture.dispose();
+    final recorder = ui.PictureRecorder();
+    BaseDanmakuPainter.paintImage(
+      ui.Canvas(recorder),
+      image,
+      0,
+      0,
+      8,
+      8,
+      BaseDanmakuPainter.imagePaint(.5),
+      null,
+    );
+    final drawing = recorder.endRecording();
+    final result = await drawing.toImage(8, 8);
+    final pixels = (await result.toByteData())!;
+    expect(pixels.getUint8(3), closeTo(128, 1));
+    result.dispose();
+    drawing.dispose();
+    image.dispose();
+  });
 
   testWidgets('pause holds pending work and seek clears it before resume', (
     tester,

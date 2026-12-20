@@ -19,6 +19,9 @@ class DanmakuItem<T> {
   /// 上次绘制时间
   int? drawTick;
 
+  // Preserve fractional milliseconds for rolling text across vsyncs.
+  int? lastScrollUs;
+
   /// 弹幕布局缓存
   ui.Image? image;
 

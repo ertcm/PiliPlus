@@ -64,7 +64,7 @@ enum TvSettingSection {
   subtitle(
     null,
     Icons.closed_caption_outlined,
-    '在播放菜单的「播放」栏选择「字幕」切换字幕轨道。这里的样式设置在下次播放时生效。',
+    '播放中打开「播放设置」→「字幕设置」，可切换字幕轨道并即时调整样式。',
   ),
   sponsor(null, Icons.shield_outlined, '播放时按下键选择「空降助手」，可查看片段信息、投票或提交片段。'),
   reply(

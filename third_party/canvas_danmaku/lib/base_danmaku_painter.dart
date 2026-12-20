@@ -1,4 +1,5 @@
 import 'dart:ui' show Image;
+import 'dart:ui' as ui show Color;
 
 import 'package:canvas_danmaku/canvas_danmaku.dart';
 import 'package:flutter/foundation.dart' show ValueListenable;
@@ -12,12 +13,14 @@ abstract base class BaseDanmakuPainter extends CustomPainter {
   final int fontWeight;
   final double strokeWidth;
   final bool running;
-  final int batchThreshold;
+  final double opacity;
   final ValueListenable<int>? _clock;
   final int _tick;
   int get tick => _clock?.value ?? _tick;
 
-  static final Paint _paint = Paint()..filterQuality = FilterQuality.low;
+  static Paint imagePaint(double opacity) => Paint()
+    ..filterQuality = FilterQuality.low
+    ..color = ui.Color.fromRGBO(255, 255, 255, opacity);
 
   const BaseDanmakuPainter({
     this.viewport,
@@ -28,7 +31,7 @@ abstract base class BaseDanmakuPainter extends CustomPainter {
     required this.running,
     required this._tick,
     ValueListenable<int>? clock,
-    this.batchThreshold = 10, // 默认值为10，可以自行调整
+    this.opacity = 1,
   }) : _clock = clock,
        super(repaint: clock);
 
@@ -38,6 +41,7 @@ abstract base class BaseDanmakuPainter extends CustomPainter {
     double dx,
     double dy,
     DanmakuViewport? viewport,
+    Paint paint,
   ) {
     paintImage(
       canvas,
@@ -46,7 +50,7 @@ abstract base class BaseDanmakuPainter extends CustomPainter {
       dy,
       item.width,
       item.height,
-      _paint,
+      paint,
       viewport,
     );
   }
@@ -128,6 +132,7 @@ abstract base class BaseDanmakuPainter extends CustomPainter {
   bool shouldRepaint(covariant BaseDanmakuPainter oldDelegate) {
     return (running && length != 0) ||
         oldDelegate.viewport != viewport ||
+        oldDelegate.opacity != opacity ||
         oldDelegate.length != length ||
         oldDelegate.fontSize != fontSize ||
         oldDelegate.fontWeight != fontWeight ||

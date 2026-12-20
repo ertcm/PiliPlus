@@ -146,7 +146,17 @@ class LiveRoomController extends GetxController
     }
     final request = _urlRequest;
     return plPlayerController.setDataSource(
-      NetworkSource(videoSource: videoUrl!, audioSource: null),
+      NetworkSource(
+        videoSource: videoUrl!,
+        audioSource: null,
+        videoCodec: stream
+            .elementAtOrNull(streamIndex)
+            ?.format
+            .elementAtOrNull(formatIndex)
+            ?.codec
+            .elementAtOrNull(codecIndex)
+            ?.codecName,
+      ),
       stillWanted: () => !tvCovered && !isClosed && _urlRequest == request,
       liveRecovery: PlatformUtils.isTV
           ? (session: _recovery, interrupt: () => _recover(request))
@@ -284,7 +294,7 @@ class LiveRoomController extends GetxController
     }
   }
 
-  late List<Stream> stream;
+  List<Stream> stream = [];
   int streamIndex = 0;
   int formatIndex = 0;
   int codecIndex = 0;

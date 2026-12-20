@@ -2,6 +2,7 @@ package com.example.piliplus
 
 import android.content.Context
 import android.graphics.Color
+import android.media.MediaCodec
 import android.os.Build
 import android.os.Handler
 import android.os.Looper
@@ -12,6 +13,9 @@ import android.view.TextureView
 import android.view.View
 import android.widget.FrameLayout
 import androidx.core.net.toUri
+import androidx.media3.common.C
+import androidx.media3.common.audio.AudioProcessor
+import androidx.media3.common.audio.BaseAudioProcessor
 import androidx.media3.common.MediaItem
 import androidx.media3.common.MimeTypes
 import androidx.media3.common.PlaybackException
@@ -23,6 +27,9 @@ import androidx.media3.datasource.okhttp.OkHttpDataSource
 import androidx.media3.exoplayer.DefaultLoadControl
 import androidx.media3.exoplayer.DefaultRenderersFactory
 import androidx.media3.exoplayer.ExoPlayer
+import androidx.media3.exoplayer.audio.AudioSink
+import androidx.media3.exoplayer.audio.DefaultAudioSink
+import java.nio.ByteBuffer
 import androidx.media3.exoplayer.analytics.AnalyticsListener
 import androidx.media3.exoplayer.source.ConcatenatingMediaSource2
 import androidx.media3.exoplayer.source.DefaultMediaSourceFactory
@@ -54,6 +61,7 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     private var session: Long = 0
     private var generation: Long = 0
     private var decoder = ""
+    private var balance = TvAudioBalance()
     private var avcCompatibility = false
     private var bytes = AtomicLong()
     private var previousTime = 0L
@@ -81,7 +89,9 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                             call.argument<Boolean>("software") == true,
                             call.argument<Boolean>("compatibility") == true,
                             sec.coerceIn(3, 300) * 1000,
-                            (call.argument<Int>("mb") ?: 0).coerceIn(0, 256)
+                            (call.argument<Int>("mb") ?: 0).coerceIn(0, 256),
+                            call.argument<String>("preferredDecoder"),
+                            call.argument<String>("videoCodec")
                         )
                         val old = player
                         if (old != null && session == id && requestGeneration <= generation) {
@@ -124,6 +134,7 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                                 override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
                             }))
                         val p = reuse ?: createPlayer(config)
+                        balance.level = call.argument<Int>("balance") ?: 0
                         val url = call.argument<String>("url")!!
                         host = url.toUri().host.orEmpty()
                         fun source(s:String) = factory.createMediaSource(MediaItem.Builder().setMediaId(mediaKey).setUri(s).apply {
@@ -155,11 +166,22 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                         handler.removeCallbacks(tick)
                         handler.post(tick)
                     }
+                    "decoders" -> {
+                        val format = player?.videoFormat
+                        val names = format?.sampleMimeType?.let { mime ->
+                            decoderCandidates(mime, false, false)
+                                .filter { it.name == decoder || runCatching { it.isFormatSupported(format) }.getOrDefault(false) }
+                                .map { it.name }.distinct()
+                        }
+                        result.success(names.orEmpty())
+                        return@setMethodCallHandler
+                    }
                     "play" -> player?.play()
                     "pause" -> player?.pause()
                     "stop" -> player?.stop()
                     "seek" -> player?.seekTo(call.argument<Number>("value")!!.toLong())
                     "rate" -> player?.setPlaybackSpeed(call.argument<Number>("value")!!.toFloat())
+                    "balance" -> balance.level = call.argument<Int>("value") ?: 0
                     "volume" -> player?.volume = call.argument<Number>("value")!!.toFloat().coerceIn(0f, 1f)
                     "dispose" -> release()
                     else -> {
@@ -177,7 +199,8 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
 
     private data class PlaybackConfig(
         val live: Boolean, val render: Int, val software: Boolean,
-        val synchronous: Boolean, val maxMs: Int, val mb: Int
+        val synchronous: Boolean, val maxMs: Int, val mb: Int,
+        val preferredDecoder: String?, val videoCodec: String?
     )
     private var playbackConfig: PlaybackConfig? = null
     private var mediaKey = ""
@@ -185,24 +208,65 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     private val guardAvc = Build.VERSION.SDK_INT == 36 &&
         Build.BOARD.equals("raphael", ignoreCase = true) && Build.HARDWARE == "qcom"
 
+    // Use the same device guard in the picker and during playback.
+    private fun decoderCandidates(mime: String, secure: Boolean, tunnel: Boolean) =
+        MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel).let { all ->
+            if (guardAvc && mime == MimeTypes.VIDEO_H264) {
+                all.filterNot { it.name == "c2.android.avc.decoder" ||
+                    it.name == "OMX.google.h264.decoder" }.ifEmpty { all }
+            } else all
+        }
+
     private fun createPlayer(config: PlaybackConfig): ExoPlayer {
-        val renderers = DefaultRenderersFactory(context).setEnableDecoderFallback(true)
+        val sessionBalance = TvAudioBalance()
+        balance = sessionBalance
+        val renderers = object : DefaultRenderersFactory(context) {
+            override fun buildAudioSink(
+                context: Context,
+                enableFloatOutput: Boolean,
+                enableAudioTrackPlaybackParams: Boolean
+            ): AudioSink {
+                val processor = object : BaseAudioProcessor() {
+                    override fun onConfigure(input: AudioProcessor.AudioFormat): AudioProcessor.AudioFormat =
+                        if (input.encoding == C.ENCODING_PCM_16BIT) input else AudioProcessor.AudioFormat.NOT_SET
+
+                    override fun onFlush() = sessionBalance.reset()
+
+                    override fun queueInput(inputBuffer: ByteBuffer) {
+                        // Media3 can supply the same empty sentinel used for output.
+                        if (!inputBuffer.hasRemaining()) return
+                        val dst = replaceOutputBuffer(inputBuffer.remaining())
+                        sessionBalance.process(inputBuffer, dst, inputAudioFormat.channelCount, inputAudioFormat.sampleRate)
+                        dst.flip()
+                    }
+                }
+                return DefaultAudioSink.Builder(context)
+                    .setEnableFloatOutput(enableFloatOutput)
+                    .setEnableAudioTrackPlaybackParams(enableAudioTrackPlaybackParams)
+                    .setAudioProcessors(arrayOf(processor))
+                    .build()
+            }
+        }.setEnableDecoderFallback(true)
         val software = config.software
-        if (software || config.synchronous) {
+        // Also serialize MediaCodec on the guarded vendor stack during
+        // format changes. PlaybackConfig prevents reuse across codec families.
+        if (software || config.synchronous || guardAvc) {
             renderers.forceDisableMediaCodecAsynchronousQueueing()
         }
         // On the tested Android 16 build, software AVC and its alias can
         // render corrupt frames. Avoid making assumptions from MODEL alone.
-        if (software || guardAvc) {
+        if (software || guardAvc || config.preferredDecoder != null) {
             renderers.setMediaCodecSelector { mime, secure, tunnel ->
-                val all = MediaCodecSelector.DEFAULT.getDecoderInfos(mime, secure, tunnel)
-                val candidates = if (guardAvc && mime == MimeTypes.VIDEO_H264) {
-                    all.filterNot { it.name == "c2.android.avc.decoder" ||
-                        it.name == "OMX.google.h264.decoder" }
-                        .ifEmpty { all }
-                } else all
-                if (!software || !mime.startsWith("video/")) candidates
-                else candidates.filter { it.softwareOnly }.ifEmpty { candidates }
+                val candidates = decoderCandidates(mime, secure, tunnel)
+                when {
+                    !mime.startsWith("video/") -> candidates
+                    software -> candidates.filter { it.softwareOnly }.ifEmpty { candidates }
+                    // Keep fallback decoders if a vendor codec fails to initialize.
+                    config.preferredDecoder != null -> candidates.sortedByDescending {
+                        it.name == config.preferredDecoder
+                    }
+                    else -> candidates
+                }
             }
         }
         val maxMs = config.maxMs
@@ -246,8 +310,16 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
 
             override fun onPlayerError(eventTime: AnalyticsListener.EventTime, error: PlaybackException) {
                 if (current(eventTime) || (player === p && p.playerError === error)) {
+                    // A vendor codec may throw directly during a seek/flush.
+                    // Media3 reports it as an unexpected runtime error rather
+                    // than a renderer error. Only a real codec exception should
+                    // enter the existing one-shot on-demand recovery path.
+                    val code = if (error.errorCode == PlaybackException.ERROR_CODE_UNSPECIFIED &&
+                        error.cause is MediaCodec.CodecException) {
+                        "ERROR_CODE_DECODING_FAILED"
+                    } else error.errorCodeName
                     channel.invokeMethod("failure", mapOf("id" to session, "generation" to generation,
-                        "position" to p.currentPosition.coerceAtLeast(0L), "error" to error.errorCodeName))
+                        "position" to p.currentPosition.coerceAtLeast(0L), "error" to code))
                 }
             }
 

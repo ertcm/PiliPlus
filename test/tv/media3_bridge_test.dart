@@ -5,7 +5,7 @@ import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/pages/sponsor_block/block_mixin.dart';
 import 'package:PiliPlus/pages/tv/live_photo.dart';
 import 'package:PiliPlus/pages/tv/danmaku_layer.dart'
-    show TvDanmakuInsets, TvSubtitleArea;
+    show TvSubtitleInsets, TvSubtitleArea;
 import 'package:PiliPlus/pages/tv/media3.dart';
 import 'package:media_kit_video/media_kit_video.dart'
     show SubtitleViewConfiguration;
@@ -507,9 +507,7 @@ void main() {
                   size: size,
                   textScaler: const TextScaler.linear(2),
                 ),
-                child: TvDanmakuInsets(
-                  author: true,
-                  clock: true,
+                child: TvSubtitleInsets(
                   audience: audience,
                   controls: controls,
                   preview: preview,
@@ -740,6 +738,81 @@ void main() {
       expect(commands.last.arguments['value'], 0);
       await backend.seek(const Duration(minutes: 10));
       expect(commands.last.arguments['value'], 12000);
+    },
+  );
+
+  test(
+    'named decoder is session scoped and preserves paused captions and delay',
+    () async {
+      messenger.setMockMethodCallHandler(channel, (call) async {
+        commands.add(call);
+        if (call.method == 'decoders') return ['c2.test.avc.decoder'];
+        return null;
+      });
+      expect(await backend.decoderNames(), isEmpty);
+      await backend.open(first, play: false);
+      await backend.setSubtitleTrack(const SubtitleTrack.uri('memory://$cues'));
+      backend.subtitleDelayMs = 2000;
+      expect(backend.caption.value, isEmpty);
+      final name = (await backend.decoderNames()).single;
+      expect(commands.last.arguments['generation'], 1);
+      await backend.changeDecoder(.hardware, 1, preferredDecoder: name);
+      expect(commands.last.arguments['preferredDecoder'], name);
+      expect(commands.last.arguments['offset'], 1000);
+      expect(commands.last.arguments['play'], false);
+      expect(backend.caption.value, isEmpty);
+      backend.subtitleDelayMs = 0;
+      expect(backend.caption.value, '第一句');
+      await backend.changeDecoder(.hardware, 1);
+      expect(backend.preferredDecoder, name);
+      await backend.changeDecoder(.hardware, 2);
+      expect(backend.preferredDecoder, isNull);
+      expect(commands.last.arguments.containsKey('preferredDecoder'), isFalse);
+    },
+  );
+
+  test(
+    'audio balance applies without reloading and survives a decoder change',
+    () async {
+      await backend.open(first, play: false);
+      expect(commands.single.arguments['balance'], 0);
+      await backend.setBalance(2);
+      expect(commands.last.method, 'balance');
+      expect(commands.last.arguments['value'], 2);
+      expect(backend.sourceGeneration, 1);
+      await backend.changeDecoder(.compatible, 1);
+      expect(commands.last.arguments['balance'], 2);
+      expect(commands.last.arguments['play'], false);
+    },
+  );
+
+  test(
+    'specific decoder applies only within the chosen video codec family',
+    () async {
+      const avc = Media(
+        'https://example.invalid/avc',
+        extras: {'videoCodec': 'avc1'},
+      );
+      const hevc = Media(
+        'https://example.invalid/hevc',
+        extras: {'videoCodec': 'hev1'},
+      );
+      await backend.open(avc, play: false);
+      await backend.changeDecoder(
+        .hardware,
+        1,
+        preferredDecoder: 'avc.test',
+        play: false,
+      );
+      expect(commands.last.arguments['videoCodec'], 'avc1');
+      expect(commands.last.arguments['preferredDecoder'], 'avc.test');
+      await backend.open(avc, play: false);
+      expect(backend.preferredDecoder, 'avc.test');
+      await backend.open(hevc, play: false);
+      expect(backend.preferredDecoder, isNull);
+      expect(commands.last.arguments['videoCodec'], 'hev1');
+      expect(commands.last.arguments.containsKey('preferredDecoder'), isFalse);
+      expect(commands.last.arguments['play'], false);
     },
   );
 

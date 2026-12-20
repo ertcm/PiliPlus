@@ -149,6 +149,13 @@ extension _Settings on _TvHomeState {
     final blocked = DanmakuOptions.blockTypes;
     return [
       _switch('弹幕开关', Pref.enableShowDanmaku, SettingBoxKey.enableShowDanmaku),
+      _choice<bool>(
+        '弹幕引擎',
+        tvPref('tv.nativeDanmaku', true),
+        const [true, false],
+        (native) => native ? 'Android 原生' : 'Canvas 兼容',
+        (v) => GStorage.setting.put('tv.nativeDanmaku', v),
+      ),
       _switch(
         '直播弹幕',
         Pref.enableShowLiveDanmaku,
@@ -729,6 +736,7 @@ extension _Settings on _TvHomeState {
           },
         ),
       if (tvUsesExo) _select('渲染视图', 'tv.render', tvRenderModes),
+      if (tvUsesExo) _select('音频平衡', 'tv.balance', tvBalanceLevels),
       _choice(
         '默认画质',
         VideoQuality.fromCode(Pref.defaultVideoQa),
@@ -949,8 +957,10 @@ extension _Settings on _TvHomeState {
     '滑动跳转预览视频缩略图' => '左右键预览目标画面。长按快速跳转遇到未加载的画面时显示时间差，松开后加载目标预览。',
     '分P/合集：倒序播放从首集开始播放' => '在选集里切换播放顺序时，从排列后的第一集开始。关闭后留在当前集。',
     '超分辨率' => '默认设置对番剧生效，需硬件解码和设备支持。单个视频也可在播放菜单中调整。',
+    '音频平衡' => 'ExoPlayer 播放时减小强弱声之间的音量差。仅处理 PCM 音频，直通输出不生效。',
     '音量均衡' => 'mpv 下次播放使用所选的音频滤镜，降低不同片源的音量差异。',
     'SuperChat (醒目留言) 显示类型' => '下次打开直播间后生效。播放中按下键选「醒目留言」，可滚动查看和打开全文。',
+    '弹幕引擎' => '下次打开视频或直播时生效。默认由 Android 绘制滚动和固定弹幕。遇到显示异常可以切换到 Canvas 兼容模式。高级弹幕保留原有特效。',
     '海量弹幕' => '弹幕密集时会增加设备负担，卡顿时可尝试关闭。',
     'UP 关注卡片' => '进度条显示时按上键选择关注按钮，再按上打开更多设置。左键可进入主页。自定义快捷键优先。',
     '在线人数常驻' => '屏幕左下角用小字显示实时观看人数，控制栏收起后保留。直播显示高能观众或房间观看数据。',
@@ -978,7 +988,7 @@ extension _Settings on _TvHomeState {
     '硬解模式' when tvMpv.forceSoftware =>
       '兼容软解由处理器解码，高清片源可能卡顿，超分辨率暂不可用。改选其他内核后会恢复原硬解设置。',
     '硬解模式' =>
-      '建议先用硬件优先。遇到花屏或卡顿，可在 ExoPlayer 播放菜单的「音画」中临时切换。兼容硬解使用同步方式，软解更耗处理器。',
+      '建议先用硬件优先。遇到花屏或卡顿，可在「播放设置」→「解码器」中临时切换。兼容硬解使用同步方式，软解更耗处理器。',
     '首选解码格式' => '优先使用此编码，不可用时自动切换。老款电视可优先尝试 AVC。',
     '默认画质' => '尝试选择不超过此画质的最高可用清晰度。',
     '发布/转发动态反诈' => '公开发布或转发后约 5 秒，检查游客能否打开动态详情。仅自己可见的动态会跳过检查。',

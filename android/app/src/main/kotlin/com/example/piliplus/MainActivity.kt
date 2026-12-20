@@ -11,6 +11,17 @@ class MainActivity : AudioServiceActivity() {
     private var tvDevice: TvDevice? = null
     private var updateChannel: io.flutter.plugin.common.MethodChannel? = null
     private var tvMedia: TvMedia? = null
+    private var tvDanmaku: TvDanmaku? = null
+
+    override fun onPause() {
+        tvDanmaku?.foreground(false)
+        super.onPause()
+    }
+
+    override fun onResume() {
+        super.onResume()
+        tvDanmaku?.foreground(true)
+    }
     private var lifecycleChannel: io.flutter.plugin.common.MethodChannel? = null
 
     override fun cleanUpFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
@@ -18,6 +29,8 @@ class MainActivity : AudioServiceActivity() {
         tvDevice = null
         updateChannel = null
         lifecycleChannel = null
+        tvDanmaku?.close()
+        tvDanmaku = null
         tvMedia?.close()
         tvMedia = null
         super.cleanUpFlutterEngine(flutterEngine)
@@ -26,6 +39,7 @@ class MainActivity : AudioServiceActivity() {
     override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
         tvMedia = TvMedia(applicationContext, flutterEngine)
+        tvDanmaku = TvDanmaku(this, flutterEngine)
         lifecycleChannel = io.flutter.plugin.common.MethodChannel(
             flutterEngine.dartExecutor.binaryMessenger, "piliplus.tv/lifecycle")
         tvDevice = TvDevice(this).also {

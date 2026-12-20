@@ -759,7 +759,7 @@ class VideoDetailController extends GetxController
   }
 
   /// 更新画质、音质
-  void updatePlayer() {
+  Future<void> updatePlayer() async {
     final currentVideoQa = this.currentVideoQa.value;
     if (currentVideoQa == null ||
         isFileSource ||
@@ -784,7 +784,7 @@ class VideoDetailController extends GetxController
       audioUrl = VideoUtils.getCdnUrl(firstAudio.playUrls, isAudio: true);
     }
 
-    playerInit(
+    await playerInit(
       autoplay: PlatformUtils.isTV
           ? plPlayerController.tvPlayAfterChange
           : null,
@@ -838,6 +838,7 @@ class VideoDetailController extends GetxController
               videoSource: videoUrl!,
               audioSource: audioUrl,
               parts: _videoParts,
+              videoCodec: firstVideo.codecs?.split('.').first,
             ),
       seekTo: seek,
       duration: data.timeLength == null

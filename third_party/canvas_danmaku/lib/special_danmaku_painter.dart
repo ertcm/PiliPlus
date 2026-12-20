@@ -21,7 +21,7 @@ final class SpecialDanmakuPainter extends BaseDanmakuPainter {
     required super.tick,
     super.viewport,
     super.clock,
-    super.batchThreshold,
+    super.opacity,
   });
 
   static final _paint = Paint();
@@ -90,34 +90,18 @@ final class SpecialDanmakuPainter extends BaseDanmakuPainter {
       dy,
       item.rect.width,
       item.rect.height,
-      _paint..color = color,
+      _paint
+        ..color = opacity == 1
+            ? color
+            : color.withValues(alpha: color.a * opacity),
       viewport,
     );
   }
 
   @override
   void paint(Canvas canvas, Size size) {
-    final ui.PictureRecorder? pictureRecorder;
-    final Canvas pictureCanvas;
-    final length = danmakuItems.length;
-
-    if (length > batchThreshold) {
-      pictureRecorder = ui.PictureRecorder();
-      pictureCanvas = Canvas(pictureRecorder);
-    } else {
-      pictureRecorder = null;
-      pictureCanvas = canvas;
-    }
-    for (var i in danmakuItems) {
-      if (i.expired) continue;
-
-      paintDanmaku(pictureCanvas, size, i);
-    }
-
-    if (pictureRecorder != null) {
-      final ui.Picture picture = pictureRecorder.endRecording();
-      canvas.drawPicture(picture);
-      picture.dispose();
+    for (final item in danmakuItems) {
+      if (!item.expired) paintDanmaku(canvas, size, item);
     }
   }
 }

@@ -92,10 +92,9 @@ extension _PlayerActions on TvPlayerState {
     }
     if (!active()) return;
     player.cacheAudioQa = options[i].id;
-    ctr
-      ..currentAudioQa = AudioQuality.fromCode(options[i].id)
-      ..updatePlayer();
-    _show();
+    ctr.currentAudioQa = AudioQuality.fromCode(options[i].id);
+    await ctr.updatePlayer();
+    if (active()) _show();
   }
 
   Future<void> _language() async {
