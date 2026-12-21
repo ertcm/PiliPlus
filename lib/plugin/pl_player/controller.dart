@@ -32,6 +32,7 @@ import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 import 'package:PiliPlus/plugin/pl_player/widgets/screenshot_layout.dart';
 import 'package:PiliPlus/services/service_locator.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/android/bindings.g.dart';
 import 'package:PiliPlus/utils/asset_utils.dart';
@@ -179,7 +180,10 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int? width;
   int? height;
 
-  late final tryLook = !Accounts.get(AccountType.video).isLogin && Pref.p1080;
+  bool get tryLook => MysteryUnlock.useGuestPreview(
+    loggedIn: Accounts.get(AccountType.video).isLogin,
+    prefer1080: Pref.p1080,
+  );
 
   late DataSource dataSource;
 
@@ -466,7 +470,8 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
   int? tmpSubtitlePaddingB;
   late int subtitlePaddingB = Pref.subtitlePaddingB;
   late double subtitleBgOpacity = Pref.subtitleBgOpacity;
-  final bool showVipDanmaku = Pref.showVipDanmaku; // loop unswitching
+  final bool showVipDanmaku =
+      MysteryUnlock.forceVipDanmaku || Pref.showVipDanmaku;
   late double subtitleStrokeWidth = Pref.subtitleStrokeWidth;
   late int subtitleFontWeight = Pref.subtitleFontWeight;
 

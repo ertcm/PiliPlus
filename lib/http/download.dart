@@ -8,6 +8,7 @@ import 'package:PiliPlus/models/video/play/url.dart';
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/download/bili_download_media_file_info.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
@@ -48,7 +49,10 @@ abstract final class DownloadHttp {
       seasonId: entry.seasonId,
       epid: ep?.episodeId,
       qn: entry.preferedVideoQuality,
-      tryLook: !isLogin && Pref.p1080,
+      tryLook: MysteryUnlock.useGuestPreview(
+        loggedIn: isLogin,
+        prefer1080: Pref.p1080,
+      ),
       videoType: switch (ep?.from) {
         'pugv' => VideoType.pugv,
         != null when isLogin => VideoType.pgc,

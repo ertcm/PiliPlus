@@ -39,6 +39,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/services/shutdown_timer_service.dart'
     show shutdownTimerService, ShutdownPanel;
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/android/android_helper.dart';
 import 'package:PiliPlus/utils/connectivity_utils.dart';
 import 'package:PiliPlus/utils/extension/num_ext.dart';
@@ -762,15 +763,22 @@ class HeaderControlState extends State<HeaderControl>
 
   /// 选择画质
   void showSetVideoQa() {
-    if (videoInfo.dash == null) {
+    final source = videoDetailCtr.data;
+    final session = Accounts.videoSession;
+    final codes = MysteryUnlock.qualityCodes(source);
+    if (codes.isEmpty) {
       SmartDialog.showToast('当前视频不支持选择画质');
       return;
     }
-    final VideoQuality? currentVideoQa = videoDetailCtr.currentVideoQa.value;
+    final currentVideoQa = videoDetailCtr.currentVideoQa.value;
     if (currentVideoQa == null) return;
-
-    final List<FormatItem> videoFormat = videoInfo.supportFormats!;
-    final availableQa = videoInfo.dash!.video!.availableVideoQualities;
+    final availableQa = source.dash!.video!.availableVideoQualities;
+    final formats = source.supportFormats ?? const <FormatItem>[];
+    bool active() =>
+        mounted &&
+        !videoDetailCtr.isClosed &&
+        identical(source, videoDetailCtr.data) &&
+        session == Accounts.videoSession;
 
     showBottomSheet_(
       (context, setState) {
@@ -788,7 +796,7 @@ class HeaderControlState extends State<HeaderControl>
                     height: 45,
                     child: GestureDetector(
                       onTap: () => SmartDialog.showToast(
-                        '标灰画质需要bilibili会员（已是会员？请关闭无痕模式）；4k和杜比视界播放效果可能不佳',
+                        '带「待解锁」的画质点选后会向服务端重新请求；能否播放取决于账号权益。4K 和杜比视界播放效果可能因设备而异',
                       ),
                       child: Row(
                         spacing: 8,
@@ -806,19 +814,30 @@ class HeaderControlState extends State<HeaderControl>
                   ),
                 ),
                 SliverList.builder(
-                  itemCount: videoFormat.length,
+                  itemCount: codes.length,
                   itemBuilder: (context, index) {
-                    final item = videoFormat[index];
-                    final isCurr = currentVideoQa.code == item.quality;
+                    final quality = codes[index];
+                    final newQa = VideoQuality.fromFormat(quality, formats);
+                    final format = formats
+                        .where((e) => e.quality == quality)
+                        .firstOrNull;
+                    final isCurr = currentVideoQa.code == quality;
                     return ListTile(
                       dense: true,
                       onTap: () async {
-                        if (isCurr) {
+                        if (!active()) return;
+                        Get.back();
+                        if (!availableQa.contains(quality)) {
+                          SmartDialog.showToast('正在请求 ${newQa.desc}');
+                        }
+                        final ready = await videoDetailCtr.requestVideoQuality(
+                          quality,
+                        );
+                        if (!active() || ready == null || isCurr) return;
+                        if (!ready) {
+                          SmartDialog.showToast('暂时无法播放 ${newQa.desc}，已保留当前画质');
                           return;
                         }
-                        Get.back();
-                        final int quality = item.quality!;
-                        final newQa = VideoQuality.fromCode(quality);
                         videoDetailCtr
                           ..plPlayerController.cacheVideoQa = newQa.code
                           ..currentVideoQa.value = newQa
@@ -836,19 +855,20 @@ class HeaderControlState extends State<HeaderControl>
                           );
                         }
                       },
-                      // 可能包含会员解锁画质
-                      enabled: availableQa.contains(item.quality),
                       contentPadding: const EdgeInsets.symmetric(
                         horizontal: 20,
                       ),
-                      title: Text(item.newDesc!),
+                      title: Text(
+                        '${newQa.desc}'
+                        '${availableQa.contains(quality) ? '' : ' · 待解锁'}',
+                      ),
                       trailing: isCurr
                           ? Icon(
                               Icons.done,
                               color: theme.colorScheme.primary,
                             )
                           : Text(
-                              item.format!,
+                              format?.format ?? '',
                               style: subTitleStyle,
                             ),
                     );

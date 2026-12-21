@@ -3,6 +3,7 @@ import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/pages/mine/controller.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/utils/login_utils.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:hive_ce/hive.dart';
@@ -13,10 +14,13 @@ abstract final class Accounts {
     AccountType.values.length,
     AnonymousAccount(),
   );
-  static bool get isMainVip =>
+
+  /// Cached membership for the signed-in account, independent of local UI.
+  static bool get isRealMainVip =>
       main.isLogin &&
       Pref.userInfoCache?.mid == main.mid &&
       Pref.userInfoCache?.vipStatus == 1;
+  static bool get isMainVip => MysteryUnlock.localVip || isRealMainVip;
   static bool get isVideoVip => main == video ? isMainVip : true;
   static Account get main => accountMode[AccountType.main.index];
   // LoginAccount equality follows the UID. A renewed login with the very

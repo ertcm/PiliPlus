@@ -74,15 +74,17 @@ internal class TvDmGlyphs(val style: TvDmStyle) {
                 paint.style = Paint.Style.STROKE
                 paint.strokeWidth = stroke
                 paint.color = Color.BLACK
-                if (m.colorful) paint.shader = LinearGradient(
-                    0f, 0f, measured, 0f, 0xfff2509e.toInt(), 0xff308bcd.toInt(), Shader.TileMode.CLAMP
-                )
                 text()
                 paint.shader = null
             }
             paint.style = Paint.Style.FILL
             paint.color = m.color
+            // Keep the outline dark and apply the gradient to the glyph fill.
+            if (m.colorful) paint.shader = LinearGradient(
+                0f, 0f, measured, 0f, 0xfff2509e.toInt(), 0xff308bcd.toInt(), Shader.TileMode.CLAMP
+            )
             text()
+            paint.shader = null
             if (m.own) {
                 val inset = border.strokeWidth / 2
                 canvas.drawRect(inset, inset, measured - inset, height - inset, border)

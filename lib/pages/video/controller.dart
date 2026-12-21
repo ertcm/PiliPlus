@@ -66,13 +66,14 @@ import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:PiliPlus/utils/subtitle_utils.dart';
 import 'package:PiliPlus/utils/theme_utils.dart';
 import 'package:PiliPlus/utils/utils.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/video_utils.dart';
 import 'package:collection/collection.dart';
 import 'package:dio/dio.dart' show Options, CancelToken;
 import 'package:PiliPlus/pages/video/play_info_request.dart';
 import 'package:extended_nested_scroll_view/extended_nested_scroll_view.dart'
     show ExtendedNestedScrollViewState;
-import 'package:flutter/foundation.dart' show kDebugMode;
+import 'package:flutter/foundation.dart' show debugPrint, kDebugMode;
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:flutter_volume_controller/flutter_volume_controller.dart';
 import 'package:get/get.dart';
@@ -143,12 +144,13 @@ class VideoDetailController extends GetxController
   List<({String url, int durationMs})> _videoParts = const [];
   int _sourceRequest = 0, _subtitleRequest = 0;
   bool tvCovered = false;
-  CancelToken? _qualityRequest, _subtitleToken;
+  CancelToken? _qualityRequest, _manualQualityRequest, _subtitleToken;
 
   void coverTvPlayer() {
     tvCovered = true;
     _playInfoRequest.interrupt();
     _qualityRequest?.cancel();
+    _manualQualityRequest?.cancel();
     _sourceRequest++;
     _subtitleRequest++;
     _subtitleToken?.cancel();
@@ -436,6 +438,7 @@ class VideoDetailController extends GetxController
     args = Get.arguments;
     videoType = args['videoType'];
     if (videoType == VideoType.pgc) {
+      // Signed-in viewers keep the episode endpoint and their own quality list.
       if (!isLoginVideo) {
         _actualVideoType = VideoType.ugc;
       }
@@ -933,6 +936,39 @@ class VideoDetailController extends GetxController
     );
   }
 
+  // A newer menu choice supersedes an outstanding request, even when the
+  // second choice is already playable. A null result is a stale selection.
+  Future<bool?> requestVideoQuality(int code) async {
+    _manualQualityRequest?.cancel();
+    final token = _manualQualityRequest = CancelToken();
+    final source = _sourceRequest;
+    final model = data;
+    final session = Accounts.videoSession;
+    final language = currLang.value;
+    bool current() =>
+        !isClosed &&
+        !tvCovered &&
+        !isQuerying &&
+        source == _sourceRequest &&
+        identical(token, _manualQualityRequest) &&
+        session == Accounts.videoSession &&
+        identical(data, model) &&
+        currLang.value == language &&
+        !token.isCancelled;
+    final ready = await MysteryUnlock.ensureQuality(
+      model,
+      code,
+      current: current,
+      load: () async => (await _getVideoUrl(
+        code,
+        token,
+        language,
+        supplemental: true,
+      )).dataOrNull?.dash?.video,
+    );
+    return current() ? ready : null;
+  }
+
   int _preferredQuality(VideoItem video) {
     final portraitQa = PlatformUtils.isTV
         ? GStorage.setting.get('tv.portraitQuality')
@@ -957,6 +993,7 @@ class VideoDetailController extends GetxController
     String? language,
   }) async {
     if (isClosed || tvCovered || isQuerying) return;
+    _manualQualityRequest?.cancel();
     final request = ++_sourceRequest;
     isQuerying = true;
     final previous = data;
@@ -1498,6 +1535,7 @@ class VideoDetailController extends GetxController
   void onClose() {
     _playInfoRequest.reset();
     _qualityRequest?.cancel();
+    _manualQualityRequest?.cancel();
     _sourceRequest++;
     _subtitleRequest++;
     _subtitleToken?.cancel();
@@ -1520,6 +1558,7 @@ class VideoDetailController extends GetxController
   void onReset({bool isStein = false}) {
     _playInfoRequest.reset();
     _qualityRequest?.cancel();
+    _manualQualityRequest?.cancel();
     _sourceRequest++;
     _subtitleRequest++;
     _subtitleToken?.cancel();

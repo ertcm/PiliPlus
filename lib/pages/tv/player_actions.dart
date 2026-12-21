@@ -342,15 +342,24 @@ extension _PlayerActions on TvPlayerState {
       if (!mounted || msg == null) return;
       const modes = [1, 5, 4];
       const modeLabels = ['滚动', '顶部', '底部'];
-      const colors = [
+      const colors = <int?>[
         0xffffff,
         0xff7299,
         0x00aeec,
         0xffd700,
         0x00cc66,
         0xff3333,
+        null, // Gradient messages use the colorful field instead of RGB.
       ];
-      const colorLabels = ['白色', '粉色', '蓝色', '金色', '绿色', '红色'];
+      const colorLabels = [
+        '白色',
+        '粉色',
+        '蓝色',
+        '金色',
+        '绿色',
+        '红色',
+        '会员渐变',
+      ];
       int mode = 0, color = 0;
       while (true) {
         if (!mounted) return;
@@ -379,6 +388,7 @@ extension _PlayerActions on TvPlayerState {
               live?.roomId != room) {
             return;
           }
+          final isColorful = !streaming && colors[color] == null;
           final result = streaming
               ? await LiveHttp.sendLiveMsg(roomId: room!, msg: msg)
               : await DanmakuHttp.shootDanmaku(
@@ -389,9 +399,16 @@ extension _PlayerActions on TvPlayerState {
                   mode: modes[mode],
                   color: colors[color],
                   fontSize: 25,
+                  colorful: isColorful,
                 );
           if (result.isSuccess) {
             SmartDialog.showToast('弹幕已发送');
+          } else if (isColorful &&
+              result is http_state.Error &&
+              result.code == 36718) {
+            SmartDialog.showToast('当前账号不能发送会员渐变弹幕，请选择普通颜色');
+            color = 0;
+            continue;
           } else {
             await result.toast();
           }

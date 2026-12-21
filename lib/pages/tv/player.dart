@@ -48,6 +48,7 @@ import 'package:PiliPlus/plugin/pl_player/models/bottom_progress_behavior.dart';
 import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/fav.dart';
 import 'package:PiliPlus/http/danmaku.dart';
+import 'package:PiliPlus/http/loading_state.dart' as http_state show Error;
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/live.dart';
 import 'package:PiliPlus/pages/tv/block_settings.dart';
@@ -73,6 +74,7 @@ import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/duration_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
@@ -1010,34 +1012,52 @@ class TvPlayerState extends State<TvPlayer> {
     }
     final id = (ctr.bvid, ctr.cid.value);
     final rules = ctr.data;
+    final session = Accounts.videoSession;
     bool active() =>
         _activeVideo(id) &&
         ctr.ownsPlayer &&
+        session == Accounts.videoSession &&
         identical(ctr.data, rules) &&
         !ctr.isQuerying;
-    final codes = rules.dash?.video?.availableVideoQualities.toList() ?? [];
+    final available =
+        rules.dash?.video?.availableVideoQualities ?? const <int>{};
+    final formats = rules.supportFormats;
+    final codes = MysteryUnlock.qualityCodes(rules);
     if (codes.isEmpty) {
       SmartDialog.showToast('当前视频仅提供一种画质');
       return;
     }
-    codes.sort((a, b) => b.compareTo(a));
+    final current = ctr.currentVideoQa.value!.code;
     final i = await _panel('选择画质', [
       for (final code in codes)
-        VideoQuality.fromFormat(code, ctr.data.supportFormats).desc,
-    ], initial: codes.indexOf(ctr.currentVideoQa.value!.code));
-    if (i == null || !active() || codes[i] == ctr.currentVideoQa.value?.code) {
+        '${VideoQuality.fromFormat(code, formats).desc}'
+            '${available.contains(code) ? '' : '  · 待解锁'}',
+    ], initial: codes.indexOf(current).clamp(0, codes.length - 1));
+    if (i == null || !active()) return;
+    final code = codes[i];
+    final label = VideoQuality.fromFormat(code, formats).desc;
+    if (!available.contains(code)) SmartDialog.showToast('正在请求 $label');
+    final ready = await ctr.requestVideoQuality(code);
+    if (!active() || ready == null || code == ctr.currentVideoQa.value?.code) {
+      return;
+    }
+    if (!ready) {
+      SmartDialog.showToast(
+        '暂时无法播放 $label，已保留 ${ctr.currentVideoQa.value?.desc ?? '当前画质'}',
+      );
+      _show();
       return;
     }
     if (tvPref('tv.global', false)) {
       await GStorage.setting.putAll({
-        SettingBoxKey.defaultVideoQa: codes[i],
-        SettingBoxKey.defaultVideoQaCellular: codes[i],
+        SettingBoxKey.defaultVideoQa: code,
+        SettingBoxKey.defaultVideoQaCellular: code,
       });
     }
     if (!active()) return;
     ctr.args['tvManualQuality'] = true;
-    player.cacheVideoQa = codes[i];
-    ctr.currentVideoQa.value = VideoQuality.fromCode(codes[i]);
+    player.cacheVideoQa = code;
+    ctr.currentVideoQa.value = VideoQuality.fromFormat(code, formats);
     await ctr.updatePlayer();
     if (active()) _show();
   }

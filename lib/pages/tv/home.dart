@@ -80,6 +80,7 @@ import 'package:PiliPlus/pages/tv/article.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/plugin/pl_player/models/play_repeat.dart';
 import 'package:PiliPlus/utils/accounts.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/accounts/account.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/pages/tv/shelf.dart' show readOnTv;

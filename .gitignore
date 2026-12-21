@@ -149,6 +149,9 @@ devtools_options.yaml
 
 pili_release.json
 
+# Local integration bundle (device captures, raw responses, builds and logs).
+/神秘功能/
+
 dist
 
 test*

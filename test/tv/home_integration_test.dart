@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io';
 
 import 'package:PiliPlus/http/api.dart';
+import 'package:PiliPlus/http/danmaku.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
 import 'package:PiliPlus/utils/accounts.dart';
@@ -20,6 +21,7 @@ import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
 import 'package:PiliPlus/pages/tv/tv_actions.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
+import 'package:PiliPlus/utils/mystery_unlock.dart';
 import 'package:PiliPlus/utils/path_utils.dart';
 import 'package:PiliPlus/utils/storage.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
@@ -40,6 +42,7 @@ void main() {
   final hotPages = <int>[];
   late Directory scratch;
   final calls = <String>[];
+  final danmakuPosts = <Map<String, dynamic>>[];
   String title(int i) => '第 $i 项 在遥控器上查看较长的推荐标题以及作者和发布日期';
   String author(int i) => '创作者 $i 这是一个很长的名字';
   final queries = <Map<String, dynamic>>[];
@@ -66,6 +69,20 @@ void main() {
       InterceptorsWrapper(
         onRequest: (options, handler) async {
           calls.add(options.path);
+          if (options.path == Api.shootDanmaku) {
+            danmakuPosts.add(Map<String, dynamic>.from(options.data as Map));
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {
+                  'code': 0,
+                  'data': {'dmid': 42},
+                },
+              ),
+            );
+            return;
+          }
           if (options.path == Api.liveFeedIndex && liveGate != null) {
             await liveGate!.future;
           }
@@ -191,6 +208,45 @@ void main() {
     await Hive.close();
     await scratch.delete(recursive: true);
   });
+
+  test(
+    'non-member keeps local options and gradient posts use the colorful field',
+    () async {
+      final role = AccountType.main.index;
+      final old = Accounts.accountMode[role];
+      addTearDown(() => Accounts.accountMode[role] = old);
+      Accounts.accountMode[role] = LoginAccount(
+        BiliCookieJar.fromJson({
+          'DedeUserID': '1000000000000001',
+          'buvid3': 'test',
+        }),
+        null,
+        null,
+        null,
+        'test',
+      );
+      expect(Accounts.main.isLogin, isTrue);
+      expect(Accounts.isRealMainVip, isFalse);
+      expect(Accounts.isMainVip, isTrue);
+      expect(MysteryUnlock.forceVipDanmaku, isTrue);
+      danmakuPosts.clear();
+      for (final gradient in [true, false]) {
+        final result = await DanmakuHttp.shootDanmaku(
+          oid: 123,
+          bvid: IdUtils.av2bv(123),
+          msg: 'test',
+          color: gradient ? null : 0xff7299,
+          colorful: gradient,
+        );
+        expect(result.isSuccess, isTrue);
+      }
+      expect(danmakuPosts, hasLength(2));
+      expect(danmakuPosts.first['colorful'], 60001);
+      expect(danmakuPosts.first['color'], 0xffffff);
+      expect(danmakuPosts.last, isNot(contains('colorful')));
+      expect(danmakuPosts.last['color'], 0xff7299);
+    },
+  );
 
   test('a migrated speed can be selected and deleting it resets only the invalid default', () async {
     const speeds = VideoBoxKey.speedsList,
