@@ -12,7 +12,7 @@ extension _TvHistory on _TvHomeState {
         TvPrivacy.current.anonymousHistory) {
       return;
     }
-    _railPages.removeWhere((_, page) {
+    _pages.removeWhere((_, page) {
       final saved = page.feed;
       if (saved.channel != Channel.mine ||
           !identical(saved.historyOwner, Accounts.heartbeat)) {

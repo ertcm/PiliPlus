@@ -116,11 +116,10 @@ part 'appearance.dart';
 
 enum _Area { rail, tabs, filters, content }
 
-// Keep data for one page per rail entry, without keeping offscreen grids,
-// images or focus trees mounted. A pending load belongs to its original feed.
-typedef _RailPage = ({
+// Cache list data and focus, never offscreen grids, images or focus trees.
+// Pending requests continue to populate their original feed.
+typedef _SavedPage = ({
   TvFeed feed,
-  int activeTab,
   int index,
   int slide,
   double offset,
@@ -222,8 +221,10 @@ class _TvHomeState extends State<TvHome> {
   int parentIndex = 0;
   double parentOffset = 0;
   final grid = _RailGrid();
-  final _railPages = <int, _RailPage>{};
-  final _refreshingLive = <TvFeed>{};
+  final _pages = <(int, int), _SavedPage>{};
+  final _lastTab = <int, int>{};
+  TvFeed? _renderedFeed;
+  final _refreshing = <TvFeed>{};
   final tabScroll = ScrollController();
   final tabKeys = <int, GlobalKey>{};
   int customCursor = 0;
@@ -334,20 +335,29 @@ class _TvHomeState extends State<TvHome> {
   }
 
   void _nearEnd() {
-    if (grid.hasClients &&
-        grid.position.extentAfter < rowExtent * 1.5 &&
-        !settings &&
-        feed.error == null &&
-        feed.items.isNotEmpty) {
-      _load();
+    if (_renderedFeed != feed ||
+        !grid.hasClients ||
+        settings ||
+        feed.busy ||
+        feed.error != null ||
+        feed.items.isEmpty ||
+        !feed.more) {
+      return;
     }
+    // Scroll metrics can still describe the previous page while the D-pad
+    // animation runs. Check the loaded rows against the actual viewport.
+    final view = grid.position;
+    final rows = ((feed.items.length - featured) / columns).ceil();
+    final remaining =
+        gridStart + rows * rowExtent - view.pixels - view.viewportDimension;
+    if (remaining < rowExtent * 1.5) _load();
   }
 
   Future<void> _load({bool explicit = false}) async {
     if (words ||
         settings ||
         feed.busy ||
-        _refreshingLive.contains(feed) ||
+        _refreshing.contains(feed) ||
         !feed.more ||
         feed.loginRequired ||
         (!explicit && feed.filteredPage)) {
@@ -374,21 +384,74 @@ class _TvHomeState extends State<TvHome> {
     }
   }
 
-  bool _canRestore(_RailPage page) {
-    final saved = page.feed;
+  // Only dormant lists live in the map. The rail remembers which tab to
+  // resume, while every tab keeps its own pagination and focus.
+  void _savePage() {
+    if (feed.accountSession != Accounts.mainSession) {
+      _pages.clear();
+      _lastTab.clear();
+      searchPos = TvSearchPosition();
+    } else if (_historyDirty != feed &&
+        !(_historySyncing && channel == Channel.mine && tab == 0)) {
+      _pages[(rail, _activeTab)] = (
+        feed: feed,
+        index: index,
+        slide: slide,
+        offset: _renderedFeed == feed && grid.hasClients
+            ? grid.offset
+            : grid.start,
+        parent: parent,
+        parentIndex: parentIndex,
+        parentOffset: parentOffset,
+      );
+    }
+    _historyDirty = null;
+    _historyTimer?.cancel();
+  }
+
+  bool _canRestore(int id, TvFeed saved) {
     if (!saved.currentAccount ||
         saved.accountSession != Accounts.mainSession ||
         (saved.channel == Channel.live &&
             !identical(saved.recommender, Accounts.get(.recommend))) ||
-        !_tabs.contains(page.activeTab)) {
+        !saved.currentSource) {
       return false;
     }
-    if (!_custom) return saved.channel == channel;
-    final (destination, tab, _) = _customPages[page.activeTab];
+    if (!_custom) {
+      return saved.channel == channel &&
+          saved.tab == id &&
+          (search
+              ? id < channel.tabs(saved.keyword).length
+              : _tabs.contains(id));
+    }
+    if (!_tabs.contains(id)) return false;
+    final (destination, tab, _) = _customPages[id];
     return saved.channel == destination &&
         saved.tab == tab &&
-        (page.activeTab < _destinations.length ||
-            saved.keyword == _pins[page.activeTab - _destinations.length].$2);
+        saved.keyword ==
+            (id < _destinations.length
+                ? ''
+                : _pins[id - _destinations.length].$2);
+  }
+
+  bool _restorePage(int id) {
+    final page = _pages.remove((rail, id));
+    if (page == null || !_canRestore(id, page.feed)) return false;
+    if (_custom) customCursor = id;
+    cursor = id;
+    feed = page.feed;
+    channel = feed.channel;
+    keyword = feed.keyword;
+    filters = feed.filters;
+    filterFocus = 0;
+    parent = page.parent;
+    parentIndex = page.parentIndex;
+    parentOffset = page.parentOffset;
+    index = page.index.clamp(0, math.max(0, length - 1));
+    slide = page.slide.clamp(0, math.max(0, featured - 1));
+    grid.start = page.offset;
+    if (channel == Channel.mine && tab == 1) _syncLater(feed);
+    return true;
   }
 
   // Returns true when this selects an existing feed. A first visit already
@@ -398,63 +461,54 @@ class _TvHomeState extends State<TvHome> {
     _railFocus = null;
     var reused = true;
     if (rail != next || jumpTo != null) {
-      if (feed.accountSession != Accounts.mainSession) {
-        _railPages.clear();
-        searchPos = TvSearchPosition();
-      }
-      if (rail != next &&
-          feed.accountSession == Accounts.mainSession &&
-          _historyDirty != feed &&
-          !(_historySyncing && channel == Channel.mine && tab == 0)) {
-        _railPages[rail] = (
-          feed: feed,
-          activeTab: _activeTab,
-          index: index,
-          slide: slide,
-          offset: grid.hasClients ? grid.offset : 0.0,
-          parent: parent,
-          parentIndex: parentIndex,
-          parentOffset: parentOffset,
-        );
-      }
-      _historyDirty = null;
-      _historyTimer?.cancel();
+      _lastTab[rail] = _activeTab;
+      _savePage();
       rail = next;
       channel = Channel.values[next];
       parent = null;
       keyword = '';
       filters = const TvSearchFilters();
       filterFocus = 0;
-      final page = _railPages.remove(next);
-      if (jumpTo == null && page != null && _canRestore(page)) {
-        if (_custom) customCursor = page.activeTab;
-        feed = page.feed;
-        channel = feed.channel;
-        keyword = feed.keyword;
-        filters = feed.filters;
-        parent = page.parent;
-        parentIndex = page.parentIndex;
-        parentOffset = page.parentOffset;
-        index = page.index.clamp(0, math.max(0, length - 1));
-        slide = page.slide.clamp(0, math.max(0, featured - 1));
-        grid.start = page.offset;
-        if (channel == Channel.mine && tab == 1) _syncLater(feed);
-      } else {
-        reused = false;
-        if (search && page != null) searchPos = TvSearchPosition();
-        if (_custom) {
-          _showPage(_tabs.first);
-        } else {
-          _selectTab(jumpTo ?? (search ? 1 : _tabs.first));
-        }
-      }
+      final first = jumpTo ?? (search ? 1 : _tabs.first);
+      final id = jumpTo ?? _lastTab[next] ?? first;
+      reused = _restorePage(id);
+      if (!reused && id != first) reused = _restorePage(first);
+      if (!reused) _showPage(first);
     }
     setState(() {
       area = enter ? _Area.content : _Area.rail;
-      cursor = search && !_custom ? 0 : _activeTab;
+      cursor = words && !_custom ? 0 : _activeTab;
     });
     _showTab();
     return reused;
+  }
+
+  bool _switchTab(int id) {
+    if (id == _activeTab) return true;
+    _cancelCard();
+    _savePage();
+    if (!_restorePage(id)) {
+      parent = null;
+      _showPage(id);
+      return false;
+    }
+    _rebuild();
+    _showTab();
+    return true;
+  }
+
+  void _activateTab(int id, {bool stay = false, bool down = false}) {
+    final current = id == _activeTab;
+    final reused = _switchTab(id);
+    setState(() {
+      cursor = _activeTab;
+      if (!stay) area = down && _hasFilters ? _Area.filters : _Area.content;
+    });
+    if (reused && (stay || current && !down && !settings)) {
+      _refreshColumn();
+    } else if (current && !stay) {
+      _reveal();
+    }
   }
 
   void _selectTab(
@@ -470,8 +524,15 @@ class _TvHomeState extends State<TvHome> {
     Map<String, String>? indexLabels,
   }) {
     _cancelCard();
+    _pages.remove((rail, _custom ? customCursor : next));
+    if (!_custom &&
+        search &&
+        (keyword != feed.keyword || filters != feed.filters)) {
+      _pages.removeWhere((key, _) => key.$1 == rail);
+    }
     final sameList =
         channel == feed.channel &&
+        keyword == feed.keyword &&
         next == tab &&
         folder?.folder == feed.folder?.folder;
     grid.start = 0;
@@ -609,6 +670,8 @@ class _TvHomeState extends State<TvHome> {
     if (key == TvKey.menu) {
       if (area == _Area.rail) {
         _activateRail(_highlight, stay: true);
+      } else if (area == _Area.tabs && !_commandTab(cursor)) {
+        _activateTab(cursor, stay: true);
       } else {
         _refreshColumn();
       }
@@ -657,7 +720,7 @@ class _TvHomeState extends State<TvHome> {
             setState(() => cursor = next);
             _showTab();
           } else if (next != _activeTab) {
-            _showPage(next);
+            _switchTab(next);
           } else {
             setState(() => cursor = next);
           }
@@ -668,12 +731,7 @@ class _TvHomeState extends State<TvHome> {
             _postDynamic();
           }
         } else if (dy > 0 || ok) {
-          if (cursor != _activeTab && !_commandTab(cursor)) _showPage(cursor);
-          setState(() {
-            area = dy > 0 && _hasFilters ? _Area.filters : _Area.content;
-            cursor = _activeTab;
-          });
-          _reveal();
+          _activateTab(_commandTab(cursor) ? _activeTab : cursor, down: dy > 0);
         }
       case _Area.filters:
         if (dy < 0) {
@@ -771,7 +829,7 @@ class _TvHomeState extends State<TvHome> {
   }
 
   void _reveal() {
-    if (!grid.hasClients) return;
+    if (_renderedFeed != feed || !grid.hasClients) return;
     if (onFeature || (featured > 0 && position < columns)) {
       grid.animateTo(
         onFeature
@@ -791,40 +849,62 @@ class _TvHomeState extends State<TvHome> {
     }
   }
 
-  // Keep the live grid mounted while fetching the replacement. A failed
-  // refresh must leave both the visible rooms and pagination intact.
-  Future<void> _refreshLive(TvFeed source) async {
-    if (!_refreshingLive.add(source)) return;
-    final target = rail;
+  // A refresh can finish on a different tab. Only replace the list that
+  // initiated it, whether it is still visible or has since been saved.
+  Future<void> _refreshKeepingList(TvFeed source) async {
+    if (!_refreshing.add(source)) return;
+    final target = (rail, _activeTab);
+    final live = source.channel == Channel.live;
     final fresh = TvFeed(
-      Channel.live,
+      source.channel,
       source.tab,
       liveGroups: source.liveGroups,
       liveArea: source.liveArea,
       liveSort: source.liveSort,
     );
-    setState(() {});
+    _rebuild();
     try {
       await fresh.load();
       if (!mounted ||
+          (feed != source && _pages[target]?.feed != source) ||
+          !source.currentAccount ||
           !fresh.currentAccount ||
+          !fresh.currentSource ||
           !identical(fresh.recommender, Accounts.get(.recommend))) {
         return;
       }
-      if (fresh.error != null) {
-        if (feed == source) SmartDialog.showToast('直播刷新失败，已保留当前列表');
+      if (fresh.error != null || (!live && fresh.items.isEmpty)) {
+        if (feed == source) {
+          SmartDialog.showToast(
+            live ? '直播刷新失败，已保留当前列表' : '暂未获取新内容，已保留上次的推荐',
+          );
+        }
         return;
       }
+      if (!live) {
+        final previous = tvOlderRecommendations(
+          source.items,
+          fresh.items,
+          (e) => e.identity,
+        );
+        if (previous.isNotEmpty && Pref.savedRcmdTip) {
+          fresh.previousStart = fresh.items.length;
+        }
+        fresh.items.addAll(previous);
+      }
       if (feed == source) {
-        if (grid.hasClients && grid.offset != 0) grid.jumpTo(0);
-        grid.start = 0;
+        if (live &&
+            _renderedFeed == source &&
+            grid.hasClients &&
+            grid.offset != 0) {
+          grid.jumpTo(0);
+        }
+        grid.start = gridStart = 0;
         index = slide = 0;
         feed = fresh;
-      } else if (_railPages[target] case final saved?
-          when saved.feed == source) {
-        _railPages[target] = (
+      } else {
+        _pages[target] = (
           feed: fresh,
-          activeTab: saved.activeTab,
           index: 0,
           slide: 0,
           offset: 0.0,
@@ -834,8 +914,8 @@ class _TvHomeState extends State<TvHome> {
         );
       }
     } finally {
-      _refreshingLive.remove(source);
-      if (mounted && (feed == source || feed == fresh)) setState(() {});
+      _refreshing.remove(source);
+      if (mounted && (feed == source || feed == fresh)) _rebuild();
     }
   }
 
@@ -856,54 +936,17 @@ class _TvHomeState extends State<TvHome> {
       SmartDialog.showToast('已刷新当前页面');
       return;
     }
-    final source = feed;
-    if (channel == Channel.live &&
-        source.items.isNotEmpty &&
-        source.currentAccount &&
-        identical(source.recommender, Accounts.get(.recommend))) {
-      await _refreshLive(source);
-      return;
-    }
-    if (channel != Channel.home ||
-        tab != 0 ||
-        !Pref.enableSaveLastData ||
-        !source.currentAccount ||
-        source.items.isEmpty) {
-      _selectTab(tab, folder: source.folder);
-      return;
-    }
-    _setOpening(true);
-    final latest = TvFeed(channel, tab);
-    try {
-      await latest.load();
-      if (!mounted ||
-          feed != source ||
-          !source.currentAccount ||
-          !latest.currentAccount) {
-        return;
-      }
-      if (latest.items.isEmpty) {
-        SmartDialog.showToast('暂未获取新内容，已保留上次的推荐');
-        return;
-      }
-      final previous = tvOlderRecommendations(
-        source.items,
-        latest.items,
-        (e) => e.identity,
-      );
-      if (previous.isNotEmpty && Pref.savedRcmdTip) {
-        latest.previousStart = latest.items.length;
-      }
-      latest.items.addAll(previous);
-      grid.start = 0;
-      setState(() {
-        feed = latest;
-        index = slide = 0;
-        gridStart = 0;
-        if (area != _Area.rail) area = _Area.content;
-      });
-    } finally {
-      if (mounted) _setOpening(false);
+    final keep =
+        channel == Channel.live ||
+        channel == Channel.home && tab == 0 && Pref.enableSaveLastData;
+    if (keep &&
+        feed.items.isNotEmpty &&
+        feed.currentAccount &&
+        feed.currentSource &&
+        identical(feed.recommender, Accounts.get(.recommend))) {
+      await _refreshKeepingList(feed);
+    } else {
+      _selectTab(tab, folder: feed.folder);
     }
   }
 
@@ -944,7 +987,7 @@ class _TvHomeState extends State<TvHome> {
     keyword = '';
     filters = const TvSearchFilters();
     searchPos = TvSearchPosition();
-    _railPages.removeWhere((_, page) => page.feed.channel == Channel.search);
+    _pages.removeWhere((_, page) => page.feed.channel == Channel.search);
     if (search) {
       area = _Area.content;
       _selectTab(1);
@@ -1541,6 +1584,8 @@ class _TvHomeState extends State<TvHome> {
 
   @override
   Widget build(BuildContext context) {
+    // Multiple D-pad events can arrive before the new grid is laid out.
+    _renderedFeed = feed;
     return Remote(
       onKey: _key,
       onMenuHold: _menuHold,
@@ -1708,8 +1753,7 @@ class _TvHomeState extends State<TvHome> {
                                     }
                                     return;
                                   }
-                                  area = _Area.content;
-                                  _showPage(i);
+                                  _activateTab(i);
                                 },
                               ),
                             ),
@@ -1776,7 +1820,7 @@ class _TvHomeState extends State<TvHome> {
                 ),
               ),
             ),
-          if (_refreshingLive.contains(feed) ||
+          if (_refreshing.contains(feed) ||
               feed.busy && feed.items.isNotEmpty ||
               opening && ModalRoute.of(context)!.isCurrent)
             SizedBox.square(

@@ -35,6 +35,9 @@ import 'package:path/path.dart' as path;
 void main() {
   TestWidgetsFlutterBinding.ensureInitialized();
   Completer<void>? liveGate;
+  Completer<void>? hotGate;
+  Completer<void>? recommendationGate;
+  final hotPages = <int>[];
   late Directory scratch;
   final calls = <String>[];
   String title(int i) => '第 $i 项 在遥控器上查看较长的推荐标题以及作者和发布日期';
@@ -66,6 +69,15 @@ void main() {
           if (options.path == Api.liveFeedIndex && liveGate != null) {
             await liveGate!.future;
           }
+          if (options.path == Api.recommendListWeb &&
+              recommendationGate != null) {
+            await recommendationGate!.future;
+          }
+          final page = options.queryParameters['pn'] ?? 1;
+          if (options.path == Api.hotList) {
+            hotPages.add(page as int);
+            if (hotGate != null) await hotGate!.future;
+          }
           if (options.path == Api.mediaList) {
             queries.add(options.queryParameters);
           }
@@ -86,6 +98,25 @@ void main() {
                           'uname': 'host-$i',
                         },
                       },
+                    },
+                ],
+              },
+            },
+            Api.hotList => {
+              'code': 0,
+              'data': {
+                'list': [
+                  for (int i = (page - 1) * 24 + 1; i <= page * 24; i++)
+                    {
+                      'aid': 3000 + i,
+                      'bvid': IdUtils.av2bv(3000 + i),
+                      'cid': 300 + i,
+                      'duration': 120,
+                      'title': '热门-$i',
+                      'pic': '',
+                      'owner': {'name': author(i), 'mid': 100 + i, 'face': ''},
+                      'pubdate': 1670000000,
+                      'stat': {'view': 180000, 'like': 6000, 'danmaku': 12},
                     },
                 ],
               },
@@ -817,6 +848,201 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  group('top tabs', () {
+    const left = LogicalKeyboardKey.arrowLeft;
+    const right = LogicalKeyboardKey.arrowRight;
+    const down = LogicalKeyboardKey.arrowDown;
+    const up = LogicalKeyboardKey.arrowUp;
+    const ok = LogicalKeyboardKey.enter;
+    const menu = LogicalKeyboardKey.contextMenu;
+    const back = LogicalKeyboardKey.escape;
+
+    Future<void> start(
+      WidgetTester tester, [
+      Map<String, dynamic>? prefs,
+    ]) async {
+      final settings = {'tv.start': Channel.home.index, ...?prefs};
+      final box = GStorage.setting;
+      final original = {
+        for (final k in settings.keys)
+          if (box.containsKey(k)) k: box.get(k),
+      };
+      addTearDown(() async {
+        for (final gate in [hotGate, recommendationGate]) {
+          if (gate != null && !gate.isCompleted) gate.complete();
+        }
+        hotGate = recommendationGate = null;
+        await box.deleteAll(
+          settings.keys.where((k) => !original.containsKey(k)),
+        );
+        await box.putAll(original);
+      });
+      await tester.runAsync(() => box.putAll(settings));
+      calls.clear();
+      hotPages.clear();
+      await mount(tester, const TvHome());
+    }
+
+    Future<void> keys(
+      WidgetTester tester,
+      List<LogicalKeyboardKey> events,
+    ) async {
+      for (final key in events) {
+        await press(tester, key);
+      }
+    }
+
+    int recommendations() =>
+        calls.where((v) => v == Api.recommendListWeb).length;
+    double offset(WidgetTester tester) => tester
+        .widget<CustomScrollView>(find.byType(CustomScrollView))
+        .controller!
+        .offset;
+
+    testWidgets(
+      'round trips keep the featured slide and only explicit actions refresh',
+      (tester) async {
+        await start(tester);
+        await keys(tester, [right, up, right]);
+        expect(find.text('热门-1'), findsOneWidget);
+        await keys(tester, [left, right, left, down]);
+        expect(find.text(title(2)), findsOneWidget);
+        expect(recommendations(), 1);
+        expect(hotPages, [1]);
+
+        await keys(tester, [up, right, ok]);
+        expect(hotPages, [1, 1]);
+        await keys(tester, [up, left, menu]);
+        expect(recommendations(), 2);
+        expect(find.text(title(1)), findsOneWidget);
+        await keys(tester, [right, left]);
+        expect(hotPages, [1, 1]);
+        expect(recommendations(), 2);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'page two and scroll position survive both tab and rail changes',
+      (tester) async {
+        await start(tester);
+        await keys(tester, [
+          up,
+          right,
+          down,
+          down,
+          down,
+          down,
+          down,
+          down,
+          down,
+        ]);
+        expect(hotPages, [1, 2]);
+        final at = offset(tester);
+        expect(at, greaterThan(0));
+        await keys(tester, [back, left, right]);
+        expect(offset(tester), at);
+        await keys(tester, [back, down, down, down, ok, left, up, up, up, ok]);
+        expect(offset(tester), at);
+        await press(tester, down);
+        expect(offset(tester), greaterThan(at));
+        expect(hotPages, [1, 2]);
+        expect(recommendations(), 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'a pending first load is shared and cannot overwrite another tab',
+      (tester) async {
+        await start(tester);
+        final gate = hotGate = Completer<void>();
+        await press(tester, up);
+        for (final key in [right, left, right, menu, left]) {
+          await tester.sendKeyEvent(key);
+          await tester.pump(const Duration(milliseconds: 250));
+          await tester.pump();
+        }
+        expect(hotPages, [1]);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text(title(1)), findsOneWidget);
+        await press(tester, right);
+        expect(find.text('热门-1'), findsOneWidget);
+        expect(hotPages, [1]);
+        expect(recommendations(), 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'a refresh that finishes in the background only replaces its own tab',
+      (tester) async {
+        await start(tester, {SettingBoxKey.enableSaveLastData: true});
+        await keys(tester, [right, up]);
+        expect(find.text(title(2)), findsOneWidget);
+        final gate = recommendationGate = Completer<void>();
+        for (final key in [menu, menu, right]) {
+          await tester.sendKeyEvent(key);
+          await tester.pump(const Duration(milliseconds: 200));
+          await tester.pump();
+        }
+        expect(recommendations(), 2);
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('热门-1'), findsOneWidget);
+        await press(tester, left);
+        expect(find.text(title(1)), findsOneWidget);
+        expect(recommendations(), 2);
+        expect(hotPages, [1]);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'custom tabs with focus switching off load on entry, not highlight',
+      (tester) async {
+        await start(tester, {
+          'tv.start': Channel.custom.index,
+          'tv.custom': true,
+          'tv.pages': [0, 1],
+          'tv.followFocus': false,
+        });
+        await keys(tester, [up, right]);
+        expect(hotPages, isEmpty);
+        await keys(tester, [ok, up, left, down, up, right, ok]);
+        expect(find.text('热门-1'), findsOneWidget);
+        expect(recommendations(), 1);
+        expect(hotPages, [1]);
+        await keys(tester, [up, left, menu]);
+        expect(recommendations(), 2);
+        expect(hotPages, [1]);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'tapping a different tab resumes, tapping the active one refreshes',
+      (tester) async {
+        await start(tester);
+        Future<void> tap(String label) async {
+          await tester.tap(find.text(label).first);
+          await tester.pumpAndSettle();
+        }
+
+        await tap('热门');
+        await tap('推荐');
+        expect(find.text(title(1)), findsOneWidget);
+        await tap('热门');
+        expect(hotPages, [1]);
+        await tap('热门');
+        expect(hotPages, [1, 1]);
+        expect(recommendations(), 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+  });
 
   testWidgets(
     'returning to live restores the grid until OK on live or menu refreshes it',

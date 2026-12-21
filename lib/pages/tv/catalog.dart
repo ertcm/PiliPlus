@@ -407,6 +407,8 @@ RcmdSource get tvRecommendationSource =>
 class TvFeed {
   int? previousStart;
   late final _source = tvRecommendationSource;
+  bool get currentSource =>
+      channel != Channel.home || tab != 0 || _source == tvRecommendationSource;
   static final _dismissed = <int, Set<String>>{};
   final recommender = Accounts.get(.recommend);
   Set<String> get dismissed =>
