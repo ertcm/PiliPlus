@@ -5,17 +5,28 @@ param(
 try {
     $versionName = $null
 
-    $versionCode = [int](git rev-list --count HEAD).Trim()
+    $android = $Arg -eq 'android'
+    if (!$android) { $versionCode = [int](git rev-list --count HEAD).Trim() }
 
     $commitHash = (git rev-parse HEAD).Trim()
 
     $updatedContent = foreach ($line in (Get-Content -Path 'pubspec.yaml' -Encoding UTF8)) {
         if ($line -match '^\s*version:\s*([\d\.]+)') {
             $versionName = $matches[1]
-            if ($Arg -eq 'android') {
-                $versionName += '-' + $commitHash.Substring(0, 9)
+            if ($android) {
+                # Keep the Dart metadata in sync with android/app/build.gradle.kts.
+                if ($line -notmatch '^version:\s*(\d+)\.(\d+)\.(\d+)\s*$') {
+                    throw 'Expected a major.minor.patch TV release version'
+                }
+                $major, $minor, $patch = [int]$matches[1], [int]$matches[2], [int]$matches[3]
+                if ($major -lt 1 -or $major -gt 209 -or $minor -gt 99 -or $patch -gt 99999) {
+                    throw 'TV version out of range'
+                }
+                $versionCode = $major * 10000000 + $minor * 100000 + $patch
+                $line
+            } else {
+                "version: $versionName+$versionCode"
             }
-            "version: $versionName+$versionCode"
         }
         else {
             $line
@@ -26,7 +37,9 @@ try {
         throw 'version not found'
     }
 
-    $updatedContent | Set-Content -Path 'pubspec.yaml' -Encoding UTF8
+    if (!$android) {
+        $updatedContent | Set-Content -Path 'pubspec.yaml' -Encoding UTF8
+    }
 
     $buildTime = [int]([DateTimeOffset]::Now.ToUnixTimeSeconds())
 
@@ -39,7 +52,10 @@ try {
 
     $data | ConvertTo-Json -Compress | Out-File 'pili_release.json' -Encoding UTF8
 
-    Add-Content -Path $env:GITHUB_ENV -Value "version=$versionName+$versionCode"
+    if ($env:GITHUB_ENV) {
+        $displayVersion = if ($android) { $versionName } else { "$versionName+$versionCode" }
+        Add-Content -Path $env:GITHUB_ENV -Value "version=$displayVersion"
+    }
 }
 catch {
     Write-Error "Prebuild Error: $($_.Exception.Message)"

@@ -100,15 +100,19 @@ List<Uri> tvDownloadUrls(
   required bool official,
 }) {
   final file = release.apk.pathSegments.lastOrNull;
-  final asset =
-      official &&
-          file == 'PiliPlus-TV-${release.name}-${release.code}.apk' &&
-          RegExp(r'^\d+\.\d+\.\d+$').hasMatch(release.name)
-      ? Uri.https(
+  Uri? asset;
+  if (official && RegExp(r'^\d+\.\d+\.\d+$').hasMatch(release.name)) {
+    // Archived manifests used a build suffix in both the tag and filename.
+    for (final tag in [release.name, '${release.name}-${release.code}']) {
+      if (file == 'PiliPlus-TV-$tag.apk') {
+        asset = Uri.https(
           'github.com',
-          '/ertcm/PiliPlus/releases/download/tv-v${release.name}-${release.code}/$file',
-        )
-      : null;
+          '/ertcm/PiliPlus/releases/download/tv-v$tag/$file',
+        );
+        break;
+      }
+    }
+  }
   final base = Uri.tryParse(mirror.trim());
   final custom =
       tvSecureUpdate(base) &&

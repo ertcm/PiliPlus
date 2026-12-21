@@ -2,7 +2,9 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
-本指南对应电视版 `2.2.1+17`，实测范围与已知限制见[测试记录](TV_AUDIT.md)。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
+电视版从 `2.3.0` 起使用三段版本号。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
+
+2.3.0 合入本地会员功能。普通账号可选择片源列出的全部画质，也能看到粉蓝渐变弹幕，并在「发送弹幕 → 颜色」选择「会员渐变」。标为「待解锁」的档位在选中时请求，服务端未返回目标画质时继续原画质播放。会员专享剧集仍可能只提供试看，发送结果也由服务端决定。
 
 首页推荐和 UP 主投稿显示可确认的「充电专属」标识。空间搜索修复加载失败，并补齐搜索结果的充电标识。自发的顶部和底部弹幕按「固定弹幕转滚动」设置处理满轨情况。默认每天首次启动时检查更新，发现新版后可选择下载。可在「其它设置 → 自动检查更新」关闭，手动检查不受影响。项目二维码与说明并排显示。按原版的 [设置分类](lib/models/common/setting_type.dart) 和播放器菜单命名。参见[上游功能逐项对照](PILIPLUS_PARITY.md)和 [blbl-up 设置与功能对照](BLBL_UP_AUDIT.md)，含电视入口、使用限制及待适配清单。
 
@@ -11,7 +13,7 @@
 支持 Android 7.0 及以上版本。将 APK 复制到电视或盒子安装，也可以用已连接设备的 ADB 安装。
 
 ```powershell
-adb install -r PiliPlus-TV-2.2.1-16.apk
+adb install -r PiliPlus-TV-2.3.0.apk
 adb shell am start -n com.example.piliplus.tv/com.example.piliplus.MainActivity
 ```
 
@@ -195,7 +197,7 @@ ExoPlayer 播放点播视频遇到解码失败时，会尝试从当前进度重�
 - 「其它设置 → 检查更新」可选择本地 APK，也可设置 HTTPS 电视版更新清单。默认读取 [android-tv 分支的更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。旧版首次升级可从 [电视版 Release](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-10) 下载 APK，或在旧版更新地址中填写该清单链接。自定义源可通过「更新地址 → 恢复默认地址」切回。本仓库的二维码、浏览器入口和复制链接位于「其它设置 → 项目地址」。应用在安装前校验包名、版本、最低系统要求和签名，网络下载另外核对 SHA-256，校验通过后由 Android 确认安装。
 - 「检查更新 → 下载源」默认自动切换，优先从 GitHub Releases 下载，失败后尝试清单中的 APK 地址和可选的 HTTPS `mirrors` 列表。也可指定清单原始地址、GitHub Releases 或自己的 HTTPS 镜像目录。镜像目录需提供同名同内容的 APK。
 - 更新页显示下载来源、进度、速度和预计剩余时间。下载中按返回或选「后台下载」可继续使用应用。允许通知后可从通知栏查看进度和完成提示，也可回到「检查更新」。选择「暂停并保留进度」后可在「检查更新」中续传或删除任务。网络故障会自动重试三次。服务器不支持断点续传或缓存被清理后会重新下载。校验通过后会显示安装包路径并在前台尝试打开系统安装器。可用「安装（选择安装器）」手动选择，或稍后通过「检查已下载的安装包」重试。自动检查不会静默安装。
-- 更新清单示例见 [tv.json](docs/tv/tv.example.json)。自行部署时将示例另存为 tv.json，和同目录的 APK 放在自己的 HTTPS 站点，更新地址填写清单的完整链接。新版本需增加 versionCode、保持签名一致并重新计算文件摘要。
+- 更新清单示例见 [tv.json](docs/tv/tv.example.json)。自行部署时将示例另存为 tv.json，和同目录的 APK 放在自己的 HTTPS 站点，更新地址填写清单的完整链接。发布时使用实际安装包的版本、大小和 SHA-256，并保持签名一致。
 
 ## 主题与布局
 
@@ -274,9 +276,14 @@ $env:FLUTTER_ROOT = Split-Path (Split-Path (Get-Command flutter).Source)
 pwsh -File lib/scripts/patch.ps1 android
 dart analyze lib test tool third_party/canvas_danmaku/lib
 flutter test --no-pub test/tv_remote_test.dart test/tv_comments_test.dart test/tv_segments_test.dart test/tv_timeline_test.dart
-flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 --dart-define=pili.name=2.2.1 --dart-define=pili.code=16
+pwsh -File lib/scripts/build.ps1 android
+flutter build apk --release --no-pub --target-platform android-arm,android-arm64,android-x64 --dart-define-from-file=pili_release.json
 ```
 
 Windows 上准备好依赖后，运行 `pwsh -File tool/run_tv_remote_tests.ps1` 验证遥控器与轻量组件。运行 `pwsh -File tool/run_tv_remote_tests.ps1 -Full` 在隔离副本中执行全部 Flutter 测试，跳过测试机不需要的 Windows 原生库编译。Android 原生代码另行编译和测试，见[测试记录](TV_AUDIT.md)。默认构建产物位于 `build/app/outputs/flutter-apk/app-release.apk`。用 `pwsh -File tool/verify_tv_apk.ps1 -Apk build/app/outputs/flutter-apk/app-release.apk` 核对通用包。脚本使用 `ANDROID_HOME` 或 `ANDROID_SDK_ROOT` 下的 build-tools，也可通过 `-BuildTools` 传入实际目录。加 `-PreviousApk` 和上一版文件路径可以核对签名。准备好本次发布的更新清单之后，加 `-Feed tv.json` 校验本地元数据，脚本不会联网或写入清单。
 
 没有配置 `android/key.properties` 时工程会使用本机调试密钥签名。若要分发更新，应保留同一签名并增加版本号。
+
+### 发布版本
+
+在 `pubspec.yaml` 的 `version` 字段填写三段版本号。修复版从 2.3.0 递增到 2.3.1，下一次功能更新可用 2.4.0。GitHub 标签采用 `tv-v2.3.0`，通用包命名为 `PiliPlus-TV-2.3.0.apk`。Android 内部的 `versionCode` 由构建脚本自动计算，计算方式为主版本号 × 10000000 加次版本号 × 100000 再加修订号。2.3.0 对应 20300000，高于此前发布的 20261223。更新清单保留该数字，旧版也可以检查升级。

@@ -279,7 +279,7 @@ Future<TvVerifiedApk> _online({
           if (task.existsSync()) await task.delete();
         } catch (_) {}
         return (
-          version: '${s["version"]}+${s["code"]}',
+          version: s['version'] as String,
           path: s['path'] as String,
           sha: s['sha256'] as String,
         );
@@ -334,7 +334,7 @@ Future<void> tvUpdate(
           ? '在线检查    GitHub · android-tv'
           : '在线检查    自定义源',
       if (offset > 0)
-        5: '继续下载    +${saved!.code} · ${(offset / 1048576).toStringAsFixed(1)} MB 已保存',
+        5: '继续下载    ${saved!.name} · ${(offset / 1048576).toStringAsFixed(1)} MB 已保存',
       if (hasFile) 3: '检查已下载的安装包',
       6: '下载源    ${tvDownloadModes[_mode]}',
       1: '选择本地 APK',
@@ -352,7 +352,7 @@ Future<void> tvUpdate(
     } else {
       final choice = await chooseTv(
         ctx,
-        '检查更新    ${app.version}+$current',
+        '检查更新    ${app.version}',
         options.values.toList(),
       );
       if (!ctx.mounted || choice == null) return;
@@ -435,7 +435,7 @@ Future<void> tvUpdate(
           ).timeout(const Duration(seconds: 35));
       if (!ctx.mounted) return;
       if (info.code <= current) {
-        SmartDialog.showToast('当前已是最新版本    ${app.version}+$current');
+        SmartDialog.showToast('当前已是最新版本    ${app.version}');
         return;
       }
     } else if (i == 1) {
@@ -458,7 +458,7 @@ Future<void> tvUpdate(
         );
         if (info.matchesPackage(details)) {
           ready = (
-            version: '${details!["version"]}+${info.code}',
+            version: details!['version'] as String,
             path: finalFile.path,
             sha: info.sha,
           );
@@ -493,10 +493,12 @@ Future<void> tvUpdate(
       barrierDismissible: false,
       builder: (_) => TvUpdatePage(
         title: active
-            ? '正在更新    +${state['code']}'
+            ? (saved != null && state['code'] == saved.code
+                  ? '正在更新    ${saved.name}'
+                  : '正在更新')
             : release == null
             ? '检查安装包'
-            : '发现新版本    ${release.name}+${release.code}',
+            : '发现新版本    ${release.name}',
         notes: release == null
             ? ''
             : '${release.notes}\n\n下载来源    ${urls.first.host}${urls.length > 1 ? '    ·    失败自动切换' : ''}\n校验通过后自动打开系统安装器。',
@@ -595,7 +597,7 @@ Future<TvVerifiedApk> _localPackage(
     if (details == null) throw const FormatException('无法检查安装包');
     if (staged != null) await staged.rename(target.path);
     return (
-      version: '${details["version"]}+${details["code"]}',
+      version: details['version'] as String,
       path: target.path,
       sha: details['sha256'] as String,
     );

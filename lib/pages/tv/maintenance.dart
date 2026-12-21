@@ -274,7 +274,7 @@ Future<void> tvLogs(BuildContext ctx) => tvGuard(() async {
           : const <String>[];
       final exo = tvUsesExo;
       body = [
-        'PiliPlus TV ${app.version}+${app.buildNumber}',
+        'PiliPlus TV ${app.version}',
         '${info.manufacturer}  ${info.model}   Android ${info.version.release} (API ${info.version.sdkInt})',
         '主板  ${info.board}   硬件平台  ${info.hardware}',
         'ABI  ${info.supportedAbis.join(" / ")}',
@@ -433,6 +433,6 @@ Future<void> tvDevice(BuildContext ctx) => tvGuard(() async {
   await readOnTv(
     ctx,
     '设备信息',
-    'PiliPlus TV    ${app.version}+${app.buildNumber}\n${info.manufacturer}  ${info.model}\nAndroid ${info.version.release}    API ${info.version.sdkInt}\n主板    ${info.board}   ·   ${info.hardware}\n处理器    ${info.supportedAbis.join(" / ")}\n内存    ${info.physicalRamSize} MB\n屏幕    ${size.width.round()} × ${size.height.round()}\n默认内核    ${tvMpv.engineLabel}\n\n电视版项目    $tvProjectUrl\n上游    github.com/bggRGjQaUbCoE/PiliPlus',
+    'PiliPlus TV    ${app.version}\n${info.manufacturer}  ${info.model}\nAndroid ${info.version.release}    API ${info.version.sdkInt}\n主板    ${info.board}   ·   ${info.hardware}\n处理器    ${info.supportedAbis.join(" / ")}\n内存    ${info.physicalRamSize} MB\n屏幕    ${size.width.round()} × ${size.height.round()}\n默认内核    ${tvMpv.engineLabel}\n\n电视版项目    $tvProjectUrl\n上游    github.com/bggRGjQaUbCoE/PiliPlus',
   );
 });

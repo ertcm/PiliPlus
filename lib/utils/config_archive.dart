@@ -183,8 +183,8 @@ abstract final class ConfigArchive {
     if (packageCode != null && packageCode > BuildConfig.versionCode) {
       final versionName = meta['versionName'];
       warnings.writeln(
-        '此数据包来自更新版本（v$versionName，构建号 $packageCode），'
-        '当前应用较旧（v${BuildConfig.versionName}，构建号 ${BuildConfig.versionCode}），'
+        '此数据包来自更新版本（v$versionName），'
+        '当前应用较旧（v${BuildConfig.versionName}），'
         '部分数据可能无法正确还原',
       );
     }

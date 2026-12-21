@@ -30,7 +30,7 @@ abstract final class TvNetworkLog {
 
   static void install(Dio dio, {required bool http2, required bool proxy}) {
     _config =
-        'v=${BuildConfig.versionName}+${BuildConfig.versionCode} '
+        'v=${BuildConfig.versionName} '
         'http2Enabled=$http2 ipv4Only=${tvActiveNetwork.ipv4} '
         'appProxy=$proxy build=ipv4-tls-fix';
     // Observe each individual attempt, before retry and cookie handling.

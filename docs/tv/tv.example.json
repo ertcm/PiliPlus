@@ -1,8 +1,8 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 9,
-  "versionName": "2.2.1",
-  "apk": "PiliPlus-TV-2.2.1.apk",
+  "versionCode": 20300000,
+  "versionName": "2.3.0",
+  "apk": "PiliPlus-TV-2.3.0.apk",
   "sha256": "6c1f530a7b809dbe0733aaa6238da8c276dd0b811aac708c4e417bac39b60901",
-  "notes": "新增递增加速、在线人数常驻、标题栏快捷关注、ExoPlayer、固定搜索栏目和设备解码能力检测。"
+  "notes": "本地会员功能上线，支持全画质选择和粉蓝渐变弹幕。"
 }

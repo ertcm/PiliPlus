@@ -17,6 +17,18 @@ if (!isBuiltInKotlinEnabled) {
     apply(plugin = "org.jetbrains.kotlin.android")
 }
 
+// The published name is the three-part version in pubspec.yaml. Android
+// still needs a strictly increasing code above the legacy build 20261223.
+val tvVersionName = providers.fileContents(
+    rootProject.layout.projectDirectory.file("../pubspec.yaml")
+).asText.get().lineSequence().first { it.startsWith("version:") }.substringAfter(':').trim()
+val tvVersionCode = tvVersionName.split('.').map { it.toInt() }.let { parts ->
+    require(parts.size == 3 && parts[0] in 1..209 && parts[1] in 0..99 && parts[2] in 0..99999) {
+        "Expected a major.minor.patch TV release version"
+    }
+    parts[0] * 10_000_000 + parts[1] * 100_000 + parts[2]
+}
+
 android {
     namespace = "com.example.piliplus"
     compileSdk = 37
@@ -31,8 +43,8 @@ android {
         applicationId = "com.example.piliplus.tv"
         minSdk = flutter.minSdkVersion
         targetSdk = 37
-        versionCode = flutter.versionCode
-        versionName = flutter.versionName
+        versionCode = tvVersionCode
+        versionName = tvVersionName
     }
 
     packagingOptions.jniLibs.useLegacyPackaging = true
@@ -86,7 +98,7 @@ android {
     applicationVariants.all {
         val variant = this
         variant.outputs.forEach { output ->
-            (output as ApkVariantOutputImpl).versionCodeOverride = flutter.versionCode
+            (output as ApkVariantOutputImpl).versionCodeOverride = tvVersionCode
         }
     }
 }

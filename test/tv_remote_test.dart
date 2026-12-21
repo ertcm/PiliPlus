@@ -81,6 +81,50 @@ void main() {
       await tester.pump();
     },
   );
+  test('TV releases use the version name alone and keep the Android code for verification', () {
+    const asset =
+        'https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.0/PiliPlus-TV-2.3.0.apk';
+    final release = TvRelease.from(
+      {
+        'package': 'tv',
+        'versionName': '2.3.0',
+        'versionCode': 20300000,
+        'apk': 'https://raw.example/PiliPlus-TV-2.3.0.apk',
+        'mirrors': [asset],
+        'sha256': 'a' * 64,
+      },
+      Uri.parse(tvGithubFeed),
+      'tv',
+    );
+    expect(release.name, '2.3.0');
+    expect(release.code, greaterThan(20261223));
+    expect(
+      release.matchesPackage({'code': 20300000, 'sha256': 'a' * 64}),
+      isTrue,
+    );
+    expect(
+      release.matchesPackage({'code': 20261223, 'sha256': 'a' * 64}),
+      isFalse,
+    );
+    expect(tvDownloadUrls(release, 0, '', official: true), [
+      Uri.parse(asset),
+      release.apk,
+    ]);
+    expect(tvDownloadUrls(release, 2, '', official: true), [Uri.parse(asset)]);
+    expect(tvDownloadUrls(release, 2, '', official: false), [release.apk]);
+  });
+
+  test('a mismatched file cannot produce a GitHub release URL', () {
+    final release = TvRelease(
+      '2.3.1',
+      20300001,
+      Uri.parse('https://raw.example/PiliPlus-TV-2.3.0.apk'),
+      'b' * 64,
+      '',
+    );
+    expect(tvDownloadUrls(release, 2, '', official: true), [release.apk]);
+  });
+
   test('only official feeds derive Releases URLs and modes respect selection', () {
     final release = TvRelease.from(
       {

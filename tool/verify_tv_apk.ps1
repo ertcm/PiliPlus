@@ -90,4 +90,4 @@ if ($Feed) {
         throw 'Update metadata does not match the APK.'
     }
 }
-[pscustomobject]@{ Apk = $file.Name; Version = "$version+$code"; Bytes = $file.Length; SHA256 = $hash }
+[pscustomobject]@{ Apk = $file.Name; Version = $version; VersionCode = [int]$code; Bytes = $file.Length; SHA256 = $hash }
