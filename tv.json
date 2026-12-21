@@ -1,9 +1,12 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 20261223,
-  "size": 74884859,
-  "versionName": "2.2.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/a61934422c786748ed342cb0864e2826cb826c66/PiliPlus-TV-2.2.1-20261223.apk",
-  "sha256": "97d2fb4e52099177c66ca17b687da98bd19177edc4e9ff03dac4545137f2979a",
-  "notes": "已登录非会员可选择片源列出的全部画质，包括 4K、HDR、1080P+ 等，游客支持 1080P。非会员也能显示粉蓝渐变弹幕，并可在发送时选择「会员渐变」。可播档位和发送结果以服务端返回为准，未取得目标画质时保留当前播放。"
+  "versionCode": 20300000,
+  "size": 74883531,
+  "versionName": "2.3.0",
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/48ddbdb1aa79c3f4a64222351825fef7e15a1e30/PiliPlus-TV-2.3.0.apk",
+  "sha256": "083ea19bb04bf0769d50b0dcae7561efc0ee33e0318978040bd38f5020d62a28",
+  "notes": "2.3.0 新增本地会员功能。非会员可选择片源列出的全部画质，包括 4K、HDR、1080P+ 等。游客可请求 1080P。非会员也能观看粉蓝渐变弹幕，发送时可选择「会员渐变」。实际播放和发送以服务端返回为准。",
+  "mirrors": [
+    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.0/PiliPlus-TV-2.3.0.apk"
+  ]
 }
