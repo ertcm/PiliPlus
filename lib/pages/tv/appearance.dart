@@ -49,26 +49,6 @@ extension _Appearance on _TvHomeState {
       value: Pref.dynamicColor ? '动态取色' : _chosenColor,
       action: _chooseColor,
     ),
-    (
-      label: '首页精选大图',
-      value: GStorage.setting.get('tvShowcase', defaultValue: true) == true
-          ? '已开启'
-          : '已关闭',
-      action: () {
-        GStorage.setting.put(
-          'tvShowcase',
-          GStorage.setting.get('tvShowcase', defaultValue: true) != true,
-        );
-        _refreshOptions();
-      },
-    ),
-    _choice(
-      '视频网格',
-      density,
-      [3, 4, 5],
-      (n) => '每行 $n 个',
-      (n) => GStorage.setting.put('tvColumns', n),
-    ),
     _choice(
       '主题模式',
       TvLook.mode,
@@ -97,6 +77,19 @@ extension _Appearance on _TvHomeState {
       (v) => ['流畅', '标准', '高清'][v],
       (v) => _look('tv.images', v),
     ),
+    _switch(
+      '全屏显示',
+      tvPref('tv.full', true),
+      'tv.full',
+      onChanged: (v) {
+        if (v) {
+          hideSystemBar();
+        } else {
+          showSystemBar();
+        }
+      },
+    ),
+    _flag('避开屏幕缺口', 'tv.safe'),
   ];
 }
 

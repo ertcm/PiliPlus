@@ -5,7 +5,7 @@ extension _RoomTools on TvPlayerState {
     final room = live;
     if (room == null || panelOpen || !mounted) return;
     if (!room.showSuperChat) {
-      SmartDialog.showToast('请在「弹幕设置」中开启醒目留言，再重新进入直播间');
+      SmartDialog.showToast('请在「直播设置」中开启醒目留言，再重新进入直播间');
       return;
     }
     _hide();

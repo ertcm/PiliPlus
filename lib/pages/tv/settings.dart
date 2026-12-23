@@ -62,12 +62,12 @@ extension _Settings on _TvHomeState {
       ('消息', () => _jump(Channel.mine, 6)),
       for (final section in const [
         TvSettingSection.player,
+        TvSettingSection.controls,
         TvSettingSection.video,
         TvSettingSection.danmaku,
         TvSettingSection.subtitle,
         TvSettingSection.sponsor,
-        TvSettingSection.reply,
-        TvSettingSection.dynamics,
+        TvSettingSection.interaction,
         TvSettingSection.privacy,
       ])
         (section.title, () => _jump(Channel.settings, section.index)),
@@ -155,18 +155,6 @@ extension _Settings on _TvHomeState {
         const [true, false],
         (native) => native ? 'Android 原生' : 'Canvas 兼容',
         (v) => GStorage.setting.put('tv.nativeDanmaku', v),
-      ),
-      _switch(
-        '直播弹幕',
-        Pref.enableShowLiveDanmaku,
-        SettingBoxKey.enableShowLiveDanmaku,
-      ),
-      _choice(
-        'SuperChat (醒目留言) 显示类型',
-        Pref.superChatType,
-        SuperChatType.values,
-        (v) => v.label,
-        (v) => GStorage.setting.put(SettingBoxKey.superChatType, v.index),
       ),
       _choice<double>(
         '显示区域',
@@ -448,40 +436,22 @@ extension _Settings on _TvHomeState {
 
   List<_Option> get _settings => switch (_section) {
     null => _personalOptions,
+    .general => _generalOptions,
+    .layout => _layoutOptions,
+    .style => _appearance,
+    .remote => _remoteOptions,
     .player => _playerOptions,
+    .controls => _controlOptions,
     .video => _videoOptions,
     .danmaku => _danmakuOptions,
     .subtitle => _subtitleOptions,
     .sponsor => _sponsorOptions,
-    .reply => _replyOptions,
-    .dynamics => [
-      _flag('关注 UP 主更新提示', 'tv.updates', true),
-      _keywordRule(zone: false, dynamics: true),
-      _switch(
-        'Live Photo',
-        Pref.enableLivePhoto,
-        SettingBoxKey.enableLivePhoto,
-      ),
-      _switch(
-        '发布/转发动态反诈',
-        Pref.enableCreateDynAntifraud,
-        SettingBoxKey.enableCreateDynAntifraud,
-      ),
-      _switch(
-        '屏蔽带货动态',
-        Pref.antiGoodsDyn,
-        SettingBoxKey.antiGoodsDyn,
-        onChanged: (v) => DynamicsDataModel.antiGoodsDyn = v,
-      ),
-    ],
-    .style => _appearance,
-    .privacy => _accountOptions,
-    .recommendation => _recommendOptions,
-    .layout => _layoutOptions,
-    .remote => _remoteOptions,
-    .network => _networkOptions,
     .live => _liveOptions,
-    .extra => _extraOptions,
+    .recommendation => _recommendOptions,
+    .interaction => _interactionOptions,
+    .privacy => _accountOptions,
+    .network => _networkOptions,
+    .system => _systemOptions,
   };
 
   List<_Option> get _accountOptions => [
@@ -521,7 +491,7 @@ extension _Settings on _TvHomeState {
     ),
   ];
 
-  List<_Option> get _replyOptions => [
+  List<_Option> get _interactionOptions => [
     _switch(
       '发评反诈',
       Pref.enableCommAntifraud,
@@ -549,29 +519,23 @@ extension _Settings on _TvHomeState {
       },
     ),
     _personalOption('评论记录', () => openTvReplies(context), value: '本机'),
-  ];
-
-  List<_Option> get _extraOptions => [
-    (label: '缓存管理', value: '目录与容量', action: () => tvStorage(context)),
-    (
-      label: '日志管理',
-      value: tvLogMenuValue,
-      action: () => tvLogs(context),
+    _flag('关注 UP 主更新提示', 'tv.updates', true),
+    _keywordRule(zone: false, dynamics: true),
+    _switch(
+      'Live Photo',
+      Pref.enableLivePhoto,
+      SettingBoxKey.enableLivePhoto,
     ),
-    (label: '导入 / 导出配置', value: '本机 / 文件', action: () => tvTransfer(context)),
-    (label: '设备信息', value: '版本与设备', action: () => tvDevice(context)),
-    (
-      label: '设备解码器',
-      value: 'Android MediaCodec',
-      action: () => tvDecoders(context),
+    _switch(
+      '发布/转发动态反诈',
+      Pref.enableCreateDynAntifraud,
+      SettingBoxKey.enableCreateDynAntifraud,
     ),
-    (label: '设备解码能力', value: '硬解与 HDR', action: () => tvCapabilities(context)),
-    _flag('自动检查更新', 'tv.autoUpdate', true),
-    (label: '检查更新', value: '在线 / 本地 APK', action: () => tvUpdate(context)),
-    (
-      label: '项目地址',
-      value: 'ertcm/PiliPlus · android-tv',
-      action: () => tvProject(context),
+    _switch(
+      '屏蔽带货动态',
+      Pref.antiGoodsDyn,
+      SettingBoxKey.antiGoodsDyn,
+      onChanged: (v) => DynamicsDataModel.antiGoodsDyn = v,
     ),
     _choice(
       '关注列表排序',
@@ -580,48 +544,35 @@ extension _Settings on _TvHomeState {
       (v) => v.title,
       (v) => GStorage.setting.put(SettingBoxKey.followOrderType, v.index),
     ),
-    _switch(
-      '搜索建议',
-      Pref.searchSuggestion,
-      SettingBoxKey.searchSuggestion,
-      onChanged: (_) => searchPos.invalidate(),
-    ),
-    _switch(
-      '搜索发现',
-      Pref.enableSearchRcmd,
-      SettingBoxKey.enableSearchRcmd,
-      onChanged: (_) => searchPos.invalidate(),
-    ),
-    _switch(
-      '记录搜索历史',
-      Pref.recordSearchHistory,
-      SettingBoxKey.recordSearchHistory,
-    ),
+  ];
+
+  List<_Option> get _systemOptions => [
+    (label: '检查更新', value: '在线 / 本地 APK', action: () => tvUpdate(context)),
+    _flag('自动检查更新', 'tv.autoUpdate', true),
+    (label: '设备信息', value: '版本与设备', action: () => tvDevice(context)),
     (
-      label: '清空搜索历史',
-      value: '${TvFeed.searchHistory.length} 条',
-      action: () async {
-        if (await chooseTv(context, '清空全部搜索历史？', ['取消', '清空']) == 1) {
-          await TvFeed.forgetSearch();
-          if (mounted) _refreshOptions();
-        }
-      },
+      label: '设备解码器',
+      value: 'Android MediaCodec',
+      action: () => tvDecoders(context),
     ),
+    (label: '设备解码能力', value: '硬解与 HDR', action: () => tvCapabilities(context)),
+    (label: '缓存管理', value: '目录与容量', action: () => tvStorage(context)),
     (
-      label: TvSettingSection.sponsor.title,
-      value: '查看',
-      action: () => _jump(Channel.settings, TvSettingSection.sponsor.index),
+      label: '日志管理',
+      value: tvLogMenuValue,
+      action: () => tvLogs(context),
     ),
-    _choice(
-      '番剧片头/片尾跳过类型',
-      Pref.pgcSkipType,
-      SkipType.values,
-      (it) => it.label,
-      (it) => GStorage.setting.put(SettingBoxKey.pgcSkipType, it.index),
+    (label: '导入 / 导出配置', value: '本机 / 文件', action: () => tvTransfer(context)),
+    (
+      label: '项目地址',
+      value: 'ertcm/PiliPlus · android-tv',
+      action: () => tvProject(context),
     ),
   ];
 
   List<_Option> get _playerOptions => [
+    _flag('自动续播', 'tv.resume', true),
+    _flag('播放设置应用到全局', 'tv.global'),
     _choice(
       '播放顺序',
       Pref.playRepeat,
@@ -644,62 +595,19 @@ extension _Settings on _TvHomeState {
         if (mounted) _refreshOptions();
       },
     ),
-    _choice(
-      '快进/快退时长',
-      Pref.fastForBackwardDuration,
-      [5, 10, 15, 30, 60],
-      (v) => '$v 秒',
-      (v) => GStorage.setting.put(SettingBoxKey.fastForBackwardDuration, v),
-    ),
-    _choice(
-      '底部进度条展示',
-      Pref.btmProgressBehavior,
-      BtmProgressBehavior.values,
-      (v) => v.label,
-      (v) => GStorage.setting.put(SettingBoxKey.btmProgressBehavior, v.index),
-    ),
-    _switch('显示高能进度条', Pref.showDmChart, SettingBoxKey.showDmChart),
-    _switch('滑动跳转预览视频缩略图', Pref.showSeekPreview, SettingBoxKey.showSeekPreview),
     _switch(
       '分P/合集：倒序播放从首集开始播放',
       Pref.reverseFromFirst,
       SettingBoxKey.reverseFromFirst,
     ),
+    _flag('番剧选集倒序', 'tv.pgcReverse'),
     _choice(
-      '超分辨率',
-      Pref.superResolutionType,
-      SuperResolutionType.values,
-      (v) => v.label,
-      (v) => GStorage.setting.put(SettingBoxKey.superResolutionType, v.index),
+      '番剧片头/片尾跳过类型',
+      Pref.pgcSkipType,
+      SkipType.values,
+      (it) => it.label,
+      (it) => GStorage.setting.put(SettingBoxKey.pgcSkipType, it.index),
     ),
-    _choice(
-      '音量均衡',
-      Pref.audioNormalization,
-      [
-        '0',
-        '1',
-        '2',
-        if (Pref.audioNormalization.length > 1) Pref.audioNormalization,
-      ],
-      AudioNormalization.getTitleFromConfig,
-      (v) => GStorage.setting.put(SettingBoxKey.audioNormalization, v),
-    ),
-    (
-      label: '自定义滤镜参数',
-      value: Pref.audioNormalization.length > 1
-          ? '已启用'
-          : 'dynaudnorm / loudnorm',
-      action: _filterAudio,
-    ),
-    if (Pref.audioNormalization == '2' ||
-        Pref.audioNormalization.startsWith('loudnorm='))
-      _choice(
-        '服务器无loudnorm配置时使用',
-        Pref.fallbackNormalization,
-        const ['0', '1'],
-        AudioNormalization.getTitleFromConfig,
-        (v) => GStorage.setting.put(SettingBoxKey.fallbackNormalization, v),
-      ),
   ];
 
   List<_Option> get _videoOptions {
@@ -743,7 +651,6 @@ extension _Settings on _TvHomeState {
           },
         ),
       if (tvUsesExo) _select('渲染视图', 'tv.render', tvRenderModes),
-      if (tvUsesExo) _select('音频平衡', 'tv.balance', tvBalanceLevels),
       _choice(
         '默认画质',
         VideoQuality.fromCode(Pref.defaultVideoQa),
@@ -760,18 +667,6 @@ extension _Settings on _TvHomeState {
         [0, for (final q in VideoQuality.values) q.code],
         (v) => v == 0 ? '跟随默认画质' : VideoQuality.fromCode(v).desc,
         (v) => GStorage.setting.put('tv.portraitQuality', v),
-      ),
-      _choice(
-        '默认音质',
-        AudioQuality.fromCode(Pref.defaultAudioQa),
-        AudioQuality.values,
-        (q) => q.desc,
-        (q) {
-          GStorage.setting.putAll({
-            SettingBoxKey.defaultAudioQa: q.code,
-            SettingBoxKey.defaultAudioQaCellular: q.code,
-          });
-        },
       ),
       _choice(
         '首选解码格式',
@@ -810,6 +705,54 @@ extension _Settings on _TvHomeState {
               SettingBoxKey.hardwareDecoding: hardware ? v : HwDecType.kHwdec,
             });
           },
+        ),
+      _choice(
+        '超分辨率',
+        Pref.superResolutionType,
+        SuperResolutionType.values,
+        (v) => v.label,
+        (v) => GStorage.setting.put(SettingBoxKey.superResolutionType, v.index),
+      ),
+      _choice(
+        '默认音质',
+        AudioQuality.fromCode(Pref.defaultAudioQa),
+        AudioQuality.values,
+        (q) => q.desc,
+        (q) {
+          GStorage.setting.putAll({
+            SettingBoxKey.defaultAudioQa: q.code,
+            SettingBoxKey.defaultAudioQaCellular: q.code,
+          });
+        },
+      ),
+      if (tvUsesExo) _select('音频平衡', 'tv.balance', tvBalanceLevels),
+      _choice(
+        '音量均衡',
+        Pref.audioNormalization,
+        [
+          '0',
+          '1',
+          '2',
+          if (Pref.audioNormalization.length > 1) Pref.audioNormalization,
+        ],
+        AudioNormalization.getTitleFromConfig,
+        (v) => GStorage.setting.put(SettingBoxKey.audioNormalization, v),
+      ),
+      (
+        label: '自定义滤镜参数',
+        value: Pref.audioNormalization.length > 1
+            ? '已启用'
+            : 'dynaudnorm / loudnorm',
+        action: _filterAudio,
+      ),
+      if (Pref.audioNormalization == '2' ||
+          Pref.audioNormalization.startsWith('loudnorm='))
+        _choice(
+          '服务器无loudnorm配置时使用',
+          Pref.fallbackNormalization,
+          const ['0', '1'],
+          AudioNormalization.getTitleFromConfig,
+          (v) => GStorage.setting.put(SettingBoxKey.fallbackNormalization, v),
         ),
     ];
   }
@@ -943,6 +886,12 @@ extension _Settings on _TvHomeState {
     '播放队列' when option.value == '暂无队列' =>
       '在 UP 主页按菜单键选择「播放全部」。退出播放后，可在这里继续观看。无痕模式不保存队列。',
     '播放队列' => '按确认继续上次的进度、选择其它视频或清除本机队列。每个账号独立保存。',
+    '启动页面' => '下次启动时打开所选页面。将「设置」作为启动页面时，先聚焦顶部分类。',
+    '顶部焦点切换栏目' => '开启后左右移动焦点即切换栏目。关闭后按下键或确认键再进入，适合快速跳过多个分类。',
+    '进入内容时收起侧栏' => '开启后侧栏只显示图标。按左键回到侧栏，即可展开查看栏目名称。',
+    '返回键焦点' => '在主界面列表按返回键时，选择先回顶部栏目还是直接回到左侧导航。',
+    '控制栏按钮' => '调整播放时底部按钮的顺序和显隐。要指定按下键时选中的按钮，请到「遥控器设置」调整「下键默认焦点」。',
+    '下键默认焦点' => '选择播放时按下键首先选中的按钮。可在「播放界面」调整按钮顺序和显隐。',
     '首页封面点击行为' => '用遥控器确认首页精选或视频封面时，直接播放或先打开详情页。长按确认的功能单独设置。',
     '其他列表播放前查看详情' => '控制分区、搜索、UP 主页等列表的普通视频，不影响首页。',
     '首页推荐来源' => '选择 Web 端、App 端或桌面端 / PC。各来源的推荐内容、排序和可用标签有差别。',
@@ -976,12 +925,14 @@ extension _Settings on _TvHomeState {
     '触屏手势' => '中间双击暂停，左右双击跳转。横滑定位，两侧竖滑调整亮度和音量。长按临时加速，双指缩放。',
     '播放设置应用到全局' => '保存播放时调整的画质、音质、倍速、字幕、弹幕、画面比例、播放顺序和进度条等，作为下次播放的默认值。',
     '长按快进模式' => '递增加速每秒提高一档，长视频可达到更高倍率。松开后跳转，重新按下从首档开始。按视频总时长可指定遍历时间。',
+    '按住方向键快进速度' => '选择「倍率步长」时生效。每次跳转时长等于单次快进或快退时长乘以所选倍率。',
+    '长按固定步长' => '选择「固定步长」时生效。长按方向键时每次跳转指定秒数，不影响单次按键。',
     '长按遍历全片时间' => '在按视频总时长模式下生效。选择 30 秒时，长按约 15 秒可以跨过半部视频。',
     '自定义页内容' => '把不同频道的栏目放到同一页浏览，或固定一个关键词和指定类型的搜索结果。',
     '风控验证' => 'B 站要求人机验证后可在此手动完成。图形操作可能需要鼠标。请求有效期为五分钟。',
     '缓存管理' => '查看离线视频和图片占用的空间，调整图片缓存上限。清除图片缓存会保留离线视频。',
     '日志管理' => '查看应用错误及系统记录的异常退出。使用「导出完整诊断日志」可保存脱敏报告。',
-    '记录搜索历史' => '仅在本机保存搜索历史。关闭记录后仍可查看已有历史，无痕模式下按隐私设置处理。',
+    '记录搜索历史' => '仅在本机保存搜索历史。关闭记录后仍可查看已有历史。无痕模式下的行为可在「账号与隐私」中调整。',
     '设备解码器' => '列出系统可用的视频解码器。需要查看各解码器支持的常用分辨率和帧率时，请打开「设备解码能力」。',
     '导入 / 导出配置' => '可迁移主题、布局、按键、画质、播放、弹幕和网络偏好。文件内包含手动固定的搜索词，不含登录凭据。',
     '项目地址' => '打开电视版 GitHub 分支，可用手机扫码、浏览器打开或复制链接。',
@@ -1011,14 +962,60 @@ extension _Settings on _TvHomeState {
     _ => option.value,
   };
 
-  Widget _settingsView() {
-    final options = _settings;
+  // The selected row is a constraint on the first visible row. Snap to
+  // whole rows so held keys never have to wait for a scroll animation.
+  double _settingOffset(double pixels, double height) {
+    final rows = math.max(1, (height / rowExtent).round());
+    final first = (pixels / rowExtent).round();
+    return first.clamp(math.max(0, index + 1 - rows), index) * rowExtent;
+  }
+
+  void _revealSetting() {
+    final view = grid.position;
+    if (!view.hasContentDimensions ||
+        view.viewportDimension <= 0 ||
+        rowExtent <= 0) {
+      return;
+    }
+    final offset = _settingOffset(
+      view.pixels,
+      view.viewportDimension,
+    ).clamp(view.minScrollExtent, view.maxScrollExtent);
+    if (offset != view.pixels || view.isScrollingNotifier.value) {
+      grid.jumpTo(offset);
+    }
+  }
+
+  Widget _settingsView() => Padding(
+    padding: const EdgeInsets.only(bottom: 16),
+    child: LayoutBuilder(
+      builder: (_, constraints) {
+        final height = constraints.maxHeight;
+        if (height <= 0) return const SizedBox.shrink();
+        final rows = math.max(1, (height / 61).round());
+        final extent = height / rows;
+        if (rowExtent != extent && area == _Area.content) {
+          WidgetsBinding.instance.addPostFrameCallback((_) {
+            if (mounted && settings && area == _Area.content) _reveal();
+          });
+        }
+        rowExtent = extent;
+        // A tab change and a burst of D-pad events can arrive before
+        // the incoming list attaches. Use the latest index on frame one.
+        final options = _settings;
+        final maxOffset = math.max(0, options.length - rows) * rowExtent;
+        grid.start = math.min(maxOffset, _settingOffset(grid.start, height));
+        return _settingsBody(options);
+      },
+    ),
+  );
+
+  Widget _settingsBody(List<_Option> options) {
     final accent = tvAccent(context);
     final section = _section;
     final messages = personal && tab == 6;
     if (options.isEmpty) return const SizedBox.shrink();
     final option = options[index.clamp(0, options.length - 1)];
-    rowExtent = 61;
     return Row(
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
@@ -1026,17 +1023,20 @@ extension _Settings on _TvHomeState {
           flex: 3,
           child: ListView.builder(
             controller: grid,
+            padding: EdgeInsets.zero,
             itemCount: options.length,
             itemExtent: rowExtent,
             itemBuilder: (_, i) {
               final selected = area == _Area.content && i == index;
               final option = options[i];
               return GestureDetector(
+                key: selected ? const ValueKey('tv-setting-focused') : null,
                 onTap: () {
                   if (opening) return;
                   index = i;
                   area = _Area.content;
                   _rebuild();
+                  _revealSetting();
                   option.action();
                 },
                 child: Container(
@@ -1095,7 +1095,7 @@ extension _Settings on _TvHomeState {
         Expanded(
           flex: 2,
           child: Container(
-            margin: const EdgeInsets.only(top: 4, right: 8, bottom: 20),
+            margin: const EdgeInsets.only(top: 4, right: 8, bottom: 4),
             padding: const EdgeInsets.all(24),
             decoration: BoxDecoration(
               borderRadius: BorderRadius.circular(22),
@@ -1116,13 +1116,28 @@ extension _Settings on _TvHomeState {
                     crossAxisAlignment: CrossAxisAlignment.start,
                     mainAxisSize: MainAxisSize.min,
                     children: [
-                      Icon(
-                        section?.icon ??
-                            (messages
-                                ? Icons.mail_outline
-                                : Icons.account_circle_outlined),
-                        size: 36,
-                        color: tvLabelAccent(context),
+                      Row(
+                        children: [
+                          Icon(
+                            section?.icon ??
+                                (messages
+                                    ? Icons.mail_outline
+                                    : Icons.account_circle_outlined),
+                            size: 36,
+                            color: tvLabelAccent(context),
+                          ),
+                          const Spacer(),
+                          if (section != null)
+                            Text(
+                              area == _Area.content
+                                  ? '选项  ${index + 1} / ${options.length}'
+                                  : '分类  ${section.index + 1} / ${TvSettingSection.values.length}',
+                              style: TextStyle(
+                                color: TvLook.hint,
+                                fontSize: 16,
+                              ),
+                            ),
+                        ],
                       ),
                       const SizedBox(height: 20),
                       Text(
@@ -1145,7 +1160,22 @@ extension _Settings on _TvHomeState {
                         ),
                       ),
                       const SizedBox(height: 24),
-                      if (section == TvSettingSection.style) ...[
+                      if (section != null && area == _Area.tabs) ...[
+                        Text(
+                          cursor == tab
+                              ? '本栏共 ${options.length} 项'
+                              : '已聚焦「${labels[cursor]}」',
+                          style: TextStyle(
+                            color: tvLabelAccent(context),
+                            fontWeight: FontWeight.w700,
+                          ),
+                        ),
+                        const SizedBox(height: 10),
+                        Text(
+                          '左右选择分类，按下键或确认键进入',
+                          style: TextStyle(color: TvLook.hint, fontSize: 14),
+                        ),
+                      ] else if (section == TvSettingSection.style) ...[
                         Wrap(
                           spacing: 9,
                           runSpacing: 8,

@@ -46,15 +46,40 @@ import 'package:material_ui/material_ui.dart';
 
 // Keep TV navigation independent of the order of the mobile settings pages.
 enum TvSettingSection {
+  general(
+    null,
+    Icons.tune_rounded,
+    '选择启动页面、视频卡片的点击和长按操作，调整付费内容、预告片和搜索偏好。',
+  ),
+  layout(
+    null,
+    Icons.dashboard_customize_outlined,
+    '调整侧栏、顶部栏目和首页精选大图。视频、动态和影视可分别设置每行显示数量。',
+  ),
+  style(
+    SettingType.styleSetting,
+    Icons.palette_outlined,
+    '动态取色可让焦点、进度条和背景跟随系统配色。在「应用主题」中可以指定颜色。',
+  ),
+  remote(
+    null,
+    Icons.settings_remote_outlined,
+    '调整导航焦点、播放快捷键和快进步长。长按快进的速度与单次按键可以分别设置。',
+  ),
   player(
     SettingType.playSetting,
-    Icons.tune_rounded,
-    '默认按确认键暂停或继续，左右调整进度。按下打开控制栏，菜单键打开更多设置。',
+    Icons.play_circle_outline_rounded,
+    '设置续播、播放顺序、倍速和番剧跳过规则。播放中可按菜单键调整当前视频。',
+  ),
+  controls(
+    null,
+    Icons.video_settings_outlined,
+    '调整控制栏、进度条和跳转预览。控制栏收起后，时钟、在线人数和播放信息可以独立显示。',
   ),
   video(
     SettingType.videoSetting,
     Icons.high_quality_outlined,
-    '画质和音质取决于片源及账号权限。更改后会在下次打开视频时使用。',
+    '选择播放内核、解码方式、默认画质和音质。超分辨率和音量均衡取决于所选内核与设备能力。',
   ),
   danmaku(
     SettingType.dmSetting,
@@ -67,43 +92,31 @@ enum TvSettingSection {
     '播放中打开「播放设置」→「字幕设置」，可切换字幕轨道并即时调整样式。',
   ),
   sponsor(null, Icons.shield_outlined, '播放时按下键选择「空降助手」，可查看片段信息、投票或提交片段。'),
-  reply(
-    SettingType.replySetting,
-    Icons.chat_bubble_outline_rounded,
-    '在评论区选择「发表评论」或回复其他人。可从「评论记录」查看本机记录。',
-  ),
-  dynamics(
-    SettingType.dynSetting,
-    Icons.explore_outlined,
-    '在动态栏目发布文字动态。选择已有动态可以转发，自己的动态还可以置顶、删除或检查可见性。',
-  ),
-  style(
-    SettingType.styleSetting,
-    Icons.palette_outlined,
-    '动态取色可让焦点、进度条和背景跟随系统配色。在「应用主题」中可以指定颜色。',
-  ),
-  privacy(
-    SettingType.privacySetting,
-    Icons.manage_accounts_outlined,
-    '可为主账号、记录观看、推荐和视频取流分别指定账号。无痕模式下暂停登录账号的观看记录上报。',
+  live(
+    null,
+    Icons.live_tv,
+    '设置直播画质、线路、缓冲、弹幕和醒目留言。直播缓冲填 0 使用自动设置。',
   ),
   recommendation(
     SettingType.recommendSetting,
     Icons.filter_alt_outlined,
     '过滤设置在重新打开推荐栏目后生效，不影响手动搜索。设为「不限」或清空关键词即可关闭对应条件。',
   ),
-  layout(
+  interaction(
     null,
-    Icons.dashboard_customize_outlined,
-    '选择开机打开的页面、自定义导航栏及栏目排序。设置和推荐始终可用。',
+    Icons.chat_bubble_outline_rounded,
+    '管理评论记录、评论和动态反诈、内容屏蔽、关注提醒和关注列表排序。',
   ),
-  remote(null, Icons.settings_remote_outlined, '设置首页封面点击行为和播放快捷键。返回键始终保留。'),
+  privacy(
+    null,
+    Icons.manage_accounts_outlined,
+    '可为主账号、记录观看、推荐和视频取流分别指定账号。无痕模式下暂停登录账号的观看记录上报。',
+  ),
   network(null, Icons.lan_outlined, 'CDN 和缓冲设置下次播放时生效，网络重试和代理设置需重启应用。'),
-  live(null, Icons.live_tv, '直播缓冲填 0 使用自动设置。在直播分区中长按菜单键编辑我的分区。'),
-  extra(
-    SettingType.extraSetting,
+  system(
+    null,
     Icons.settings_outlined,
-    '管理缓存、日志和配置，查看设备能力、检查更新，或调整搜索和关注列表偏好。',
+    '检查更新，查看设备信息和解码能力，管理缓存、日志和本机配置。',
   );
 
   const TvSettingSection(this.source, this.icon, this.description);
@@ -112,7 +125,12 @@ enum TvSettingSection {
   final String description;
 
   String get title => switch (this) {
+    general => '通用设置',
     layout => '页面设置',
+    controls => '播放界面',
+    interaction => '评论与动态',
+    privacy => '账号与隐私',
+    system => '系统与更新',
     remote => '遥控器设置',
     network => '网络设置',
     live => '直播设置',

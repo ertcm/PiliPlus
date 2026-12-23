@@ -262,8 +262,7 @@ extension _TvLayout on _TvHomeState {
     (details) => GStorage.setting.put('tv.homeDetail', details),
   );
 
-  List<_Option> get _layoutOptions => [
-    _homeClick,
+  List<_Option> get _generalOptions => [
     _choice(
       '启动页面',
       tvPref('tv.start', 1),
@@ -271,9 +270,57 @@ extension _TvLayout on _TvHomeState {
       (n) => Channel.values[n].title,
       (n) => GStorage.setting.put('tv.start', n),
     ),
-    _flag('自定义页', 'tv.custom'),
-    if (tvPref('tv.custom', false))
-      (label: '自定义页内容', value: '栏目与固定搜索', action: _editCustom),
+    _homeClick,
+    _choice(
+      '其他列表播放前查看详情',
+      tvPref('tv.detail', false),
+      const [false, true],
+      (enabled) => enabled ? '已开启' : '已关闭',
+      (enabled) => GStorage.setting.putAll({
+        'tv.homeDetail': _homeDetails,
+        'tv.detail': enabled,
+      }),
+    ),
+    _select('长按视频卡片', 'tv.holdCard', [
+      '更多操作',
+      '查看主页',
+      '播放',
+      '查看详情',
+      '加入稍后再看',
+      '不感兴趣',
+    ]),
+    _flag('显示付费内容', 'tv.paid', true),
+    _flag('显示预告片', 'tv.preview', true),
+    _switch(
+      '搜索建议',
+      Pref.searchSuggestion,
+      SettingBoxKey.searchSuggestion,
+      onChanged: (_) => searchPos.invalidate(),
+    ),
+    _switch(
+      '搜索发现',
+      Pref.enableSearchRcmd,
+      SettingBoxKey.enableSearchRcmd,
+      onChanged: (_) => searchPos.invalidate(),
+    ),
+    _switch(
+      '记录搜索历史',
+      Pref.recordSearchHistory,
+      SettingBoxKey.recordSearchHistory,
+    ),
+    (
+      label: '清空搜索历史',
+      value: '${TvFeed.searchHistory.length} 条',
+      action: () async {
+        if (await chooseTv(context, '清空全部搜索历史？', ['取消', '清空']) == 1) {
+          await TvFeed.forgetSearch();
+          if (mounted) _refreshOptions();
+        }
+      },
+    ),
+  ];
+
+  List<_Option> get _layoutOptions => [
     (
       label: '导航栏自定义',
       value: '排序与显隐',
@@ -303,27 +350,30 @@ extension _TvLayout on _TvHomeState {
         value: '${_tabOrder(v).length} 项',
         action: () => _reorder('${v.title}栏目', 'tv.tabs.${v.name}', v.tabs('')),
       ),
-    _flag('顶部焦点切换栏目', 'tv.followFocus', true),
+    _flag('自定义页', 'tv.custom'),
+    if (tvPref('tv.custom', false))
+      (label: '自定义页内容', value: '栏目与固定搜索', action: _editCustom),
     _flag('进入内容时收起侧栏', 'tv.collapse', true),
-    _select('返回键焦点', 'tv.back', ['顶部栏目', '左侧导航']),
-    _choice(
-      '其他列表播放前查看详情',
-      tvPref('tv.detail', false),
-      const [false, true],
-      (enabled) => enabled ? '已开启' : '已关闭',
-      (enabled) => GStorage.setting.putAll({
-        'tv.homeDetail': _homeDetails,
-        'tv.detail': enabled,
-      }),
+    (
+      label: '首页精选大图',
+      value: GStorage.setting.get('tvShowcase', defaultValue: true) == true
+          ? '已开启'
+          : '已关闭',
+      action: () {
+        GStorage.setting.put(
+          'tvShowcase',
+          GStorage.setting.get('tvShowcase', defaultValue: true) != true,
+        );
+        _refreshOptions();
+      },
     ),
-    _select('长按视频卡片', 'tv.holdCard', [
-      '更多操作',
-      '查看主页',
-      '播放',
-      '查看详情',
-      '加入稍后再看',
-      '不感兴趣',
-    ]),
+    _choice(
+      '视频网格',
+      density,
+      [3, 4, 5],
+      (n) => '每行 $n 个',
+      (n) => GStorage.setting.put('tvColumns', n),
+    ),
     for (final item in [
       ('动态每行数量', 'tv.dynCols', 4),
       ('影视每行数量', 'tv.filmCols', 5),
@@ -335,47 +385,23 @@ extension _TvLayout on _TvHomeState {
         (n) => '$n 个',
         (n) => GStorage.setting.put(item.$2, n),
       ),
-    _flag('显示付费内容', 'tv.paid', true),
-    _flag('显示预告片', 'tv.preview', true),
-    _switch(
-      '全屏显示',
-      tvPref('tv.full', true),
-      'tv.full',
-      onChanged: (v) {
-        if (v) {
-          hideSystemBar();
-        } else {
-          showSystemBar();
-        }
-      },
-    ),
-    _flag('避开屏幕缺口', 'tv.safe'),
   ];
 
   List<_Option> get _remoteOptions => [
-    _homeClick,
+    _flag('顶部焦点切换栏目', 'tv.followFocus', true),
+    _select('返回键焦点', 'tv.back', ['顶部栏目', '左侧导航']),
     (label: '自定义快捷键', value: '播放器', action: _shortcuts),
-    (
-      label: '控制栏按钮',
-      value: '排序与显隐',
-      action: () => _reorder(
-        '控制栏按钮',
-        'tv.buttons',
-        tvButtons,
-        keep: tvRequiredControls,
-      ),
-    ),
     _select('下键默认焦点', 'tv.down', tvButtons),
     _flag('双击返回退出播放', 'tv.doubleBack'),
-    _flag('播放暂停显示控制栏', 'tv.toggleOsd', true),
-    _flag('常驻时钟', 'tv.clock', true),
-    _flag('播放信息常驻', 'tv.stats'),
-    _flag('触屏手势', 'tv.touch', true),
-    _flag('自动续播', 'tv.resume', true),
-    _flag('播放设置应用到全局', 'tv.global'),
-    _flag('在线人数常驻', 'tv.online', true),
-    _flag('UP 关注卡片', 'tv.author', true),
+    _choice(
+      '快进/快退时长',
+      Pref.fastForBackwardDuration,
+      [5, 10, 15, 30, 60],
+      (v) => '$v 秒',
+      (v) => GStorage.setting.put(SettingBoxKey.fastForBackwardDuration, v),
+    ),
     _select('长按快进模式', 'tv.holdMode', ['倍率步长', '固定步长', '按视频总时长', '递增加速'], 3),
+    _select('按住方向键快进速度', 'tv.scrub', ['与单次相同', '2 倍', '4 倍', '8 倍']),
     _choice(
       '长按固定步长',
       tvPref('tv.holdStep', 15),
@@ -390,9 +416,20 @@ extension _TvLayout on _TvHomeState {
       (n) => '$n 秒',
       (n) => GStorage.setting.put('tv.traverse', n),
     ),
-    _flag('番剧选集倒序', 'tv.pgcReverse'),
-    _select('预览缩略图大小', 'tv.previewSize', ['小', '中', '大'], 1),
-    _select('按住方向键快进速度', 'tv.scrub', ['与单次相同', '2 倍', '4 倍', '8 倍']),
+    _flag('触屏手势', 'tv.touch', true),
+  ];
+
+  List<_Option> get _controlOptions => [
+    (
+      label: '控制栏按钮',
+      value: '排序与显隐',
+      action: () => _reorder(
+        '控制栏按钮',
+        'tv.buttons',
+        tvButtons,
+        keep: tvRequiredControls,
+      ),
+    ),
     _choice(
       '控制栏显示时间',
       tvPref('tv.timeout', 4),
@@ -400,7 +437,23 @@ extension _TvLayout on _TvHomeState {
       (n) => '$n 秒',
       (n) => GStorage.setting.put('tv.timeout', n),
     ),
+    _flag('播放暂停显示控制栏', 'tv.toggleOsd', true),
+    _choice(
+      '底部进度条展示',
+      Pref.btmProgressBehavior,
+      BtmProgressBehavior.values,
+      (v) => v.label,
+      (v) => GStorage.setting.put(SettingBoxKey.btmProgressBehavior, v.index),
+    ),
+    _switch('显示高能进度条', Pref.showDmChart, SettingBoxKey.showDmChart),
+    _switch('滑动跳转预览视频缩略图', Pref.showSeekPreview, SettingBoxKey.showSeekPreview),
+    _select('预览缩略图大小', 'tv.previewSize', ['小', '中', '大'], 1),
+    _flag('常驻时钟', 'tv.clock', true),
+    _flag('在线人数常驻', 'tv.online', true),
+    _flag('播放信息常驻', 'tv.stats'),
+    _flag('UP 关注卡片', 'tv.author', true),
   ];
+
   Future<void> _shortcuts() async {
     const keys = ['上键', '下键', '长按确认', '菜单键', '上一首', '下一首'];
     while (true) {

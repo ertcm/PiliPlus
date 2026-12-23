@@ -696,11 +696,11 @@ void main() {
     (tester) async {
       await mount(tester, const TvHome());
       expect(tvUsesExo, isTrue);
-      expect(find.text('播放顺序'), findsWidgets);
-      final option = tester.widget<Text>(find.text('播放顺序').first);
+      expect(find.text('启动页面'), findsWidgets);
+      final option = tester.widget<Text>(find.text('启动页面').first);
       await tester.pump(const Duration(seconds: 31));
       expect(
-        tester.widget<Text>(find.text('播放顺序').first),
+        tester.widget<Text>(find.text('启动页面').first),
         same(option),
         reason: 'A clock tick must not rebuild the active page',
       );
@@ -736,8 +736,7 @@ void main() {
           lessThanOrEqualTo(viewport.right + .5),
           reason: section.title,
         );
-        if (section == TvSettingSection.layout ||
-            section == TvSettingSection.remote) {
+        if (section == TvSettingSection.general) {
           expect(find.text('首页封面点击行为'), findsWidgets);
         }
         expect(tester.takeException(), isNull, reason: section.title);
@@ -745,6 +744,176 @@ void main() {
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );
+
+  final focusedSetting = find.byKey(const ValueKey('tv-setting-focused'));
+
+  void expectVisibleSetting(WidgetTester tester, {String? label}) {
+    expect(focusedSetting, findsOneWidget);
+    final row = tester.getRect(focusedSetting);
+    final list = tester.getRect(
+      find.ancestor(of: focusedSetting, matching: find.byType(ListView)),
+    );
+    expect(row.top, greaterThanOrEqualTo(list.top - .5), reason: label);
+    expect(row.bottom, lessThanOrEqualTo(list.bottom + .5), reason: label);
+    if (label != null) {
+      expect(
+        find.descendant(of: focusedSetting, matching: find.text(label)),
+        findsOneWidget,
+      );
+    }
+  }
+
+  testWidgets('returning from the settings rail focuses the active tab first', (
+    tester,
+  ) async {
+    await mount(tester, const TvHome());
+    expect(focusedSetting, findsNothing);
+    expect(find.byType(TvBrand), findsOneWidget);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    await press(tester, LogicalKeyboardKey.arrowDown);
+    expectVisibleSetting(tester, label: '首页栏目排序');
+    for (final enter in [
+      LogicalKeyboardKey.arrowRight,
+      LogicalKeyboardKey.enter,
+    ]) {
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, enter);
+      expect(focusedSetting, findsNothing);
+      expect(find.text(TvSettingSection.layout.description), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(find.text(TvSettingSection.style.description), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, LogicalKeyboardKey.enter);
+      expectVisibleSetting(tester, label: '首页栏目排序');
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets('held up and down keep the whole selected row in every frame', (
+    tester,
+  ) async {
+    await mount(tester, const TvHome());
+    const down = LogicalKeyboardKey.arrowDown;
+    const up = LogicalKeyboardKey.arrowUp;
+    for (int i = 0; i < TvSettingSection.danmaku.index; i++) {
+      await press(tester, LogicalKeyboardKey.arrowRight);
+    }
+    await press(tester, down);
+    expectVisibleSetting(tester, label: '弹幕开关');
+    final list = tester.widget<ListView>(
+      find.ancestor(of: focusedSetting, matching: find.byType(ListView)),
+    );
+    final rows = list.childrenDelegate.estimatedChildCount!;
+    expect(rows, greaterThan(15));
+    Future<void> hold(
+      LogicalKeyboardKey key,
+      int steps, {
+      int burst = 1,
+    }) async {
+      for (int i = 0; i < steps; i++) {
+        if (i == 0) {
+          await tester.sendKeyDownEvent(key);
+        } else {
+          await tester.sendKeyRepeatEvent(key);
+        }
+        // Some TV remotes deliver several repeats between frames.
+        if ((i + 1) % burst == 0 || i == steps - 1) {
+          await tester.pump(const Duration(milliseconds: 16));
+          expectVisibleSetting(tester);
+        }
+      }
+      await tester.sendKeyUpEvent(key);
+    }
+
+    await hold(down, rows + 4);
+    expectVisibleSetting(tester, label: '屏蔽高级弹幕');
+    await hold(up, 10, burst: 3);
+    await hold(down, 10, burst: 2);
+    expectVisibleSetting(tester, label: '屏蔽高级弹幕');
+    await press(tester, LogicalKeyboardKey.arrowLeft);
+    await press(tester, LogicalKeyboardKey.arrowRight);
+    expect(focusedSetting, findsNothing);
+    await press(tester, down);
+    expectVisibleSetting(tester, label: '屏蔽高级弹幕');
+    await hold(up, rows - 1);
+    expectVisibleSetting(tester, label: '弹幕开关');
+    await press(tester, up);
+    expect(focusedSetting, findsNothing);
+    expect(tester.takeException(), isNull);
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
+
+  testWidgets(
+    'settings retain category focus when automatic switching is off',
+    (
+      tester,
+    ) async {
+      await tester.runAsync(
+        () => GStorage.setting.put('tv.followFocus', false),
+      );
+      addTearDown(() => GStorage.setting.put('tv.followFocus', true));
+      await mount(tester, const TvHome());
+      await press(tester, LogicalKeyboardKey.arrowLeft);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      for (int i = 0; i < TvSettingSection.controls.index; i++) {
+        await press(tester, LogicalKeyboardKey.arrowRight);
+      }
+      expect(find.text(TvSettingSection.general.description), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      expectVisibleSetting(tester, label: '控制栏按钮');
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets('each moved setting is reachable in exactly one category', (
+    tester,
+  ) async {
+    await mount(tester, const TvHome());
+    final locations = <String, List<TvSettingSection>>{};
+    for (final section in TvSettingSection.values) {
+      if (section.index > 0) await press(tester, LogicalKeyboardKey.arrowRight);
+      await press(tester, LogicalKeyboardKey.arrowDown);
+      final list = tester.widget<ListView>(
+        find.ancestor(of: focusedSetting, matching: find.byType(ListView)),
+      );
+      final count = list.childrenDelegate.estimatedChildCount!;
+      for (int i = 0; i < count; i++) {
+        if (i > 0) {
+          await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+          await tester.pump(const Duration(milliseconds: 16));
+        }
+        expectVisibleSetting(tester);
+        final label = tester
+            .widget<Text>(
+              find
+                  .descendant(of: focusedSetting, matching: find.byType(Text))
+                  .first,
+            )
+            .data!;
+        locations.putIfAbsent(label, () => []).add(section);
+      }
+      await press(tester, LogicalKeyboardKey.escape);
+    }
+    const expected = <TvSettingSection, List<String>>{
+      .general: ['首页封面点击行为', '清空搜索历史'],
+      .layout: ['首页精选大图', '视频网格'],
+      .style: ['全屏显示', '避开屏幕缺口'],
+      .remote: ['快进/快退时长', '返回键焦点'],
+      .player: ['自动续播', '番剧片头/片尾跳过类型'],
+      .controls: ['控制栏按钮', '底部进度条展示', '在线人数常驻'],
+      .video: ['超分辨率', '音量均衡'],
+      .live: ['直播弹幕', 'SuperChat (醒目留言) 显示类型'],
+      .interaction: ['发评反诈', 'Live Photo', '关注列表排序'],
+      .system: ['检查更新', '缓存管理'],
+    };
+    for (final section in expected.entries) {
+      for (final label in section.value) {
+        expect(locations[label], [section.key], reason: label);
+      }
+    }
+    await tester.pumpWidget(const SizedBox.shrink());
+  });
 
   testWidgets('resizing the UI keeps the active setting and value in view', (
     tester,
@@ -755,9 +924,10 @@ void main() {
     for (int i = 0; i < TvSettingSection.style.index; i++) {
       await press(tester, LogicalKeyboardKey.arrowRight);
     }
-    for (int i = 0; i <= 6; i++) {
+    for (int i = 0; i <= 4; i++) {
       await press(tester, LogicalKeyboardKey.arrowDown);
     }
+    expectVisibleSetting(tester, label: '界面缩放');
     // The option writes Hive after the dialog resolves. Start the callback
     // in real async time so its file write can finish before teardown.
     await tester.runAsync(() => tester.sendKeyEvent(LogicalKeyboardKey.enter));
@@ -955,6 +1125,35 @@ void main() {
         .widget<CustomScrollView>(find.byType(CustomScrollView))
         .controller!
         .offset;
+
+    testWidgets('opening settings from home handles repeats before layout', (
+      tester,
+    ) async {
+      await start(tester, {'tv.collapse': true});
+      await keys(tester, [left, for (int i = 0; i < 6; i++) down, ok]);
+      expect(find.text(TvSettingSection.general.description), findsOneWidget);
+      expect(focusedSetting, findsNothing);
+      // Move onto the longest list and hold down before it is attached.
+      for (int i = 0; i < TvSettingSection.danmaku.index; i++) {
+        await tester.sendKeyEvent(right);
+      }
+      await tester.sendKeyDownEvent(down);
+      for (int i = 0; i < 12; i++) {
+        await tester.sendKeyRepeatEvent(down);
+      }
+      await tester.sendKeyUpEvent(down);
+      await tester.pump(const Duration(milliseconds: 16));
+      expectVisibleSetting(tester, label: '显示高赞弹幕图标');
+      await keys(tester, [back, right, left, down]);
+      expectVisibleSetting(tester, label: '显示高赞弹幕图标');
+      for (final size in [const Size(1440, 1080), const Size(1920, 810)]) {
+        tester.view.physicalSize = size;
+        await tester.pumpAndSettle();
+        expectVisibleSetting(tester, label: '显示高赞弹幕图标');
+      }
+      expect(recommendations(), 1);
+      await tester.pumpWidget(const SizedBox.shrink());
+    });
 
     testWidgets(
       'round trips keep the featured slide and only explicit actions refresh',
@@ -1253,7 +1452,10 @@ void main() {
       }
       expect(calls, isEmpty);
       await press(tester, LogicalKeyboardKey.arrowRight);
-      expect(find.text('播放顺序'), findsWidgets);
+      expect(find.text('启动页面'), findsWidgets);
+      expect(focusedSetting, findsNothing);
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      expect(find.text(TvSettingSection.layout.description), findsOneWidget);
       await tester.pumpWidget(const SizedBox.shrink());
     },
   );

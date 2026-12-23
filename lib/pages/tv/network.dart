@@ -268,6 +268,18 @@ extension _TvNetwork on _TvHomeState {
       0,
       300,
     ),
+    _switch(
+      '直播弹幕',
+      Pref.enableShowLiveDanmaku,
+      SettingBoxKey.enableShowLiveDanmaku,
+    ),
+    _choice(
+      'SuperChat (醒目留言) 显示类型',
+      Pref.superChatType,
+      SuperChatType.values,
+      (v) => v.label,
+      (v) => GStorage.setting.put(SettingBoxKey.superChatType, v.index),
+    ),
     _switch('自动佩戴粉丝牌', Pref.autoWearMedal, SettingBoxKey.autoWearMedal),
     (label: '编辑我的分区', value: '直播分区', action: () => _jump(Channel.live, 2)),
   ];

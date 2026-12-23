@@ -300,6 +300,7 @@ class _TvHomeState extends State<TvHome> {
     final startup = tvPref('tv.start', 1);
     rail = _channels.contains(startup) ? startup : Channel.home.index;
     channel = Channel.values[rail];
+    if (channel == Channel.settings) area = _Area.tabs;
     cursor = search ? 1 : _tabs.first;
     if (_custom) _bindPage(cursor);
     feed = TvFeed(
@@ -476,8 +477,15 @@ class _TvHomeState extends State<TvHome> {
       if (!reused && id != first) reused = _restorePage(first);
       if (!reused) _showPage(first);
     }
+    // Enter settings through the category strip. Explicit shortcuts already
+    // name a category and should take the user straight to its options.
+    final focusTabs = channel == Channel.settings && jumpTo == null;
     setState(() {
-      area = enter ? _Area.content : _Area.rail;
+      area = !enter
+          ? _Area.rail
+          : focusTabs
+          ? _Area.tabs
+          : _Area.content;
       cursor = words && !_custom ? 0 : _activeTab;
     });
     _showTab();
@@ -507,7 +515,7 @@ class _TvHomeState extends State<TvHome> {
     });
     if (reused && (stay || current && !down && !settings)) {
       _refreshColumn();
-    } else if (current && !stay) {
+    } else if (!stay && (current || settings)) {
       _reveal();
     }
   }
@@ -580,7 +588,9 @@ class _TvHomeState extends State<TvHome> {
         Scrollable.ensureVisible(
           ctx,
           alignment: .45,
-          duration: const Duration(milliseconds: 140),
+          duration: channel == Channel.settings
+              ? Duration.zero
+              : const Duration(milliseconds: 140),
           curve: Curves.easeOut,
         );
       }
@@ -646,7 +656,7 @@ class _TvHomeState extends State<TvHome> {
   void _setOpening(bool value) => setState(() => opening = value);
 
   void _activateRail(int target, {bool stay = false}) {
-    final refresh = stay || target == rail;
+    final refresh = stay || target == rail && channel != Channel.settings;
     final reused = _selectChannel(target, enter: !stay);
     if (refresh && reused) _refreshColumn();
   }
@@ -809,20 +819,23 @@ class _TvHomeState extends State<TvHome> {
             return;
           }
           setState(() => area = _Area.rail);
-        } else if (length > 0) {
+        } else {
+          // Building a settings list also resolves all of its current values.
+          final count = length;
+          if (count == 0) return;
           if (dx > 0 && position % columns == columns - 1) return;
           if (dy > 0 &&
-              position ~/ columns == (length - featured - 1) ~/ columns) {
+              position ~/ columns == (count - featured - 1) ~/ columns) {
             if (!settings) {
               _load(explicit: true);
             }
             return;
           }
           setState(
-            () => index = (index + dx + dy * columns).clamp(0, length - 1),
+            () => index = (index + dx + dy * columns).clamp(0, count - 1),
           );
           _reveal();
-          if (!settings && feed.error == null && length - index < columns * 3) {
+          if (!settings && feed.error == null && count - index < columns * 3) {
             _load();
           }
         }
@@ -831,7 +844,9 @@ class _TvHomeState extends State<TvHome> {
 
   void _reveal() {
     if (_renderedFeed != feed || !grid.hasClients) return;
-    if (onFeature || (featured > 0 && position < columns)) {
+    if (settings) {
+      _revealSetting();
+    } else if (onFeature || (featured > 0 && position < columns)) {
       grid.animateTo(
         onFeature
             ? 0
@@ -1001,14 +1016,11 @@ class _TvHomeState extends State<TvHome> {
 
   void _refreshOptions() {
     if (!mounted || !settings) return;
-    final source = feed;
     setState(() => index = index.clamp(0, math.max(0, _settings.length - 1)));
     _showTab();
     // Applying a new scale can shrink the viewport without changing index.
     WidgetsBinding.instance.addPostFrameCallback((_) {
-      if (mounted && feed == source && area == _Area.content && settings) {
-        _reveal();
-      }
+      if (mounted && settings && area == _Area.content) _reveal();
     });
   }
 
@@ -1674,19 +1686,21 @@ class _TvHomeState extends State<TvHome> {
       child: Row(
         children: [
           const SizedBox(width: 7),
-          Opacity(
-            opacity: area == _Area.rail ? 0 : 1,
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 151),
-              child: const FittedBox(fit: BoxFit.scaleDown, child: TvBrand()),
+          if (tvPref('tv.collapse', true)) ...[
+            Opacity(
+              opacity: area == _Area.rail ? 0 : 1,
+              child: ConstrainedBox(
+                constraints: const BoxConstraints(maxWidth: 151),
+                child: const FittedBox(fit: BoxFit.scaleDown, child: TvBrand()),
+              ),
             ),
-          ),
-          Container(
-            width: 1,
-            height: 21,
-            margin: const EdgeInsets.symmetric(horizontal: 20),
-            color: Colors.white24,
-          ),
+            Container(
+              width: 1,
+              height: 21,
+              margin: const EdgeInsets.symmetric(horizontal: 20),
+              color: Colors.white24,
+            ),
+          ],
           if (words && !_custom)
             const Expanded(
               child: Text(
@@ -1866,7 +1880,8 @@ class _TvHomeState extends State<TvHome> {
   }
 
   Widget _rail() {
-    final open = area == _Area.rail || !tvPref('tv.collapse', true);
+    final focused = area == _Area.rail;
+    final open = focused || !tvPref('tv.collapse', true);
     final accent = tvAccent(context);
     return AnimatedContainer(
       width: open ? 181 : 65,
@@ -1930,13 +1945,11 @@ class _TvHomeState extends State<TvHome> {
                           height: 42,
                           width: open ? 158 : 43,
                           decoration: BoxDecoration(
-                            color: _highlight != i
-                                ? rail == i
-                                      ? accent.withValues(alpha: .15)
-                                      : Colors.transparent
-                                : open
+                            color: focused && _highlight == i
                                 ? accent
-                                : accent.withValues(alpha: .16),
+                                : rail == i
+                                ? accent.withValues(alpha: .16)
+                                : Colors.transparent,
                             borderRadius: BorderRadius.circular(14),
                           ),
                           clipBehavior: Clip.antiAlias,
@@ -1952,7 +1965,9 @@ class _TvHomeState extends State<TvHome> {
                                     ch.icon,
                                     size: 23,
                                     color: _highlight == i
-                                        ? (open ? ink : tvLabelAccent(context))
+                                        ? (focused
+                                              ? ink
+                                              : tvLabelAccent(context))
                                         : TvLook.hint,
                                   ),
                                 ),
@@ -1962,7 +1977,7 @@ class _TvHomeState extends State<TvHome> {
                                   style: TextStyle(
                                     fontSize: 17,
                                     fontWeight: FontWeight.w600,
-                                    color: _highlight == i && open
+                                    color: _highlight == i && focused
                                         ? ink
                                         : TvLook.text,
                                   ),
