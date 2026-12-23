@@ -1,12 +1,12 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 20300000,
-  "size": 74883531,
-  "versionName": "2.3.0",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/48ddbdb1aa79c3f4a64222351825fef7e15a1e30/PiliPlus-TV-2.3.0.apk",
-  "sha256": "083ea19bb04bf0769d50b0dcae7561efc0ee33e0318978040bd38f5020d62a28",
-  "notes": "2.3.0 新增本地会员功能。非会员可选择片源列出的全部画质，包括 4K、HDR、1080P+ 等。游客可请求 1080P。非会员也能观看粉蓝渐变弹幕，发送时可选择「会员渐变」。实际播放和发送以服务端返回为准。",
+  "versionCode": 20300001,
+  "size": 74896559,
+  "versionName": "2.3.1",
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/aa05850c50d3f01a31cc22fc26802a4ed301575d/PiliPlus-TV-2.3.1.apk",
+  "sha256": "69e93dee74e956f68bfcfa90775008e84e753e3277432d9241915f7fb64685e3",
+  "notes": "2.3.1 优化设置页遥控器操作。从侧栏进入时先选中顶部页签，按下键或确认键回到上次选项。长按上下键时高亮行保持完整可见。重新整理设置分类，检查更新移至「系统与更新」。ExoPlayer 点播持续缓冲 20 秒无进展时自动重试一次。",
   "mirrors": [
-    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.0/PiliPlus-TV-2.3.0.apk"
+    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.1/PiliPlus-TV-2.3.1.apk"
   ]
 }
