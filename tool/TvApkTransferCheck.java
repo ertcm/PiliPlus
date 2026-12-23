@@ -31,6 +31,7 @@ class TvApkTransferCheck {
             int attempt = count.getAndIncrement();
             check(chain.request().url().toString().equals(sources.get(attempt % 2)));
             check("identity".equals(chain.request().header("Accept-Encoding")));
+            check(chain.request().header("Accept") == null);
             String expected = file.length() > 0 ? "bytes=" + file.length() + "-" : null;
             check(Objects.equals(expected, chain.request().header("Range")));
             return response.intercept(chain);
@@ -103,7 +104,16 @@ class TvApkTransferCheck {
                 check(expected instanceof InterruptedException);
             }
             check(Files.readString(file.toPath()).equals("abcdef"));
-            System.out.println("11 transfer checks passed");
+            Files.writeString(file.toPath(), "ab");
+            var api = new OkHttpClient.Builder().addInterceptor(chain -> {
+                check("application/vnd.github.raw+json".equals(chain.request().header("Accept")));
+                check("bytes=2-".equals(chain.request().header("Range")));
+                return reply(chain, 206, "cdef", "bytes 2-5/6");
+            }).build();
+            new TvApkTransfer(List.of("https://api.github.com/repos/ertcm/PiliPlus/contents/test.apk?ref=demo"),
+                6L, file, (n,total,rate,index,detail) -> Unit.INSTANCE, api).run(f -> f.length() == 6L);
+            check(Files.readString(file.toPath()).equals("abcdef"));
+            System.out.println("12 transfer checks passed");
         } finally {
             Files.deleteIfExists(file.toPath());
         }

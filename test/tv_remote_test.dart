@@ -8,6 +8,79 @@ import 'package:flutter_test/flutter_test.dart';
 import 'package:material_ui/material_ui.dart';
 
 void main() {
+  group('update manifest fallback', () {
+    final original = Uri.parse(tvGithubFeed);
+    final api = Uri.parse(tvGithubContents);
+    final manifest = {
+      'versionName': '2.3.2',
+      'package': 'tv',
+      'versionCode': 20300002,
+      'sha256': 'a' * 64,
+      'apk': 'tv.apk',
+    };
+
+    test(
+      'healthy default uses a single request and rejects a wrong package',
+      () async {
+        final urls = <Uri>[];
+        Future<Object?> read(Uri uri) async {
+          urls.add(uri);
+          return manifest;
+        }
+
+        expect((await tvReadManifest(original, 'tv', read)).code, 20300002);
+        await expectLater(
+          tvReadManifest(original, 'other', read),
+          throwsFormatException,
+        );
+        expect(urls, [original, original]);
+      },
+    );
+
+    testWidgets('stalled Raw switches once and ignores a late response', (
+      tester,
+    ) async {
+      final urls = <Uri>[];
+      final delayed = Completer<Object?>();
+      final result = tvReadManifest(original, 'tv', (uri) async {
+        urls.add(uri);
+        if (uri == original) return delayed.future;
+        return manifest;
+      });
+      await tester.pump(const Duration(seconds: 3));
+      expect(urls, [original]);
+      await tester.pump(const Duration(seconds: 1));
+      expect(urls, [original, api]);
+      expect((await result).apk, original.resolve('tv.apk'));
+      delayed.completeError(TimeoutException('late'));
+      await tester.pump();
+      expect(urls, [original, api]);
+    });
+
+    test(
+      'the API cannot bypass validation and custom feeds stay private',
+      () async {
+        final custom = Uri.parse('https://example.org/tv.json');
+        final urls = <Uri>[];
+        Future<Object?> read(Uri uri) async {
+          urls.add(uri);
+          if (uri == api) return {...manifest, 'sha256': 'bad'};
+          throw TimeoutException('offline');
+        }
+
+        await expectLater(
+          tvReadManifest(original, 'tv', read),
+          throwsFormatException,
+        );
+        await expectLater(
+          tvReadManifest(custom, 'tv', read),
+          throwsA(isA<TimeoutException>()),
+        );
+        expect(urls, [original, api, custom]);
+      },
+    );
+  });
+
   test('update metadata rejects missing fields and dates outside the platform range', () {
     final now = DateTime.utc(2026, 12, 16);
     expect(tvCheckDue(now, 9223372036854775807), isTrue);
@@ -112,6 +185,35 @@ void main() {
     ]);
     expect(tvDownloadUrls(release, 2, '', official: true), [Uri.parse(asset)]);
     expect(tvDownloadUrls(release, 2, '', official: false), [release.apk]);
+  });
+
+  test('only automatic official updates add a commit-pinned Contents API mirror', () {
+    final revision = 'a' * 40;
+    const name = 'PiliPlus-TV-2.3.2.apk';
+    List<Uri> sources(int mode, String ref, {bool official = true}) {
+      final release = TvRelease(
+        '2.3.2',
+        20300002,
+        Uri.parse(
+          'https://raw.githubusercontent.com/ertcm/PiliPlus/$ref/$name',
+        ),
+        'b' * 64,
+        '',
+      );
+      return tvDownloadUrls(release, mode, '', official: official);
+    }
+
+    final automatic = sources(0, revision);
+    expect(automatic.first.host, 'github.com');
+    expect(
+      automatic[1].toString(),
+      'https://api.github.com/repos/ertcm/PiliPlus/contents/$name?ref=$revision',
+    );
+    expect(automatic.last.host, 'raw.githubusercontent.com');
+    expect(sources(0, 'main'), hasLength(2));
+    expect(sources(1, revision), [automatic.last]);
+    expect(sources(2, revision), [automatic.first]);
+    expect(sources(0, revision, official: false), [automatic.last]);
   });
 
   test('a mismatched file cannot produce a GitHub release URL', () {

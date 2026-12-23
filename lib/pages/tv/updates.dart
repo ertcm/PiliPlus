@@ -45,6 +45,11 @@ Future<HttpClientResponse> _get(HttpClient client, Uri uri) async {
   for (var i = 0; i < 5; i++) {
     if (!tvSecureUpdate(uri)) throw const FormatException('仅支持 HTTPS 更新地址');
     final request = await client.getUrl(uri);
+    if (uri.toString() == tvGithubContents) {
+      request.headers
+        ..set(HttpHeaders.acceptHeader, 'application/vnd.github.raw+json')
+        ..set(HttpHeaders.userAgentHeader, 'PiliPlus-TV');
+    }
     request.followRedirects = false;
     final response = await request.close().timeout(const Duration(seconds: 20));
     if (response.statusCode == 200) return response;
@@ -96,23 +101,19 @@ Future<TvRelease> _fetchRelease(
   HttpClient client,
   Uri uri,
   String package,
-) async {
+) => tvReadManifest(uri, package, (endpoint) async {
   final body = <int>[];
   await for (final bytes in (await _get(
     client,
-    uri,
+    endpoint,
   )).timeout(const Duration(seconds: 15))) {
     if (body.length + bytes.length > 65536) {
       throw const FormatException('更新清单过大');
     }
     body.addAll(bytes);
   }
-  return TvRelease.from(
-    jsonDecode(utf8.decode(body)),
-    uri,
-    package,
-  );
-}
+  return jsonDecode(utf8.decode(body));
+});
 
 Future<void> tvAutoUpdate(BuildContext ctx) async {
   const key = 'tv.autoChecked';

@@ -1,6 +1,30 @@
 const tvProjectUrl = 'https://github.com/ertcm/PiliPlus/tree/android-tv';
 const tvGithubFeed =
     'https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json';
+const tvGithubContents =
+    'https://api.github.com/repos/ertcm/PiliPlus/contents/tv.json?ref=android-tv';
+
+/// Only the built-in feed has a second endpoint. Resolve relative links
+/// against the original file and validate identically on both paths.
+Future<TvRelease> tvReadManifest(
+  Uri source,
+  String package,
+  Future<Object?> Function(Uri) read,
+) async {
+  final Object? data;
+  if (source.toString() == tvGithubFeed) {
+    try {
+      // Leave enough of the 15-second startup budget for the Contents API.
+      data = await read(source).timeout(const Duration(seconds: 4));
+    } on Exception {
+      final fallback = await read(Uri.parse(tvGithubContents));
+      return TvRelease.from(fallback, source, package);
+    }
+  } else {
+    data = await read(source);
+  }
+  return TvRelease.from(data, source, package);
+}
 
 bool tvCheckDue(DateTime now, int timestamp) {
   if (timestamp <= 0 || timestamp > now.millisecondsSinceEpoch) return true;
@@ -125,9 +149,23 @@ List<Uri> tvDownloadUrls(
         )
       : null;
   if (mode == 2 && asset != null) return [asset];
+  final path = release.apk.pathSegments;
+  final contents =
+      mode == 0 &&
+          asset != null &&
+          release.apk.host == 'raw.githubusercontent.com' &&
+          path.length == 4 &&
+          path[0] == 'ertcm' &&
+          path[1] == 'PiliPlus' &&
+          RegExp(r'^[0-9a-f]{40}$').hasMatch(path[2])
+      ? Uri.https('api.github.com', '/repos/ertcm/PiliPlus/contents/$file', {
+          'ref': path[2],
+        })
+      : null;
   final urls = <Uri>{
     if (mode == 3) ?custom,
     if (mode == 0) ?asset,
+    ?contents,
     release.apk,
     if (mode == 0 || mode == 3) ...release.mirrors,
     if (mode == 3) ?asset,

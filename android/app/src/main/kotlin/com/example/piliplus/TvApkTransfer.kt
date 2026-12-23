@@ -94,7 +94,11 @@ internal class TvApkTransfer(
         active()
         val offset = partial.length()
         val request = Request.Builder().url(urls[index]).header("Accept-Encoding", "identity")
-        require(request.build().url.isHttps)
+        val url = request.build().url
+        require(url.isHttps)
+        if (url.host == "api.github.com" && url.encodedPath.startsWith("/repos/ertcm/PiliPlus/contents/")) {
+            request.header("Accept", "application/vnd.github.raw+json")
+        }
         if (offset > 0) request.header("Range", "bytes=$offset-")
         progress(offset, expected, 0, index, if (offset > 0) "正在续传" else "正在连接")
         val call = client.newCall(request.build())
