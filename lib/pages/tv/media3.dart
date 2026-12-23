@@ -2,7 +2,7 @@ import 'package:flutter/foundation.dart' show Factory, compute;
 import 'package:PiliPlus/pages/tv/vtt.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart' show tvSegmentDurations;
 
-import 'dart:async' show unawaited;
+import 'dart:async' show Timer, unawaited;
 import 'dart:io';
 
 import 'package:PiliPlus/pages/tv/preferences.dart';
@@ -39,6 +39,7 @@ enum TvDecoderMode {
 /// PiliPlus controller. An old player's events cannot affect a new episode.
 class TvMedia3 extends PlatformPlayer {
   TvMedia3(this.userAgent) : super(configuration: const PlayerConfiguration()) {
+    _current?._cancelBufferWatch();
     _current = this;
     _channel.setMethodCallHandler(_receive);
   }
@@ -109,6 +110,74 @@ class TvMedia3 extends PlatformPlayer {
   Media? _source;
   List<({String url, int durationMs})> _parts = const [];
   String? lastFailure;
+  Timer? _bufferWatch;
+  bool _requested = false;
+  int _bufferRetry = -1;
+
+  void _cancelBufferWatch() {
+    _bufferWatch?.cancel();
+    _bufferWatch = null;
+  }
+
+  // Media3 can stay in BUFFERING indefinitely without reporting an error.
+  // Count only time without progress on the current on-demand network source.
+  // Pause, replacement and disposal invalidate any pending recovery.
+  void _watchBuffer({bool progress = false}) {
+    if (progress || !_requested || !state.buffering) _cancelBufferWatch();
+    if (!_requested ||
+        !state.buffering ||
+        _bufferWatch != null ||
+        !hasSource ||
+        lastFailure != null) {
+      return;
+    }
+    final media = _source!;
+    if (media.extras?['live'] == '1' ||
+        !(media.uri.startsWith('https://') ||
+            media.uri.startsWith('http://'))) {
+      return;
+    }
+    final generation = _generation;
+    _bufferWatch = Timer(const Duration(seconds: 20), () async {
+      _bufferWatch = null;
+      if (!hasSource ||
+          _generation != generation ||
+          !_requested ||
+          !state.buffering ||
+          lastFailure != null) {
+        return;
+      }
+      if (_bufferRetry != generation) {
+        _bufferRetry = generation + 1;
+        try {
+          await reload();
+          return;
+        } catch (_) {
+          if (!hasSource ||
+              _generation != generation + 1 ||
+              !_requested ||
+              lastFailure != null) {
+            return;
+          }
+        }
+      }
+      // Stop the old load so it cannot start playing behind the retry prompt.
+      const error = 'Media3 · BUFFERING_TIMEOUT';
+      lastFailure = error;
+      if (state.playing) playingController.add(false);
+      state
+        ..playing = false
+        ..buffering = false;
+      bufferingController.add(false);
+      errorController.add(error);
+      try {
+        await stop();
+      } on PlatformException {
+        // The native surface may already have been released.
+      }
+    });
+  }
+
   int _decoderRetry = -1;
   bool get decoderRetried => _decoderRetry == _generation;
   final caption = ValueNotifier<String>('');
@@ -133,6 +202,7 @@ class TvMedia3 extends PlatformPlayer {
     }
     if (call.method == 'failure') {
       if (lastFailure != null) return;
+      _cancelBufferWatch();
       final code = 'Media3 · ${m["error"]}';
       lastFailure = code;
       if (m['position'] case final int offset when offset >= 0) {
@@ -162,6 +232,8 @@ class TvMedia3 extends PlatformPlayer {
     state.buffering = m['buffering'] == true;
     state.position = Duration(milliseconds: m['position']);
     state.buffer = Duration(milliseconds: m['buffer']);
+    if (ended) _requested = false;
+    _watchBuffer(progress: state.position != position || state.buffer > buffer);
     final length = m['duration'] as int;
     if (length > 0 && (first || state.duration.inMilliseconds != length)) {
       state.duration = Duration(milliseconds: length);
@@ -209,6 +281,8 @@ class TvMedia3 extends PlatformPlayer {
   }) async {
     if (_disposed || _current != this) return;
     lastFailure = null;
+    _cancelBufferWatch();
+    _requested = play;
     _parts = parts;
     final media = playable as Media;
     // A named decoder belongs to one format. Keep it for seeks, retries and
@@ -234,6 +308,7 @@ class TvMedia3 extends PlatformPlayer {
       ..buffering = true;
     completedController.add(false);
     bufferingController.add(true);
+    final opening = _generation;
     final live = media.extras?['live'] == '1';
     final durations = tvSegmentDurations(
       parts.map((p) => p.durationMs),
@@ -274,6 +349,7 @@ class TvMedia3 extends PlatformPlayer {
                   : Pref.bufferSize)
               .round(),
     });
+    if (opening == _generation) _watchBuffer();
   }
 
   // Some codecs fail while flushing a seek or changing resolution. Reopen
@@ -347,15 +423,31 @@ class TvMedia3 extends PlatformPlayer {
   }
 
   @override
-  Future<void> play() => _send('play');
+  Future<void> play() {
+    _requested = true;
+    _watchBuffer();
+    return _send('play');
+  }
+
   @override
-  Future<void> pause() => _send('pause');
+  Future<void> pause() {
+    _requested = false;
+    _cancelBufferWatch();
+    return _send('pause');
+  }
+
   @override
-  Future<void> stop() => _send('stop');
+  Future<void> stop() {
+    _requested = false;
+    _cancelBufferWatch();
+    return _send('stop');
+  }
+
   @override
   Future<void> playOrPause() => state.playing ? pause() : play();
   @override
   Future<void> seek(Duration duration) {
+    _watchBuffer(progress: true);
     final target = duration.isNegative
         ? Duration.zero
         : state.duration > Duration.zero && duration > state.duration
@@ -435,6 +527,7 @@ class TvMedia3 extends PlatformPlayer {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _cancelBufferWatch();
     if (_current == this) {
       _current = null;
       _channel.setMethodCallHandler(null);

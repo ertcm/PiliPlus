@@ -80,6 +80,9 @@ void main() {
     int generation, {
     int? id,
     int position = 1500,
+    bool buffering = false,
+    int buffered = 5000,
+    WidgetTester? clock,
     bool ended = false,
     String? error,
     int? failedAt,
@@ -90,13 +93,13 @@ void main() {
       'id': id ?? backend.id,
       'generation': generation,
       if (error == null || failedAt != null) 'position': failedAt ?? position,
-      'buffer': 5000,
+      'buffer': buffered,
       'duration': 12000,
       'width': 1920,
       'height': 1080,
       'playing': !ended,
       'ended': ended,
-      'buffering': false,
+      'buffering': buffering,
       'error': error,
       'textureId': texture,
       'frameReady': rendered,
@@ -108,7 +111,11 @@ void main() {
         if (bytes != null) channel.codec.decodeEnvelope(bytes);
       },
     );
-    await Future<void>.delayed(Duration.zero);
+    if (clock == null) {
+      await Future<void>.delayed(Duration.zero);
+    } else {
+      await clock.pump();
+    }
   }
 
   const first = Media(
@@ -119,6 +126,92 @@ void main() {
   const second = Media('https://example.invalid/next');
   const cues =
       'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n第一句\n\n00:00:05.000 --> 00:00:07.800\n第二句';
+
+  testWidgets(
+    'stalled VOD reopens once at the same position then offers a retry',
+    (tester) async {
+      await backend.open(first, play: false);
+      await tester.pump(const Duration(seconds: 25));
+      expect(commands, hasLength(1));
+      await backend.play();
+      await tester.pump(const Duration(seconds: 19));
+      expect(backend.sourceGeneration, 1);
+      await event(
+        1,
+        clock: tester,
+        position: 3100,
+        buffering: true,
+        buffered: 3200,
+      );
+      await tester.pump(const Duration(seconds: 19));
+      expect(backend.sourceGeneration, 1);
+      await event(
+        1,
+        clock: tester,
+        position: 3100,
+        buffering: true,
+        buffered: 3200,
+      );
+      await tester.pump(const Duration(seconds: 1));
+      expect(backend.sourceGeneration, 2);
+      expect(commands.last.method, 'open');
+      expect(commands.last.arguments['offset'], 3100);
+      expect(commands.last.arguments['play'], isTrue);
+      await event(1, clock: tester, position: 9200);
+      await tester.pump(const Duration(seconds: 20));
+      expect(backend.lastFailure, contains('TIMEOUT'));
+      expect(backend.state.buffering, isFalse);
+      expect(commands.last.method, 'stop');
+      await tester.pump(const Duration(minutes: 1));
+      expect(backend.sourceGeneration, 2);
+    },
+  );
+
+  testWidgets(
+    'VOD progress, pause, replacement and disposal cancel stale retries',
+    (tester) async {
+      await backend.open(first);
+      await tester.pump(const Duration(seconds: 16));
+      await event(
+        1,
+        clock: tester,
+        position: 1000,
+        buffering: true,
+        buffered: 3500,
+      );
+      await tester.pump(const Duration(seconds: 8));
+      expect(backend.sourceGeneration, 1);
+      await backend.pause();
+      await event(1, clock: tester, buffering: true);
+      await tester.pump(const Duration(seconds: 30));
+      expect(commands.last.method, 'pause');
+      await backend.play();
+      await tester.pump(const Duration(seconds: 10));
+      await backend.open(second);
+      await tester.pump(const Duration(seconds: 12));
+      expect(backend.sourceGeneration, 2);
+      await event(2, clock: tester);
+      await tester.pump(const Duration(seconds: 30));
+      expect(backend.sourceGeneration, 2);
+      await backend.open(first);
+      await backend.dispose();
+      await tester.pump(const Duration(minutes: 1));
+      expect(commands.last.method, 'dispose');
+      expect(backend.lastFailure, isNull);
+    },
+  );
+
+  testWidgets('live and local sources never use the VOD buffer retry', (
+    tester,
+  ) async {
+    await backend.open(
+      const Media('https://example.invalid/live', extras: {'live': '1'}),
+    );
+    await tester.pump(const Duration(minutes: 1));
+    await backend.open(const Media('file:///example.mp4'));
+    await tester.pump(const Duration(minutes: 1));
+    expect(commands.map((call) => call.method), ['open', 'open']);
+  });
 
   testWidgets(
     'Live Photo honors pause, Home, rapid changes, errors and completion',
