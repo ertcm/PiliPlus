@@ -1,12 +1,12 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 20300001,
-  "size": 74896559,
-  "versionName": "2.3.1",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/aa05850c50d3f01a31cc22fc26802a4ed301575d/PiliPlus-TV-2.3.1.apk",
-  "sha256": "69e93dee74e956f68bfcfa90775008e84e753e3277432d9241915f7fb64685e3",
-  "notes": "2.3.1 优化设置页遥控器操作。从侧栏进入时先选中顶部页签，按下键或确认键回到上次选项。长按上下键时高亮行保持完整可见。重新整理设置分类，检查更新移至「系统与更新」。ExoPlayer 点播持续缓冲 20 秒无进展时自动重试一次。",
+  "versionCode": 20300002,
+  "size": 74902791,
+  "versionName": "2.3.2",
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/d4dc14ffd04d8a5129dc63344c35ef41a5673531/PiliPlus-TV-2.3.2.apk",
+  "sha256": "fc77b5048868f4a938cbb9cfcd20c31fcfaa2b2f56ed749f9dea3ae9f7b39dc1",
+  "notes": "2.3.2 修复部分网络下检查更新超时的问题。默认地址不可用时，通过 GitHub 官方 API 读取清单和续传 APK。包含 2.3.1 的设置页焦点、长按滚动、分类和播放缓冲恢复改进。",
   "mirrors": [
-    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.1/PiliPlus-TV-2.3.1.apk"
+    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.2/PiliPlus-TV-2.3.2.apk"
   ]
 }

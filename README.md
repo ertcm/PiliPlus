@@ -4,7 +4,7 @@
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
 
-**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.1/PiliPlus-TV-2.3.1.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/aa05850c50d3f01a31cc22fc26802a4ed301575d/PiliPlus-TV-2.3.1.apk) · [发布说明 2.3.1](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.3.1) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.2/PiliPlus-TV-2.3.2.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/d4dc14ffd04d8a5129dc63344c35ef41a5673531/PiliPlus-TV-2.3.2.apk) · [发布说明 2.3.2](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.3.2) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
 
 首次安装请使用上方 APK。默认每天首次启动时检查更新，可在「设置 → 系统与更新 → 自动检查更新」关闭。确认后才会下载。更新页显示进度，允许通知后也能在通知栏查看。校验通过后显示安装包路径，可用「安装（选择安装器）」手动选择安装器。已安装的用户可在「设置 → 系统与更新 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
 
