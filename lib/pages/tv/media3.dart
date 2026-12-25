@@ -3,6 +3,11 @@ import 'package:PiliPlus/pages/tv/vtt.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart' show tvSegmentDurations;
 
 import 'dart:async' show Timer, unawaited;
+
+import 'package:PiliPlus/plugin/pl_player/models/data_source.dart'
+    show NetworkSource;
+import 'package:PiliPlus/pages/tv/vod_watch.dart';
+
 import 'dart:io';
 
 import 'package:PiliPlus/pages/tv/preferences.dart';
@@ -39,6 +44,7 @@ enum TvDecoderMode {
 /// PiliPlus controller. An old player's events cannot affect a new episode.
 class TvMedia3 extends PlatformPlayer {
   TvMedia3(this.userAgent) : super(configuration: const PlayerConfiguration()) {
+    _current?._stopVod();
     _current?._cancelBufferWatch();
     _current = this;
     _channel.setMethodCallHandler(_receive);
@@ -110,6 +116,136 @@ class TvMedia3 extends PlatformPlayer {
   Media? _source;
   List<({String url, int durationMs})> _parts = const [];
   String? lastFailure;
+  NetworkSource? _vod;
+  final _watch = TvVodWatch();
+  Timer? _poll;
+  int _epoch = 0;
+  bool _recovering = false;
+  int get recoveryCount => _watch.attempts;
+  String? lastRecovery;
+  List<String> _previousHosts = const [];
+
+  void _stopVod() {
+    _poll?.cancel();
+    _poll = null;
+    _epoch++;
+    _recovering = false;
+  }
+
+  void _startVod() {
+    if (_vod == null ||
+        !hasSource ||
+        !_requested ||
+        lastFailure != null ||
+        _poll != null) {
+      return;
+    }
+    _poll = Timer.periodic(const Duration(milliseconds: 500), (_) {
+      if (!_requested || !hasSource || state.completed || lastFailure != null) {
+        _stopVod();
+        return;
+      }
+      final reason = _watch.tick(
+        ready: metrics['ready'] == true,
+        frame: (metrics['frameMs'] as int? ?? -1) >= 0,
+        position: state.position.inMilliseconds,
+        buffer: state.buffer.inMilliseconds,
+        buffering: state.buffering,
+        recovering: _recovering,
+      );
+      if (reason == 'BUDGET_TIMEOUT') {
+        _failVod('BUDGET_TIMEOUT');
+      } else if (reason != null && !_recovering) {
+        unawaited(_recoverVod(reason));
+      }
+    });
+  }
+
+  void _failVod(String reason) {
+    if (!hasSource || lastFailure != null) return;
+    _stopVod();
+    final code = 'Media3 · $reason';
+    lastFailure = code;
+    if (state.playing) playingController.add(false);
+    state
+      ..playing = false
+      ..buffering = false;
+    bufferingController.add(false);
+    errorController.add(code);
+    unawaited(stop().catchError((Object _) {}));
+  }
+
+  Future<void> _recoverVod(String reason) async {
+    if (_recovering || !hasSource || !_requested || _vod == null) return;
+    if (!tvPref('tv.recover', true) || !_watch.retry()) {
+      _failVod(reason);
+      return;
+    }
+    final epoch = _epoch;
+    final generation = _generation;
+    bool active() =>
+        hasSource && _requested && epoch == _epoch && _generation == generation;
+    _recovering = true;
+    lastRecovery = reason;
+    _previousHosts = [
+      for (final key in ['host', 'audioHost'])
+        if (metrics[key] case final String host when host.isNotEmpty) host,
+    ];
+    final previous = state.position;
+    final vod = _vod!;
+    try {
+      final next = await vod.recover?.call(reason, _watch.attempts, active);
+      if (!active()) return;
+      if (next == null) {
+        _failVod(reason);
+        return;
+      }
+      final old = _source!;
+      final cues = _cues;
+      final extras = Map<String, String>.of(old.extras ?? {})
+        ..remove('audio')
+        ..remove('videoCodec');
+      if (next.audioSource case final audio? when audio.isNotEmpty) {
+        extras['audio'] = audio;
+      }
+      if (next.videoCodec case final codec?) extras['videoCodec'] = codec;
+      final start = state.position > previous ? state.position : previous;
+      if (reason.contains('DECOD')) _preferredDecoder = null;
+      final version = _subtitleVersion + 1;
+      await open(
+        Media(
+          next.parts.isEmpty ? next.videoSource : next.parts.first.url,
+          extras: extras,
+          start: start,
+        ),
+        parts: next.parts,
+        play: true,
+        vod: next,
+        recovering: true,
+      );
+      if (hasSource &&
+          _generation == generation + 1 &&
+          _subtitleVersion == version) {
+        _cues = cues;
+        _updateCaption();
+      }
+    } catch (error, trace) {
+      assert(() {
+        debugPrint('recovery failed: ${error.runtimeType}\n$trace');
+        return true;
+      }());
+      if (active() ||
+          (hasSource &&
+              _generation == generation + 1 &&
+              epoch == _epoch &&
+              _requested)) {
+        _failVod(reason);
+      }
+    } finally {
+      if (_epoch == epoch) _recovering = false;
+    }
+  }
+
   Timer? _bufferWatch;
   bool _requested = false;
   int _bufferRetry = -1;
@@ -123,6 +259,10 @@ class TvMedia3 extends PlatformPlayer {
   // Count only time without progress on the current on-demand network source.
   // Pause, replacement and disposal invalidate any pending recovery.
   void _watchBuffer({bool progress = false}) {
+    if (_vod != null) {
+      _startVod();
+      return;
+    }
     if (progress || !_requested || !state.buffering) _cancelBufferWatch();
     if (!_requested ||
         !state.buffering ||
@@ -211,6 +351,20 @@ class TvMedia3 extends PlatformPlayer {
           milliseconds: end > 0 && offset > end ? end : offset,
         );
       }
+      if (_vod != null &&
+          _requested &&
+          tvPref('tv.recover', true) &&
+          (code.contains('IO_') ||
+              code.contains('DECOD') ||
+              code.contains('FORMAT') ||
+              code.contains('TIMEOUT'))) {
+        lastFailure = null;
+        state.buffering = true;
+        bufferingController.add(true);
+        _startVod();
+        unawaited(_recoverVod('${m["error"]}'));
+        return;
+      }
       if (state.playing) playingController.add(false);
       if (state.buffering) bufferingController.add(false);
       state
@@ -232,6 +386,15 @@ class TvMedia3 extends PlatformPlayer {
     state.buffering = m['buffering'] == true;
     state.position = Duration(milliseconds: m['position']);
     state.buffer = Duration(milliseconds: m['buffer']);
+    if (_recovering &&
+        m['ready'] == true &&
+        (m['frameMs'] as int? ?? -1) >= 0 &&
+        state.position > position &&
+        !state.buffering) {
+      // Original route recovered while the address refresh was in flight.
+      _epoch++;
+      _recovering = false;
+    }
     if (ended) _requested = false;
     _watchBuffer(progress: state.position != position || state.buffer > buffer);
     final length = m['duration'] as int;
@@ -278,8 +441,19 @@ class TvMedia3 extends PlatformPlayer {
     Playable playable, {
     bool play = true,
     List<({String url, int durationMs})> parts = const [],
+    NetworkSource? vod,
+    bool recovering = false,
   }) async {
     if (_disposed || _current != this) return;
+    if (!recovering) {
+      _stopVod();
+      _watch.reset();
+      _previousHosts = const [];
+      lastRecovery = null;
+    } else {
+      _watch.reopened();
+    }
+    _vod = vod?.routes == null ? null : vod;
     lastFailure = null;
     _cancelBufferWatch();
     _requested = play;
@@ -314,8 +488,22 @@ class TvMedia3 extends PlatformPlayer {
       parts.map((p) => p.durationMs),
       int.tryParse('${media.extras?['durationMs']}') ?? 0,
     );
-    await _send('open', {
+    final openingRequest = _send('open', {
       'url': media.uri,
+      if (_vod?.routes case final routes?)
+        'vod': {
+          ...routes,
+          if (recovering && lastRecovery == 'BUFFERING_TIMEOUT')
+            'avoid': _previousHosts,
+          'preferredHost': tvPref('tv.preferredHost', ''),
+          'failover': tvPref('tv.failover', true),
+          'audioFallback': tvPref('tv.audioFallback', true),
+          'warm': tvPref('tv.warmCdn', true),
+          'diagnostic':
+              tvPref('tv.flowLog', false) ||
+              const bool.fromEnvironment('tv.flowLog'),
+          'cache': tvPref('tv.cache', true) ? tvPref('tv.cacheMb', 512) : 0,
+        },
       if (parts.isNotEmpty)
         'parts': [
           for (final (i, p) in parts.indexed)
@@ -349,6 +537,16 @@ class TvMedia3 extends PlatformPlayer {
                   : Pref.bufferSize)
               .round(),
     });
+    if (_vod != null) {
+      await openingRequest.timeout(
+        const Duration(seconds: 6),
+        onTimeout: () {
+          if (hasSource && _generation == opening) _failVod('OPEN_TIMEOUT');
+        },
+      );
+    } else {
+      await openingRequest;
+    }
     if (opening == _generation) _watchBuffer();
   }
 
@@ -408,6 +606,7 @@ class TvMedia3 extends PlatformPlayer {
               : src.copyWith(start: state.position),
           play: play,
           parts: _parts,
+          vod: _vod,
         );
       } finally {
         // A failed platform call can be retried manually. Keep captions
@@ -431,6 +630,8 @@ class TvMedia3 extends PlatformPlayer {
 
   @override
   Future<void> pause() {
+    _stopVod();
+    _watch.reset();
     _requested = false;
     _cancelBufferWatch();
     return _send('pause');
@@ -438,6 +639,7 @@ class TvMedia3 extends PlatformPlayer {
 
   @override
   Future<void> stop() {
+    _stopVod();
     _requested = false;
     _cancelBufferWatch();
     return _send('stop');
@@ -447,6 +649,8 @@ class TvMedia3 extends PlatformPlayer {
   Future<void> playOrPause() => state.playing ? pause() : play();
   @override
   Future<void> seek(Duration duration) {
+    _stopVod();
+    _watch.reset();
     _watchBuffer(progress: true);
     final target = duration.isNegative
         ? Duration.zero
@@ -527,6 +731,7 @@ class TvMedia3 extends PlatformPlayer {
   Future<void> dispose() async {
     if (_disposed) return;
     _disposed = true;
+    _stopVod();
     _cancelBufferWatch();
     if (_current == this) {
       _current = null;

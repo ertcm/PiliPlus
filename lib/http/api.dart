@@ -17,6 +17,7 @@ abstract final class Api {
 
   // 视频流
   // https://github.com/SocialSisterYi/bilibili-API-collect/blob/master/docs/video/videostream_url.md
+  static const String ugcNormalUrl = '/x/player/playurl';
   static const String ugcUrl = '/x/player/wbi/playurl';
 
   // 番剧视频流

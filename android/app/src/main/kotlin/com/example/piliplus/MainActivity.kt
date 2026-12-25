@@ -8,6 +8,12 @@ import com.ryanheise.audioservice.AudioServiceActivity
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : AudioServiceActivity() {
+    // This firmware crashed in libgui BLASTBufferQueue on rapid re-entry.
+    // Keep Flutter off a second SurfaceView on the affected platform only.
+    override fun getRenderMode(): io.flutter.embedding.android.RenderMode =
+        if (tvTextureWorkaround) io.flutter.embedding.android.RenderMode.texture
+        else super.getRenderMode()
+
     private var tvDevice: TvDevice? = null
     private var updateChannel: io.flutter.plugin.common.MethodChannel? = null
     private var tvMedia: TvMedia? = null
@@ -86,3 +92,8 @@ class MainActivity : AudioServiceActivity() {
         AndroidHelper.isPipMode = isInPictureInPictureMode
     }
 }
+
+
+internal val tvTextureWorkaround: Boolean
+    get() = Build.VERSION.SDK_INT == 36 && Build.BOARD.equals("raphael", ignoreCase = true) &&
+        Build.HARDWARE == "qcom"

@@ -249,6 +249,21 @@ extension _Inspection on TvPlayerState {
         '播放速度    ${player.playbackSpeed} ×',
       ],
       ..._metrics(),
+      if (player.videoPlayerController
+          case TvMedia3(:final metrics, :final lastRecovery)
+          when ctr != null &&
+              !ctr.isFileSource &&
+              metrics.containsKey('frameMs')) ...[
+        if ((metrics['audioHost'] as String?)?.isNotEmpty == true)
+          '音频 CDN    ${metrics['audioHost']}',
+        '视频 / 音频    ${(metrics['videoBps'] / 1024).round()} / ${(metrics['audioBps'] / 1024).round()} KB/s',
+        '首字节（视频 / 音频）    ${metrics['videoMs'] == -1 ? '—' : metrics['videoMs']} / ${metrics['audioMs'] == -1 ? '—' : metrics['audioMs']} ms',
+        '首帧    ${metrics['frameMs'] == -1 ? '等待中' : "${metrics['frameMs']} ms"}    换线 ${metrics['switches']} 次',
+        '读取缓存    ${(metrics['cacheBytes'] / 1048576).toStringAsFixed(1)} MB',
+        if (lastRecovery != null) '上次恢复    $lastRecovery',
+        if (metrics['videoError'] != '') '视频线路异常    ${metrics['videoError']}',
+        if (metrics['audioError'] != '') '音频线路异常    ${metrics['audioError']}',
+      ],
       if (player.videoPlayerController case TvMedia3(decoderRetried: true))
         '本次播放遇到解码异常，已自动重试一次。',
       if (player.videoPlayerController case TvMedia3(avcCompatibility: true))

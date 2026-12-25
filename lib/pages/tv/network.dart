@@ -96,6 +96,27 @@ extension _TvNetwork on _TvHomeState {
     return pending ? '$label · 重启生效' : label;
   }
 
+  static const _media = MethodChannel('piliplus.tv/media');
+
+  Future<void> _clearPlaybackCache() async {
+    try {
+      final bytes = await _media.invokeMethod<int>('cacheSize') ?? 0;
+      if (!mounted ||
+          !await tvConfirm(
+            context,
+            '清除播放缓存',
+            '将移除 ${(bytes / 1048576).toStringAsFixed(1)} MB 点播临时数据及播放地址。已下载的离线视频不受影响。',
+          )) {
+        return;
+      }
+      TvPlayInfo.clear();
+      final done = await _media.invokeMethod<bool>('cacheClear');
+      SmartDialog.showToast(done == true ? '已清除播放缓存' : '当前播放结束后清除缓存');
+    } on PlatformException {
+      SmartDialog.showToast('播放缓存暂时无法清理');
+    }
+  }
+
   List<_Option> get _networkOptions => [
     _choice(
       '接口类别（推荐与 UP 投稿）',
@@ -117,9 +138,17 @@ extension _TvNetwork on _TvHomeState {
       },
     ),
     _flag('仅使用 IPv4（重启生效，播放使用 ExoPlayer）', 'tv.ipv4'),
+    _flag(
+      '智能选择 CDN',
+      'tv.smartCdn',
+      VideoUtils.cdnService == CDNService.backupUrl,
+    ),
     (
       label: 'CDN 设置',
-      value: VideoUtils.cdnService.desc,
+      value:
+          tvPref('tv.smartCdn', VideoUtils.cdnService == CDNService.backupUrl)
+          ? '智能选择 · 手动选择可固定首选线路'
+          : VideoUtils.cdnService.desc,
       action: () async {
         if (Pref.cdnSpeedTest &&
             !await tvConfirm(
@@ -149,11 +178,64 @@ extension _TvNetwork on _TvHomeState {
               );
         if (choice == null) return;
         VideoUtils.cdnService = choice;
-        await GStorage.setting.put(SettingBoxKey.CDNService, choice.name);
+        await GStorage.setting.putAll({
+          SettingBoxKey.CDNService: choice.name,
+          'tv.smartCdn': false,
+        });
         if (mounted) _refreshOptions();
       },
     ),
     _switch('CDN 测速', Pref.cdnSpeedTest, SettingBoxKey.cdnSpeedTest),
+    (
+      label: '自定义首选 CDN',
+      value: tvPref('tv.preferredHost', '').isEmpty
+          ? '跟随线路选择'
+          : tvPref('tv.preferredHost', ''),
+      action: () async {
+        final host = await tvInput(
+          context,
+          '优先使用匹配的原始线路',
+          initial: tvPref('tv.preferredHost', ''),
+          hint: '填写域名，留空取消。仅匹配播放接口返回的地址。',
+          validate: (v) =>
+              v.isEmpty ||
+                  v.length <= 253 &&
+                      RegExp(r'^[a-zA-Z0-9-]+(\.[a-zA-Z0-9-]+)+$').hasMatch(v)
+              ? null
+              : '只需填写域名',
+        );
+        if (host == null) return;
+        await GStorage.setting.put('tv.preferredHost', host.toLowerCase());
+        if (mounted) _refreshOptions();
+      },
+    ),
+    _flag('线路异常自动切换', 'tv.failover', true),
+    _flag('音频线路独立切换', 'tv.audioFallback', true),
+    _flag('CDN 预连接', 'tv.warmCdn', true),
+    (
+      label: '清除线路历史记录',
+      value: '重置本次运行的测速和失败记录',
+      action: () async {
+        await _media.invokeMethod<void>('routeReset');
+        SmartDialog.showToast('已重置线路记录');
+      },
+    ),
+    _flag('播放地址预加载与缓存', 'tv.preload', true),
+    _flag('播放失败自动恢复', 'tv.recover', true),
+    _flag('编码异常自动切换', 'tv.autoCodec', true),
+    _flag('恢复失败后自动降低画质', 'tv.autoLower'),
+    _flag('视频播放缓存', 'tv.cache', true),
+    _limit(
+      '播放缓存容量',
+      'tv.cacheMb',
+      tvPref('tv.cacheMb', 512).toDouble(),
+      'MB',
+      32,
+      4096,
+      integer: true,
+    ),
+    (label: '清除播放缓存', value: '查看占用并清理', action: _clearPlaybackCache),
+    _flag('播放网络诊断日志', 'tv.flowLog'),
     _switch(
       '音频不替换 CDN',
       Pref.disableAudioCDN,

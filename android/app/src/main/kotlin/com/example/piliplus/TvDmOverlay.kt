@@ -19,7 +19,8 @@ internal class TvDmOverlay(
     private val changed: (SurfaceHolder?) -> Unit
 ) : SurfaceHolder.Callback {
     private var view: SurfaceView? = null
-    private var disabled = false
+    // Keep using the native rasterizer but present through its Flutter texture.
+    private var disabled = tvTextureWorkaround
 
     fun configure(displayHeight: Int, bufferWidth: Int, bufferHeight: Int) {
         if (disabled) return

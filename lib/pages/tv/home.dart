@@ -18,6 +18,7 @@ import 'package:PiliPlus/pages/tv/maintenance.dart';
 import 'package:PiliPlus/pages/tv/updates.dart';
 
 import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/pages/tv/play_info.dart';
 import 'package:PiliPlus/pages/tv/verification.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
 

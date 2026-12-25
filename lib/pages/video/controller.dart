@@ -25,6 +25,8 @@ import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
+import 'package:PiliPlus/pages/tv/play_info.dart';
+import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart' show tvSourceHint;
 import 'package:PiliPlus/pages/tv/vtt.dart' show tvSubtitleIndex;
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
@@ -818,6 +820,132 @@ class VideoDetailController extends GetxController
     return null;
   }
 
+  NetworkSource _networkSource() {
+    final session = Accounts.videoSession;
+    final request = _sourceRequest;
+    final audio = data.dash?.audio
+        ?.where((a) => a.id == currentAudioQa?.code)
+        .firstOrNull;
+    final parts = data.durl;
+    final urls = <String, List<String>>{
+      if (data.dash?.video?.isNotEmpty == true)
+        videoUrl!: firstVideo.playUrls.toList(),
+      if (audio != null && audioUrl != null) audioUrl!: audio.playUrls.toList(),
+      if (parts != null && parts.length == 1)
+        videoUrl!: parts.first.playUrls.toList(),
+      if (parts != null && parts.length == _videoParts.length)
+        for (final (i, part) in parts.indexed)
+          _videoParts[i].url: part.playUrls.toList(),
+    };
+    return NetworkSource(
+      videoSource: videoUrl!,
+      audioSource: audioUrl,
+      parts: _videoParts,
+      videoCodec: firstVideo.codecs?.split('.').first,
+      routes: PlatformUtils.isTV
+          ? {
+              'urls': urls,
+              'bitrate': firstVideo.bandWidth ?? 0,
+              'originalAudio': VideoUtils.disableAudioCDN,
+              'smart': tvPref(
+                'tv.smartCdn',
+                VideoUtils.cdnService.name == 'backupUrl',
+              ),
+            }
+          : null,
+      recover: !PlatformUtils.isTV
+          ? null
+          : (reason, attempt, active) async {
+              bool valid() =>
+                  active() &&
+                  !isClosed &&
+                  !tvCovered &&
+                  ownsPlayer &&
+                  !isQuerying &&
+                  request == _sourceRequest &&
+                  session == Accounts.videoSession;
+              if (!valid()) return null;
+              var model = data;
+              final quality = firstVideo.id;
+              final decode =
+                  reason.contains('DECOD') ||
+                  reason.contains('FORMAT') ||
+                  reason.contains('FRAME');
+              if (!decode && attempt <= 2 || decode && attempt == 2) {
+                final token = CancelToken();
+                final fresh =
+                    await _getVideoUrl(
+                      VideoQuality.hdrVivid.code,
+                      token,
+                      currLang.value,
+                      refresh: true,
+                    ).timeout(
+                      const Duration(seconds: 5),
+                      onTimeout: () {
+                        token.cancel();
+                        return const Error('刷新播放地址超时');
+                      },
+                    );
+                if (!valid()) return null;
+                if (fresh case Success(:final response)) {
+                  model = response;
+                } else if (fresh case Error(:final errMsg)
+                    when errMsg?.contains('验证') == true) {
+                  return null;
+                }
+              }
+              if (!valid()) return null;
+              final videos = model.dash?.video;
+              if (data.dash?.video?.isNotEmpty == true &&
+                  (videos == null || videos.isEmpty)) {
+                return null;
+              }
+              final other =
+                  tvPref('tv.autoCodec', true) && (decode || attempt >= 2);
+              final lower = tvPref('tv.autoLower', false) && attempt >= 3;
+              var q = quality;
+              if (lower && videos != null) {
+                final choices =
+                    videos.map((v) => v.id).where((v) => v < quality).toList()
+                      ..sort();
+                q = choices.lastOrNull ?? quality;
+              }
+              if (videos != null && !videos.any((v) => v.id == q)) {
+                if (!lower) model = data;
+              }
+              final order = <VideoDecodeFormatType>{
+                if (other && currentDecodeFormats != VideoDecodeFormatType.AVC)
+                  VideoDecodeFormatType.AVC,
+                if (other)
+                  ...preferCodecs.where((c) => c != currentDecodeFormats),
+                currentDecodeFormats,
+                ...preferCodecs,
+              };
+              final selected = VideoUtils.resolveStreams(
+                model,
+                quality: q,
+                audioQuality:
+                    currentAudioQa?.code ?? plPlayerController.cacheAudioQa,
+                codecs: order.toList(),
+              );
+              if (!valid() || (!lower && selected.video.id != quality)) {
+                return null;
+              }
+              data = model;
+              _videoParts = selected.parts;
+              firstVideo = selected.video;
+              currentAudioQa = selected.audio;
+              currentDecodeFormats = selected.codec;
+              currentVideoQa.value = firstVideo.quality;
+              videoUrl = selected.videoUrl;
+              audioUrl = selected.audioUrl;
+              final next = _networkSource();
+              plPlayerController.dataSource = next;
+              return next;
+            },
+    );
+  }
+
   Future<void> playerInit({
     bool? autoplay,
     bool autoFullScreenFlag = false,
@@ -837,12 +965,7 @@ class VideoDetailController extends GetxController
               hasDashAudio: entry.hasDashAudio,
               durations: entry.progressiveDurations,
             )
-          : NetworkSource(
-              videoSource: videoUrl!,
-              audioSource: audioUrl,
-              parts: _videoParts,
-              videoCodec: firstVideo.codecs?.split('.').first,
-            ),
+          : _networkSource(),
       seekTo: seek,
       duration: data.timeLength == null
           ? null
@@ -920,7 +1043,23 @@ class VideoDetailController extends GetxController
     CancelToken token,
     String? language, {
     bool supplemental = false,
+    bool refresh = false,
   }) {
+    if (PlatformUtils.isTV &&
+        !supplemental &&
+        (_actualVideoType ?? videoType) == .ugc &&
+        epId == null) {
+      return TvPlayInfo.get(
+        bvid,
+        cid.value,
+        language,
+        plPlayerController.tryLook,
+        plPlayerController.enableAudioNormalization,
+        token,
+        refresh: refresh,
+        target: plPlayerController.cacheVideoQa,
+      );
+    }
     return VideoHttp.videoUrl(
       cid: cid.value,
       bvid: bvid,
@@ -1086,11 +1225,24 @@ class VideoDetailController extends GetxController
       return true;
     }
 
-    final result = await _getVideoUrl(
+    final query = _getVideoUrl(
       VideoQuality.hdrVivid.code,
       token,
       language,
+      refresh: fromReset,
     );
+    final result = PlatformUtils.isTV
+        ? await query.timeout(
+            const Duration(seconds: 9),
+            onTimeout: () {
+              if (!stale()) {
+                _tvSourceFailure('播放地址请求超时，请重新加载', preservePlayback);
+              }
+              token.cancel();
+              return const Error('请求超时');
+            },
+          )
+        : await query;
     if (expired()) return;
     if (result case Success(:final response)) {
       if (response.dash?.video?.isNotEmpty == true) {

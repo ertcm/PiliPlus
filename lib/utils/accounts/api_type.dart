@@ -102,6 +102,7 @@ abstract final class ApiType {
     // progress
     AccountType.video: {
       Api.ugcUrl,
+      Api.ugcNormalUrl,
       Api.pgcUrl,
       Api.pugvUrl,
       Api.ogvUrl,

@@ -1,3 +1,6 @@
+import 'package:PiliPlus/plugin/pl_player/models/data_source.dart'
+    show NetworkSource;
+
 import 'dart:async';
 import 'dart:io';
 
@@ -126,6 +129,175 @@ void main() {
   const second = Media('https://example.invalid/next');
   const cues =
       'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n第一句\n\n00:00:05.000 --> 00:00:07.800\n第二句';
+
+  testWidgets('routed VOD survives a failed source and keeps both lists', (
+    tester,
+  ) async {
+    (bool, int)? observed;
+    final routes = <String, Object>{
+      'urls': {
+        'https://example.invalid/test': [
+          'https://example.invalid/test',
+          'https://example.invalid/backup',
+        ],
+      },
+    };
+    await backend.open(
+      first,
+      vod: NetworkSource(
+        videoSource: first.uri,
+        audioSource: null,
+        routes: routes,
+        recover: (reason, attempt, active) async {
+          observed = (active(), attempt);
+          return NetworkSource(
+            videoSource: second.uri,
+            audioSource: 'https://example.invalid/audio2',
+            routes: routes,
+          );
+        },
+      ),
+    );
+    await event(
+      1,
+      clock: tester,
+      position: 4300,
+      buffering: true,
+      buffered: 4300,
+    );
+    for (int i = 0; i < 12; i++) {
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    expect(observed, (true, 1));
+    expect(backend.lastFailure, isNull);
+    expect(backend.lastRecovery, 'BUFFERING_TIMEOUT');
+    final opens = commands.where((c) => c.method == 'open').toList();
+    expect(opens, hasLength(2));
+    expect(opens.last.arguments['offset'], 4300);
+    expect(opens.last.arguments['audio'], 'https://example.invalid/audio2');
+    expect(opens.last.arguments['vod']['urls'], routes['urls']);
+    await backend.stop();
+  });
+  testWidgets('a fresh frame cancels an obsolete recovery', (tester) async {
+    final pending = Completer<NetworkSource?>();
+    await backend.open(
+      first,
+      vod: NetworkSource(
+        videoSource: first.uri,
+        audioSource: null,
+        routes: const {},
+        recover: (reason, attempt, active) => pending.future,
+      ),
+    );
+    await tester.pump(const Duration(seconds: 6));
+    expect(backend.lastRecovery, 'BUFFERING_TIMEOUT');
+    await messenger.handlePlatformMessage(
+      channel.name,
+      channel.codec.encodeMethodCall(
+        MethodCall('state', {
+          'id': backend.id,
+          'generation': 1,
+          'position': 2555,
+          'duration': 12000,
+          'buffer': 6800,
+          'frameMs': 5500,
+          'ready': true,
+          'playing': true,
+          'buffering': false,
+          'width': 1280,
+          'height': 720,
+        }),
+      ),
+      (bytes) {},
+    );
+    pending.complete(
+      NetworkSource(
+        videoSource: second.uri,
+        audioSource: null,
+        routes: const {},
+      ),
+    );
+    await tester.pump();
+    expect(commands.where((e) => e.method == 'open'), hasLength(1));
+    expect(backend.state.position.inMilliseconds, 2555);
+    await backend.stop();
+  });
+  testWidgets(
+    'a bad HTTP response refreshes a requested route, preserving the offset',
+    (tester) async {
+      final failed = <String>[];
+      await backend.open(
+        first,
+        vod: NetworkSource(
+          videoSource: first.uri,
+          audioSource: null,
+          routes: const {},
+          recover: (reason, attempt, active) async {
+            failed.add(reason);
+            return NetworkSource(
+              videoSource: second.uri,
+              audioSource: null,
+              routes: const {},
+            );
+          },
+        ),
+      );
+      await event(
+        1,
+        clock: tester,
+        error: 'ERROR_CODE_IO_BAD_HTTP_STATUS',
+        failedAt: 7200,
+      );
+      await tester.pump();
+      expect(failed, ['ERROR_CODE_IO_BAD_HTTP_STATUS']);
+      expect(commands.last.arguments['offset'], 7200);
+      expect(commands.last.arguments['url'], second.uri);
+      expect(commands.last.arguments['audio'], isNull);
+      await event(
+        1,
+        clock: tester,
+        error: 'ERROR_CODE_IO_BAD_HTTP_STATUS',
+        failedAt: 123,
+      );
+      expect(failed, hasLength(1));
+      await backend.stop();
+    },
+  );
+  testWidgets('a late recovery cannot restart paused or replaced media', (
+    tester,
+  ) async {
+    for (final replace in [false, true]) {
+      final pending = Completer<NetworkSource?>();
+      await backend.open(
+        first,
+        vod: NetworkSource(
+          videoSource: first.uri,
+          audioSource: null,
+          routes: const {},
+          recover: (reason, attempt, active) => pending.future,
+        ),
+      );
+      for (int i = 0; i < 12; i++) {
+        await tester.pump(const Duration(milliseconds: 500));
+      }
+      expect(backend.lastRecovery, 'BUFFERING_TIMEOUT');
+      if (replace) {
+        await backend.open(second, play: false);
+      } else {
+        await backend.pause();
+      }
+      final count = commands.length;
+      pending.complete(
+        NetworkSource(
+          videoSource: second.uri,
+          audioSource: null,
+          routes: const {},
+        ),
+      );
+      await tester.pump(const Duration(seconds: 35));
+      expect(commands.length, count);
+    }
+  });
 
   testWidgets(
     'stalled VOD reopens once at the same position then offers a retry',

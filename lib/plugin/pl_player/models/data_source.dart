@@ -30,8 +30,17 @@ sealed class DataSource {
 }
 
 class NetworkSource extends DataSource {
+  final Map<String, Object>? routes;
+  final Future<NetworkSource?> Function(
+    String reason,
+    int attempt,
+    bool Function() active,
+  )?
+  recover;
   final String? videoCodec;
   NetworkSource({
+    this.routes,
+    this.recover,
     this.videoCodec,
     required super.videoSource,
     required super.audioSource,

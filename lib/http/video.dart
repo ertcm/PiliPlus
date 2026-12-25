@@ -250,6 +250,8 @@ abstract final class VideoHttp {
     bool voiceBalance = false,
     bool fallback = false,
     bool allowVerification = true,
+    bool normalEndpoint = false,
+    void Function(Map<String, dynamic>)? capture,
     CancelToken? cancelToken,
   }) async {
     if (cancelToken?.isCancelled == true) return const Error('已取消');
@@ -260,40 +262,57 @@ abstract final class VideoHttp {
         : null;
     final dmImgStr = Utils.base64EncodeRandomString(16, 64);
     final dmCoverImgStr = Utils.base64EncodeRandomString(32, 128);
-    final params = await WbiSign.makSign({
-      'avid': ?avid,
-      'bvid': ?bvid,
-      'ep_id': ?epid,
-      'season_id': ?seasonId,
-      'cid': cid,
-      'qn': qn,
-      // 获取所有格式的视频
-      'fnval': 4048,
-      'fourk': 1,
-      'fnver': 0,
-      'voice_balance': voiceBalance ? 1 : 0,
-      'gaia_source': 'pre-load',
-      'isGaiaAvoided': true,
-      'web_location': 1315873,
-      if (videoType != .ugc && !fallback) ...{
-        'biz_type': ?videoType.bizType,
-        'scene': 'normal',
-        'from_client': 'BROWSER',
-        'drm_tech_type': 0,
-        'app_id': 100,
-      },
-      // 免登录查看1080p
-      if (tryLook) 'try_look': 1,
-      'dm_img_list': '[]',
-      'dm_img_str': dmImgStr,
-      'dm_cover_img_str': dmCoverImgStr,
-      'dm_img_inter': '{"ds":[],"wh":[0,0,0],"of":[0,0,0]}',
-      'cur_language': ?language,
-    });
+    final params = normalEndpoint && videoType == .ugc
+        ? <String, dynamic>{
+            'avid': ?avid,
+            'bvid': ?bvid,
+            'cid': cid,
+            'qn': qn,
+            'fnval': 4048,
+            'fourk': 1,
+            'fnver': 0,
+            'voice_balance': voiceBalance ? 1 : 0,
+            if (tryLook) 'try_look': 1,
+            'cur_language': ?language,
+          }
+        : await WbiSign.makSign({
+            'avid': ?avid,
+            'bvid': ?bvid,
+            'ep_id': ?epid,
+            'season_id': ?seasonId,
+            'cid': cid,
+            'qn': qn,
+            // 获取所有格式的视频
+            'fnval': 4048,
+            'fourk': 1,
+            'fnver': 0,
+            'voice_balance': voiceBalance ? 1 : 0,
+            'gaia_source': 'pre-load',
+            'isGaiaAvoided': true,
+            'web_location': 1315873,
+            if (videoType != .ugc && !fallback) ...{
+              'biz_type': ?videoType.bizType,
+              'scene': 'normal',
+              'from_client': 'BROWSER',
+              'drm_tech_type': 0,
+              'app_id': 100,
+            },
+            // 免登录查看1080p
+            if (tryLook) 'try_look': 1,
+            'dm_img_list': '[]',
+            'dm_img_str': dmImgStr,
+            'dm_cover_img_str': dmCoverImgStr,
+            'dm_img_inter': '{"ds":[],"wh":[0,0,0],"of":[0,0,0]}',
+            'cur_language': ?language,
+          });
 
     try {
       final res = await Request().get(
-        fallback ? videoType.fallbackApi : videoType.api,
+        normalEndpoint && videoType == .ugc
+            ? Api.ugcNormalUrl
+            : fallback
+            ? videoType.fallbackApi
+            : videoType.api,
         queryParameters: params,
         cancelToken: cancelToken,
       );
@@ -308,6 +327,7 @@ abstract final class VideoHttp {
         switch (videoType) {
           case .ugc:
             data = PlayUrlModel.fromJson(res.data['data']);
+            capture?.call(res.data['data']);
 
           // ogv
           case .pgc || .pugv when !fallback:

@@ -9,6 +9,7 @@ import 'dart:async';
 import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/verification.dart';
 import 'package:PiliPlus/pages/tv/media3.dart';
+import 'package:PiliPlus/pages/tv/play_info.dart';
 import 'package:PiliPlus/pages/tv/touch.dart';
 import 'package:PiliPlus/pages/tv/shot_window.dart';
 import 'package:media_kit/media_kit.dart' show NativePlayer;
@@ -319,6 +320,18 @@ class TvPlayerState extends State<TvPlayer> {
 
   @override
   void dispose() {
+    _warmNext?.cancel();
+    final source = video;
+    if (source != null &&
+        !source.isFileSource &&
+        source.ownsPlayer &&
+        player.positionInMilliseconds > 0) {
+      TvPlayInfo.progress(
+        source.bvid,
+        source.cid.value,
+        player.positionInMilliseconds,
+      );
+    }
     _checkpointTimer?.cancel();
     _checkpointLifecycle?.dispose();
     _checkpoint();
@@ -333,7 +346,43 @@ class TvPlayerState extends State<TvPlayer> {
     super.dispose();
   }
 
+  Timer? _warmNext;
+  void _preloadNext() {
+    final v = video;
+    if (!mounted ||
+        !playing ||
+        v == null ||
+        !v.isUgc ||
+        v.isFileSource ||
+        v.tvCovered ||
+        !player.visible ||
+        _hasStory ||
+        !tvPref('tv.preload', true)) {
+      return;
+    }
+    final detail = intro?.videoDetail.value;
+    final pages = detail?.pages;
+    if (detail?.bvid == v.bvid && pages != null) {
+      final i = pages.indexWhere((e) => e.cid == v.cid.value);
+      if (i >= 0 && i + 1 < pages.length) {
+        unawaited(TvPlayInfo.warm(v.bvid, pages[i + 1].cid));
+        return;
+      }
+    }
+    final list = queue;
+    if (list == null) return;
+    final i = list.indexOf(v.bvid);
+    if (i >= 0 && i + 1 < list.entries.length) {
+      final next = list.entries[i + 1];
+      unawaited(TvPlayInfo.warm(next.bvid, next.cid));
+    }
+  }
+
   void _status(PlayerStatus status) {
+    _warmNext?.cancel();
+    if (mounted && !streaming && status.isPlaying) {
+      _warmNext = Timer(const Duration(seconds: 5), _preloadNext);
+    }
     if (mounted && !status.isPlaying) _checkpoint();
     if (!mounted || panelOpen || ModalRoute.isCurrentOf(context) != true) {
       return;

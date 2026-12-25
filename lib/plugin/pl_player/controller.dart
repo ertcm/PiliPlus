@@ -1135,6 +1135,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
         ),
         play: false,
         parts: dataSource.parts,
+        vod: !isLive && dataSource is NetworkSource ? dataSource : null,
       );
       return;
     }

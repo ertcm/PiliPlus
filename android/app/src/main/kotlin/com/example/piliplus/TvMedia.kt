@@ -69,10 +69,41 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     private var fps = 0.0
     private var speed = 0L
     private var host = ""
+    private var videoTrack = TvTrack("video")
+    private var audioTrack = TvTrack("audio")
+    private var firstFrameMs = -1L
+    private var diagnostic = false
 
     init {
         engine.platformViewsController.registry.registerViewFactory("piliplus.tv/video", this)
         channel.setMethodCallHandler { call, result ->
+            if (call.method == "preheat") {
+                val client = clients.get(call.argument<Boolean>("ipv4") == true,
+                    call.argument<String>("proxyHost"), call.argument<Int>("proxyPort"))
+                TvRoutes.warm(client, call.argument<List<String>>("urls").orEmpty())
+                TvRoutes.io.execute {
+                    // Populate Media3 codec query caches without reserving a decoder or surface.
+                    for (mime in listOf(MimeTypes.VIDEO_H264, MimeTypes.VIDEO_H265, MimeTypes.VIDEO_AV1)) {
+                        runCatching { decoderCandidates(mime, false, false) }
+                    }
+                }
+                result.success(null)
+                return@setMethodCallHandler
+            }
+            if (call.method == "routeReset") {
+                TvRoutes.clear()
+                result.success(null)
+                return@setMethodCallHandler
+            }
+            if (call.method == "cacheClear" || call.method == "cacheSize") {
+                TvRoutes.io.execute {
+                    val value = runCatching {
+                        if (call.method == "cacheClear") TvVodCache.clear(context) else TvVodCache.size(context)
+                    }
+                    handler.post { value.fold({ result.success(it) }, { result.error("CACHE", it.javaClass.simpleName, null) }) }
+                }
+                return@setMethodCallHandler
+            }
             val id = call.argument<Number>("id")?.toLong() ?: 0L
             val requestGeneration = call.argument<Number>("generation")?.toLong() ?: 0L
             if (call.method != "open" && (id != session || requestGeneration != generation)) {
@@ -84,6 +115,7 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                     "open" -> {
                         val live = call.argument<Boolean>("live") == true
                         val sec = (call.argument<Int>("buffer") ?: 0).takeIf { it > 0 } ?: if (live) 8 else 40
+                        val vod = call.argument<Map<String, Any>>("vod")
                         val config = PlaybackConfig(
                             live, call.argument<Int>("render") ?: 0,
                             call.argument<Boolean>("software") == true,
@@ -91,7 +123,8 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                             sec.coerceIn(3, 300) * 1000,
                             (call.argument<Int>("mb") ?: 0).coerceIn(0, 256),
                             call.argument<String>("preferredDecoder"),
-                            call.argument<String>("videoCodec")
+                            call.argument<String>("videoCodec"),
+                            vod != null, (vod?.get("bitrate") as? Number)?.toLong() ?: 0
                         )
                         val old = player
                         if (old != null && session == id && requestGeneration <= generation) {
@@ -114,32 +147,80 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                         speed = 0
                         fps = 0.0
                         frameReady = false
+                        firstFrameMs = -1L
+                        diagnostic = vod?.get("diagnostic") == true
+                        videoTrack = TvTrack("video")
+                        audioTrack = TvTrack("audio")
+                        if (diagnostic) android.util.Log.i("PiliPlusFlow", "prepare $mediaKey")
                         if (outputId == id) shutter?.visibility = View.VISIBLE
                         val ipv4 = call.argument<Boolean>("ipv4") == true
                         val client = clients.get(
                             ipv4, call.argument<String>("proxyHost"), call.argument<Int>("proxyPort")
                         )
-                        val http = OkHttpDataSource.Factory(client)
+                        val mediaClient = if (vod == null) client else client.newBuilder()
+                            .connectTimeout(4, java.util.concurrent.TimeUnit.SECONDS)
+                            .readTimeout(4, java.util.concurrent.TimeUnit.SECONDS).build()
+                        fun httpFor(c: okhttp3.OkHttpClient) = OkHttpDataSource.Factory(c)
                             .setUserAgent(call.argument<String>("ua")!!)
                             .setDefaultRequestProperties(mapOf("Referer" to "https://www.bilibili.com/"))
+                        val http = httpFor(mediaClient)
+                        // Limit a cold first mirror only. Single-URL sources, warm readers and
+                        // the remaining candidates retain the normal connection/read allowance.
+                        val initialHttp by lazy {
+                            httpFor(mediaClient.newBuilder()
+                                .connectTimeout(1600, java.util.concurrent.TimeUnit.MILLISECONDS)
+                                .readTimeout(1800, java.util.concurrent.TimeUnit.MILLISECONDS)
+                                .retryOnConnectionFailure(false).build())
+                        }
                         val counter = AtomicLong()
                         bytes = counter
-                        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)
-                            .setTransferListener(object : androidx.media3.datasource.TransferListener {
+                        val listener = object : androidx.media3.datasource.TransferListener {
                                 override fun onTransferInitializing(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
                                 override fun onTransferStart(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
                                 override fun onBytesTransferred(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean, bytesTransferred: Int) {
                                     if (isNetwork) counter.addAndGet(bytesTransferred.toLong())
                                 }
                                 override fun onTransferEnd(source: androidx.media3.datasource.DataSource, dataSpec: androidx.media3.datasource.DataSpec, isNetwork: Boolean) {}
-                            }))
+                            }
+                        val factory = DefaultMediaSourceFactory(DefaultDataSource.Factory(context, http)
+                            .setTransferListener(listener))
                         val p = reuse ?: createPlayer(config)
                         balance.level = call.argument<Int>("balance") ?: 0
                         val url = call.argument<String>("url")!!
                         host = url.toUri().host.orEmpty()
-                        fun source(s:String) = factory.createMediaSource(MediaItem.Builder().setMediaId(mediaKey).setUri(s).apply {
-                            if (s.substringBefore('?').endsWith(".m3u8", true)) setMimeType(MimeTypes.APPLICATION_M3U8)
-                        }.build())
+                        if (vod != null) TvRoutes.network(context, "$ipv4/${mediaClient.proxy}")
+                        fun source(s: String, track: TvTrack = videoTrack): androidx.media3.exoplayer.source.MediaSource {
+                            val item = MediaItem.Builder().setMediaId(mediaKey).setUri(s).apply {
+                                if (s.substringBefore('?').endsWith(".m3u8")) setMimeType(MimeTypes.APPLICATION_M3U8)
+                            }.build()
+                            if (vod == null || !s.startsWith("http") || s.contains(".m3u8")) return factory.createMediaSource(item)
+                            val mirrors = (vod["urls"] as? Map<*, *>)?.get(s) as? List<*>
+                            val original = mirrors.orEmpty().filterIsInstance<String>().filter {
+                                it.startsWith("https://") || it.startsWith("http://")
+                            }.distinct()
+                            val smart = vod["smart"] == true && !(track === audioTrack && vod["originalAudio"] == true)
+                            val ordered = TvRoutes.order(if (smart && original.isNotEmpty()) original else
+                                (listOf(s) + original).distinct(), smart, if (track === videoTrack) config.bitrate else 0)
+                            val canSwitch = vod["failover"] == true && (track !== audioTrack || vod["audioFallback"] == true)
+                            val avoid = (vod["avoid"] as? List<*>).orEmpty()
+                            val urls = if (!canSwitch) ordered.take(1) else ordered.sortedBy {
+                                val host = it.toUri().host
+                                when {
+                                    host in avoid -> 1
+                                    host == vod["preferredHost"] && (track !== audioTrack || vod["originalAudio"] != true) -> -1
+                                    else -> 0
+                                }
+                            }
+                            if (vod["warm"] == true) TvRoutes.warm(mediaClient, urls)
+                            val upstream = DefaultDataSource.Factory(context, http).setTransferListener(listener)
+                            val routed = TvVodFactory(context, upstream, track, urls,
+                                (vod["cache"] as? Number)?.toInt() ?: 0, diagnostic,
+                                if (urls.size > 1) DefaultDataSource.Factory(context, initialHttp)
+                                    .setTransferListener(listener) else upstream)
+                            return androidx.media3.exoplayer.source.ProgressiveMediaSource.Factory(routed)
+                                .setLoadErrorHandlingPolicy(androidx.media3.exoplayer.upstream.DefaultLoadErrorHandlingPolicy(0))
+                                .createMediaSource(item)
+                        }
                         val audio = call.argument<String>("audio")
                         val parts = call.argument<List<Map<String, Any>>>("parts")
                         val src = when {
@@ -151,7 +232,7 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                                     add(clip, duration.coerceAtLeast(1L))
                                 }
                             }.build()
-                            !audio.isNullOrBlank() -> MergingMediaSource(true, source(url), source(audio))
+                            !audio.isNullOrBlank() -> MergingMediaSource(true, source(url), source(audio, audioTrack))
                             else -> source(url)
                         }
                         // Retain the owner, display surface and listeners while changing
@@ -200,13 +281,13 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     private data class PlaybackConfig(
         val live: Boolean, val render: Int, val software: Boolean,
         val synchronous: Boolean, val maxMs: Int, val mb: Int,
-        val preferredDecoder: String?, val videoCodec: String?
+        val preferredDecoder: String?, val videoCodec: String?,
+        val vod: Boolean, val bitrate: Long
     )
     private var playbackConfig: PlaybackConfig? = null
     private var mediaKey = ""
     private var openedAt = 0L
-    private val guardAvc = Build.VERSION.SDK_INT == 36 &&
-        Build.BOARD.equals("raphael", ignoreCase = true) && Build.HARDWARE == "qcom"
+    private val guardAvc = tvTextureWorkaround
 
     // Use the same device guard in the picker and during playback.
     private fun decoderCandidates(mime: String, secure: Boolean, tunnel: Boolean) =
@@ -273,7 +354,15 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         val live = config.live
         val mb = config.mb
         val control = DefaultLoadControl.Builder()
-            .setBufferDurationsMs(minOf(maxMs, if (live) 2000 else 6000), maxMs, 600, 1250)
+            .apply {
+                if (config.vod) {
+                    val slow = context.getSystemService(android.net.ConnectivityManager::class.java)?.isActiveNetworkMetered == true
+                    val reserve = if (slow || config.bitrate >= 8000000) 16000 else 12000
+                    setBufferDurationsMs(minOf(maxMs, reserve), maxMs,
+                        if (slow) 1500 else 1000, minOf(maxMs, if (slow) 3500 else 3000))
+                    setPrioritizeTimeOverSizeThresholds(true)
+                } else setBufferDurationsMs(minOf(maxMs, if (live) 2000 else 6000), maxMs, 600, 1250)
+            }
         if (mb > 0) control.setTargetBufferBytes(mb.coerceIn(2,256) * 1024 * 1024)
         val p = ExoPlayer.Builder(context, renderers)
             .setLoadControl(control.build())
@@ -329,6 +418,10 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
 
             override fun onRenderedFirstFrame(eventTime: AnalyticsListener.EventTime, output: Any, renderTimeMs: Long) {
                 if (!current(eventTime) || renderTimeMs < openedAt) return
+                if (firstFrameMs < 0) {
+                    firstFrameMs = renderTimeMs - openedAt
+                    if (diagnostic) android.util.Log.i("PiliPlusFlow", "frame $mediaKey ms=$firstFrameMs")
+                }
                 if (texture != null) {
                     frameReady = true
                     publish()
@@ -367,6 +460,8 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
             fps = (frames - previousFrames).coerceAtLeast(0) * 1000.0 / elapsed
             previousFrames = frames
             speed = bytes.getAndSet(0) * 1000L / elapsed
+            videoTrack.sample(elapsed)
+            audioTrack.sample(elapsed)
             previousTime = now
         }
         channel.invokeMethod("state", mapOf(
@@ -384,7 +479,14 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                 decoder.isNotEmpty() && decoder != "c2.android.avc.decoder" &&
                 decoder != "OMX.google.h264.decoder"),
             "decoder" to decoder, "dropped" to (counters?.droppedBufferCount ?: 0),
-            "fps" to fps, "bps" to speed, "host" to host
+            "fps" to fps, "bps" to speed, "host" to videoTrack.host.ifEmpty { host },
+            "ready" to (p.playbackState == Player.STATE_READY && p.playWhenReady && p.playbackSuppressionReason == 0),
+            "frameMs" to firstFrameMs, "audioHost" to audioTrack.host,
+            "videoBps" to videoTrack.speed, "audioBps" to audioTrack.speed,
+            "audioMs" to audioTrack.firstByte, "videoMs" to videoTrack.firstByte,
+            "switches" to videoTrack.switches + audioTrack.switches,
+            "videoError" to videoTrack.error, "audioError" to audioTrack.error,
+            "cacheBytes" to videoTrack.hits.get() + audioTrack.hits.get()
         ))
     }
 

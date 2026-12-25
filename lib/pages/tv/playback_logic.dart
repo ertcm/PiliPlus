@@ -170,6 +170,11 @@ String tvSourceHint(String? reason, {int? code}) {
 
 /// Never put a signed media URL or a platform exception in the on-screen hint.
 String tvPlaybackHint(String code) {
+  if (code.contains('OPEN_TIMEOUT')) return '播放器初始化超时，请重试或切换播放内核';
+  if (code.contains('FRAME_TIMEOUT')) return '解码后未显示画面，请切换编码或渲染视图';
+  if (code.contains('BUDGET_TIMEOUT')) return '多次恢复仍无法播放，请检查网络或更换线路';
+  if (code.contains('READY_STALL')) return '播放进度已停滞，请重新加载或切换编码';
+  if (code.contains('BUFFERING_TIMEOUT')) return '音视频缓冲没有进展，请检查网络或更换线路';
   if (code.contains('DECOD') || code.contains('FORMAT_UNSUPPORTED')) {
     return '当前设备无法解码该片源，可降低画质或在音视频设置中切换内核';
   }

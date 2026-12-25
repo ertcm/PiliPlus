@@ -898,8 +898,13 @@ abstract final class Pref {
   static double get bufferSize =>
       _number(_setting, SettingBoxKey.bufferSize, 4.0, 0, 4096);
 
-  static double get bufferSec =>
-      _number(_setting, SettingBoxKey.bufferSec, 16.0, 0, 3600);
+  static double get bufferSec => _number(
+    _setting,
+    SettingBoxKey.bufferSec,
+    PlatformUtils.isTV ? 40.0 : 16.0,
+    0,
+    3600,
+  );
 
   /// 直播流前向缓冲区大小（MB），0 表示跟随 [bufferSize] 的两倍
   static double get liveBufferSize =>
