@@ -1,10 +1,13 @@
 # PiliPlus TV
 
+[![电视版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fertcm%2FPiliPlus%2Fandroid-tv%2Ftv.json&query=%24.versionName&label=TV&color=ba563d)](https://github.com/ertcm/PiliPlus/releases) [![Release 附件下载量（含校验文件）](https://img.shields.io/github/downloads/ertcm/PiliPlus/total?label=Asset%20downloads&color=27766d)](https://github.com/ertcm/PiliPlus/releases) [![GitHub Stars](https://img.shields.io/github/stars/ertcm/PiliPlus?style=flat&color=bd7924)](https://github.com/ertcm/PiliPlus/stargazers)
 [![Android TV](https://img.shields.io/badge/Android_TV-7.0%2B-3DDC84)](TV.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE) [![抵制 Anthropic](https://img.shields.io/badge/BOYCOTT-Anthropic-B42318?style=flat-square)](#boycott-anthropic)
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
 
 **电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.2/PiliPlus-TV-2.3.2.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/d4dc14ffd04d8a5129dc63344c35ef41a5673531/PiliPlus-TV-2.3.2.apk) · [发布说明 2.3.2](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.3.2) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+
+[反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
 
 首次安装请使用上方 APK。默认每天首次启动时检查更新，可在「设置 → 系统与更新 → 自动检查更新」关闭。确认后才会下载。更新页显示进度，允许通知后也能在通知栏查看。校验通过后显示安装包路径，可用「安装（选择安装器）」手动选择安装器。已安装的用户可在「设置 → 系统与更新 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
 
@@ -12,7 +15,17 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 [安装与遥控器指南](TV.md) · [PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [+16 测试记录](TV_AUDIT.md) · [上游原始说明](README.upstream.md)
 
-![视频详情页，包含视频简介、UP 主、互动按钮、标签和相关推荐](docs/tv/v13-detail.png)
+## 一加 13T 实机截图
+
+横屏使用遥控器方向键操作。点击图片可查看原图。
+
+| 首页推荐 | 视频播放 |
+| --- | --- |
+| [![首页精选和推荐视频](docs/tv/13t-home.png)](docs/tv/13t-home.png) | [![播放控制栏、原生弹幕和进度热力图](docs/tv/13t-player.png)](docs/tv/13t-player.png) |
+| **设置分类** | **弹幕设置** |
+| [![从侧栏进入后先选中顶部页签](docs/tv/13t-settings.png)](docs/tv/13t-settings.png) | [![在弹幕设置中调整显示区域、字号与行高](docs/tv/13t-danmaku.png)](docs/tv/13t-danmaku.png) |
+
+设置分类截自 2.3.2，其余画面截自 2.3.1。视频与封面仅用于展示界面。
 
 ## 电视上的主要功能
 
@@ -25,19 +38,6 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 | 弹幕与互动 | 点播和直播默认使用 Android 原生弹幕，可在「设置 → 弹幕设置 → 弹幕引擎」切换为 Canvas 兼容模式。非会员也可看到粉蓝渐变弹幕，发送视频弹幕时可在「颜色」中选择「会员渐变」，发送结果以服务端返回为准。长按控制栏的「弹幕」调节行高、显示区域、字号和不透明度。支持常驻进度条、弹幕热度图、评论与回复、评论图片放大、发评反诈和空降助手。 |
 | 个性化 | 支持动态取色、19 种预设主题色、遥控器色球、字体缩放、栏目排序、遥控器快捷键和控制栏按钮排序。 |
 | 播放内核 | 默认 Media3 ExoPlayer，可切换到 mpv。遇到 AVC 花屏或切集闪退，可尝试「音视频设置 → 播放器内核 → mpv · 兼容软解」。播放中可分别调整「视频编码」与「解码器」。前者列出当前画质的片源格式，后者可切换硬件优先、兼容硬解或软解。ExoPlayer 还可指定当前格式的设备解码器，初始化失败时允许自动回退，实际使用的解码器见「播放信息」。 |
-
-<details>
-<summary>查看更多实机截图</summary>
-
-![播放控制栏，带有 UP 主关注按钮、详情入口、在线人数和弹幕热度图](docs/tv/v13-player.png)
-
-![用遥控器移动色球，调节亮度或输入颜色值](docs/tv/v13-color.png)
-
-![自定义页中的番剧筛选](docs/tv/v9-customCinema.png)
-
-![长视频的递增快进与缩略图预览](docs/tv/v9-longStill32.png)
-
-</details>
 
 ## 获取源码与构建
 
@@ -59,7 +59,7 @@ cd PiliPlus
 
 ## 反馈与许可
 
-反馈电视版问题时，请注明分支、版本、电视或盒子型号、Android 版本、播放器内核和复现步骤。请勿公开账号凭据、登录二维码或未经脱敏的日志。电视版问题请在本 Fork 讨论，避免打扰上游维护者。
+请先[搜索已有反馈](https://github.com/ertcm/PiliPlus/issues)，再选择[报告故障或建议功能](https://github.com/ertcm/PiliPlus/issues/new/choose)。反馈电视版问题时，请注明分支、版本、电视或盒子型号、Android 版本、播放器内核和复现步骤。请勿公开账号凭据、登录二维码或未经脱敏的日志。电视版问题请在本 Fork 讨论，避免打扰上游维护者。
 
 本项目与哔哩哔哩及上述项目的官方团队无隶属关系。电视版沿用 PiliPlus 的 [GNU GPL v3.0](LICENSE)。原作者的版权声明和贡献历史保留，第三方组件遵循各自的许可。截图中的视频、封面及商标归各自权利人所有。
 
@@ -74,6 +74,6 @@ cd PiliPlus
 以下由本分支独立创作、可单独使用的文件采用 [MIT + NO CLAUDE 1.0（MITNC）](LICENSE-MITNC)，许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
 
 - 独立工具包括 [弹幕运动分析](tool/tv_danmaku_motion.py)、[帧时间统计](tool/tv_frame_stats.dart)、[本地模拟服务](tool/tv_block_fixture.py) 和 [APK 校验](tool/verify_tv_apk.ps1)。
-- 原创宣传素材包括 [电视版介绍](docs/promo/README.md) 和 [宣传横幅](docs/promo/tv.svg)。
+- 原创宣传素材包括 [电视版介绍](docs/promo/README.md)、[宣传横幅](docs/promo/tv.svg) 和独立海报（[PNG](docs/promo/poster.png) · [SVG](docs/promo/poster.svg)）。
 
 此项授权仅覆盖上述文件。应用源码和 APK 仍遵循 GPL-3.0，第三方代码、截图中的内容及商标不在此授权范围内。独立文件再分发时请随附完整的 LICENSE-MITNC。

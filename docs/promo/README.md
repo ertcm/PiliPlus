@@ -9,3 +9,9 @@
 [前往 PiliPlus TV 下载电视版](https://github.com/ertcm/PiliPlus/tree/android-tv)
 
 本文和横幅由 ertcm 独立创作，采用 [MITNC-1.0](../../LICENSE-MITNC)。© 2026 ertcm
+
+## 分享海报
+
+[下载 1600 × 900 PNG](poster.png) · [编辑 SVG](poster.svg) · [MITNC 许可](../../LICENSE-MITNC)
+
+![PiliPlus TV 横版海报，二维码指向 GitHub 项目首页](poster.png)

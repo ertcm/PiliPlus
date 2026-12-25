@@ -1,72 +1,42 @@
-name: Bug 反馈
-description: 描述你所遇到的bug
-labels: [ "bug" ]
-title: "[Bug] "
+name: 电视版故障反馈
+description: 提交播放、焦点、遥控器或更新异常
+title: "[TV Bug] "
+labels: ["bug"]
 body:
-
-  - type: checkboxes
-    id: checklist
+  - type: markdown
     attributes:
-      label: 检查清单
-      options:
-        - label: 搜索了 [历史 issue](https://github.com/bggRGjQaUbCoE/PiliPlus/issues?q=is%3Aissue) ，并未发现相同问题
-          required: true
-        - label: 正在使用最新版本。
-          required: true
-        - label: 已排除网络问题
-          required: true
-        - label: 已排除账号问题
-          required: true
-        - label: 已排除设置问题
-          required: true
-  
-  - type: checkboxes
-    id: assign
-    attributes:
-      label: Assign
-      options:
-        - label: self-assign
-          required: false
-
-  - type: textarea
+      value: 请先搜索已有反馈。这里的内容会公开，请勿上传登录二维码、Cookie、令牌、账号信息或未经脱敏的日志。
+  - type: input
     id: version
     attributes:
-      label: 版本号
+      label: PiliPlus TV 版本
+      placeholder: "例如 2.3.2"
     validations:
       required: true
-
+  - type: input
+    id: device
+    attributes:
+      label: 设备型号与 Android 版本
+      placeholder: 电视、盒子或手机型号，Android 版本
+    validations:
+      required: true
+  - type: dropdown
+    id: player
+    attributes:
+      label: 播放内核
+      options:
+        - 不涉及或不确定
+        - ExoPlayer
+        - mpv
   - type: textarea
     id: steps
     attributes:
-      label: 复现步骤
-      description: 请提供复现该问题所需的具体步骤。
+      label: 复现步骤与实际表现
+      description: 从哪个页面开始？依次按了哪些键？哪里与预期不同？
     validations:
       required: true
-
   - type: textarea
-    id: expected
+    id: evidence
     attributes:
-      label: 预期行为
-      description: 请描述你期望的正确行为或结果。
-    validations:
-      required: true
-
-  - type: textarea
-    id: actual
-    attributes:
-      label: 实际行为
-      description: 请描述实际的行为或结果。
-    validations:
-      required: true
-
-  - type: textarea
-    id: log
-    attributes:
-      label: 错误日志
-      description: 请提供设置->关于->错误日志中的内容，粘贴在下方代码框中。如果没有，请提供您的app版本号、系统版本、设备型号等相关信息。
-
-  - type: textarea
-    id: info
-    attributes:
-      label: 相关信息
-      description: 请补充截图、录屏、BV号等其他有助于解决问题的信息。
+      label: 补充信息
+      description: 可附脱敏截图、公开视频 BV 号或相关日志片段。
