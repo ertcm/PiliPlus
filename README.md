@@ -5,9 +5,29 @@
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
 
-**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.3/PiliPlus-TV-2.3.3.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/0b5706c5f119f95f10a78af057bf80df07a79620/PiliPlus-TV-2.3.3.apk) · [发布说明 2.3.3](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.3.3) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/cbefb5610c290403961fe5be25bb872f51503305/PiliPlus-TV-2.3.4.apk) · [发布说明 2.3.4](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.3.4) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
 
 [反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
+
+### 两个安装包怎么选
+
+| 安装包 | 用途 |
+| --- | --- |
+| [PiliPlus-TV-2.3.4.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4.apk) | **日常使用，推荐下载。** 不写入弹幕诊断文件，应用内默认更新也使用这个版本。 |
+| [PiliPlus-TV-2.3.4-DM-Log.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4-DM-Log.apk) | **排查问题时使用。** 启动后自动在本机 Download 目录写入诊断日志。持续写入会增加少量开销，复现后建议换回普通版。 |
+
+两个包的播放功能、版本号、包名和签名相同，可互相覆盖安装，不能同时安装。无需卸载或清除数据。后缀为 `.sha256` 的文件用于校验下载内容。
+
+### 如何用日志反馈问题
+
+日志能帮助判断弹幕卡顿、突然消失或加载慢发生在哪个环节，也能辅助排查黑屏、缓冲和解码问题。记录内容包括设备型号、Android 版本、分辨率、帧间隔、弹幕进出数量、控件和侧栏状态、分段请求结果及播放器状态。不会记录弹幕原文、完整请求地址或登录凭据，也不会自动上传。
+
+1. 覆盖安装日志版，启动后查看日志路径提示。Android 9 及更早版本如提示存储权限，请允许写入。
+2. 复现问题，记下视频时间点和按键顺序，例如「02:15 打开选集，连续按下键，返回后弹幕仍卡顿」。
+3. 打开文件管理器，在 `/sdcard/Download/` 找到本次最新的 `PiliPlus-DM-*.txt`。每次新进程启动会创建新文件，单文件上限约 4 MB。
+4. **提交 PR（Pull Request）时，欢迎把脱敏后的日志作为附件拖到 PR 描述或评论中。** 如果修复了性能问题，建议附上同一设备、同一视频的修复前后日志。只反馈问题也可以直接[提交 Issue](https://github.com/ertcm/PiliPlus/issues/new/choose)，无需写代码。
+
+请注明版本、设备型号、Android 版本、播放器内核及复现步骤。附件会公开，请先检查内容并删去隐私信息，不要附带 Cookie、令牌、登录二维码或完整系统日志。分享后可手动删除 Download 中的旧文件。
 
 首次安装请使用上方 APK。默认每天首次启动时检查更新，可在「设置 → 系统与更新 → 自动检查更新」关闭。确认后才会下载。更新页显示进度，允许通知后也能在通知栏查看。校验通过后显示安装包路径，可用「安装（选择安装器）」手动选择安装器。已安装的用户可在「设置 → 系统与更新 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
 

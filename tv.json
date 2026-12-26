@@ -1,12 +1,12 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 20300003,
-  "size": 75009015,
-  "versionName": "2.3.3",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/0b5706c5f119f95f10a78af057bf80df07a79620/PiliPlus-TV-2.3.3.apk",
-  "sha256": "6b0b60ab120e6c8bbdb82a8a66c7eeedfb0b4c6b1dec808c019db609643afbda",
-  "notes": "2.3.3 优化 ExoPlayer 点播起播和黑屏恢复，音视频可独立切换备用 CDN 并断点续读。新增播放预加载、磁盘缓存、异常编码切换与播放线路统计。自动降低画质默认关闭。",
+  "versionCode": 20300004,
+  "size": 75088447,
+  "versionName": "2.3.4",
+  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/cbefb5610c290403961fe5be25bb872f51503305/PiliPlus-TV-2.3.4.apk",
+  "sha256": "a41490e4e364e385189638eb31cf7dadd6bf75181baac02d9ade8e35411b4678",
+  "notes": "2.3.4 新增 UP 主动态、投稿、合集/列表和图文页签。优化选集及设置侧栏的弹幕流畅度、分段加载与黑屏恢复。默认下载普通版。需要排查问题可到 GitHub 发布页下载 DM-Log 版，提交 PR 或 Issue 时可附脱敏日志。",
   "mirrors": [
-    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.3/PiliPlus-TV-2.3.3.apk"
+    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4.apk"
   ]
 }
