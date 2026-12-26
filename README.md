@@ -9,6 +9,12 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 [反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
 
+> **手机上也用 PiliPlus？欢迎关注我的另一个项目 [PiliPower](https://github.com/ertcm/PiliPower)。**
+>
+> PiliPower 保留了 PiliPlus 手机版的触屏操作和 MPV 播放器，继续修补上游当时尚未解决的一些使用问题，也把电视版的部分优化带回了手机。遇到播放卡住、某一段弹幕突然断掉，或离线下载有一集失败时，可以试试它的播放恢复、原生弹幕和分集重试功能。它能与原版共存，也支持从坚果云恢复原版设置。
+>
+> [查看与上游的详细对比](https://github.com/ertcm/PiliPower#和-piliplus-手机版有什么区别) · [下载手机版](https://github.com/ertcm/PiliPower/releases/latest) · 喜欢的话，欢迎点个 ⭐ Star！
+
 ### 两个安装包怎么选
 
 | 安装包 | 用途 |
