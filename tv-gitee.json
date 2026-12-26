@@ -1,0 +1,13 @@
+{
+  "package": "com.example.piliplus.tv",
+  "versionCode": 20400000,
+  "size": 75111469,
+  "versionName": "2.4.0",
+  "apk": "https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk",
+  "sha256": "3e690352a5e96f9164491432d0323564254d86b7311adf4898c8646ea7d76b6a",
+  "notes": "2.4.0 完整版适用于 Android 7.0 及以上。新增自动、精简和标准运行模式，优化低内存设备的封面、滚动焦点和首屏重试，改善 Android 7 空降助手连接。当前更新下载完整版。Android 4.0–6.0.1 请在发布页单独下载 Legacy 兼容版，保留弹幕和空降助手。",
+  "mirrors": [
+    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk",
+    "https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0.apk"
+  ]
+}

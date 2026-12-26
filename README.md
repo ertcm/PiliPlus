@@ -7,6 +7,10 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 ## 下载 PiliPlus TV 2.4.0
 
+**Gitee 国内下载**　[完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk) · [兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk) · [发行说明](https://gitee.com/ertcm/PiliPlus-TV/releases/tag/tv-v2.4.0)
+
+**国内更新**　完整版可在「设置 → 系统与更新 → 更新地址 → 自定义地址」填写 [https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json](https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json)。兼容版请手动下载带 Legacy 后缀的 APK。
+
 **Android 7.0 及以上选完整版，Android 4.0–6.0.1 选兼容版。** 在电视的「设置 → 关于本机」里查看 Android 版本。按系统选一个 APK 即可。
 
 |  | 完整版 | 兼容版（Legacy） |
