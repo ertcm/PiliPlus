@@ -2,6 +2,8 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
+**[2.4.0 下载与版本区别](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.0)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
+
 电视版从 `2.3.0` 起使用三段版本号。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
 
 2.3.2 为「在线检查」和启动时自动检查增加备用地址。默认的 GitHub Raw 清单请求失败或超过 4 秒时，会通过 GitHub 官方 API 读取同一分支的同一份清单。自动下载时优先使用 GitHub Releases，失败后尝试 GitHub API 和 Raw 上相同提交的安装包。自定义更新地址不参与切换。旧版本若无法联网检查，可从上方发布页下载 APK 覆盖安装一次。
@@ -14,14 +16,18 @@
 
 ## 安装
 
-支持 Android 7.0 及以上版本。将 APK 复制到电视或盒子安装，也可以用已连接设备的 ADB 安装。
+完整版要求 API 24 及以上，支持 ARMv7、ARM64 和 x86_64。兼容版最低 API 14，另支持 32 位 x86。两者可以并存，数据和更新渠道各自独立。完整版使用应用内更新，兼容版需手动下载带 `-Legacy` 的 APK 覆盖安装。
+
+在「设置 → 外观设置 → 运行模式」选择自动、精简或标准。自动模式在 Android 7 或 8、系统报告低内存、应用堆上限不高于 128 MB 或设备内存不高于 2048 MB 时启用精简界面。手动选标准可恢复原动画和图片预算。明确设置过的图片质量优先于自动设置，播放画质独立选择。
+
+将完整版 APK 复制到电视或盒子安装，也可以用已连接设备的 ADB 安装。
 
 ```powershell
-adb install -r PiliPlus-TV-2.3.0.apk
+adb install -r PiliPlus-TV-2.4.0.apk
 adb shell am start -n com.example.piliplus.tv/com.example.piliplus.MainActivity
 ```
 
-电视版包名为 `com.example.piliplus.tv`，有电视桌面和普通桌面入口。手机上安装这个包也会进入横屏电视界面。与原版分开保存账号及配置，首次使用需要单独登录。
+完整版包名为 `com.example.piliplus.tv`，有电视桌面和普通桌面入口。手机上安装这个包也会进入横屏电视界面。与原版分开保存账号及配置，首次使用需要单独登录。
 
 ## 遥控器
 
@@ -311,4 +317,4 @@ Windows 上准备好依赖后，运行 `pwsh -File tool/run_tv_remote_tests.ps1`
 
 ### 发布版本
 
-在 `pubspec.yaml` 的 `version` 字段填写三段版本号。修复版从 2.3.0 递增到 2.3.1，下一次功能更新可用 2.4.0。GitHub 标签采用 `tv-v2.3.0`，通用包命名为 `PiliPlus-TV-2.3.0.apk`。Android 内部的 `versionCode` 由构建脚本自动计算，计算方式为主版本号 × 10000000 加次版本号 × 100000 再加修订号。2.3.0 对应 20300000，高于此前发布的 20261223。更新清单保留该数字，旧版也可以检查升级。
+在 `pubspec.yaml` 的 `version` 字段填写三段版本号。两版共用三段版本号和一个标签。例如 `tv-v2.4.0` 对应 `PiliPlus-TV-2.4.0.apk` 和 `PiliPlus-TV-2.4.0-Legacy.apk`。Android 内部的 `versionCode` 由构建脚本按主版本号 × 10000000 加次版本号 × 100000 再加修订号计算。2.4.0 对应 20400000。`tv.json` 中的包名、文件大小、SHA-256 和镜像地址均须对应同一份完整版 APK。

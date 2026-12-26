@@ -1,8 +1,12 @@
 # PiliPlus TV 兼容版
 
-面向 Android 4.0 至 6.0 的电视和盒子，最低 API 14。这个目录是独立的原生 Android 应用，使用 Java、系统媒体接口与一套受限的本地软解码器。Android 7.0 及以上优先使用[完整版](../TV.md)，尤其是需要登录、直播、番剧、评论、动态、离线缓存或高清 DASH 播放的设备。
+面向 Android 4.0 至 6.0.1 的电视和盒子，最低 API 14。这个目录是独立的原生 Android 应用，使用 Java、系统媒体接口与一套受限的本地软解码器。Android 7.0 及以上优先使用[完整版](../TV.md)，尤其是需要登录、直播、番剧、评论、动态、离线缓存或高清 DASH 播放的设备。
 
 ## 选包与安装
+
+[下载 2.4.0 兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk) · [下载含 FFmpeg 的兼容版源码](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy-Source.zip) · [查看两版更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.0)
+
+安装时认准文件名末尾的 `-Legacy.apk`。升级兼容版请直接覆盖安装，无需卸载。
 
 | 项目 | 兼容版 | 完整版 |
 | --- | --- | --- |

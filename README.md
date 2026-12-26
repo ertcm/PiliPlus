@@ -1,11 +1,30 @@
 # PiliPlus TV
 
 [![电视版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fertcm%2FPiliPlus%2Fandroid-tv%2Ftv.json&query=%24.versionName&label=TV&color=ba563d)](https://github.com/ertcm/PiliPlus/releases) [![Release 附件下载量（含校验文件）](https://img.shields.io/github/downloads/ertcm/PiliPlus/total?label=Asset%20downloads&color=27766d)](https://github.com/ertcm/PiliPlus/releases) [![GitHub Stars](https://img.shields.io/github/stars/ertcm/PiliPlus?style=flat&color=bd7924)](https://github.com/ertcm/PiliPlus/stargazers)
-[![Android TV](https://img.shields.io/badge/Android_TV-7.0%2B-3DDC84)](TV.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE) [![抵制 Anthropic](https://img.shields.io/badge/BOYCOTT-Anthropic-B42318?style=flat-square)](#boycott-anthropic)
+[![完整版 Android 7.0 起](https://img.shields.io/badge/Full-Android_7.0%2B-278056)](TV.md) [![兼容版 Android 4.0 起](https://img.shields.io/badge/Legacy-Android_4.0%2B-1669a1)](legacy/README.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE) [![抵制 Anthropic](https://img.shields.io/badge/BOYCOTT-Anthropic-B42318?style=flat-square)](#boycott-anthropic)
 
-PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用方向键和确认键就能搜索视频、查看动态、切换分集和管理播放队列。电视版使用独立包名 `com.example.piliplus.tv`，可以与手机版共存。
+PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用遥控器就能搜索、选集、播放和调整弹幕。电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。
 
-**电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。** [下载电视版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4.apk) · [备用下载](https://raw.githubusercontent.com/ertcm/PiliPlus/cbefb5610c290403961fe5be25bb872f51503305/PiliPlus-TV-2.3.4.apk) · [发布说明 2.3.4](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.3.4) · [更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)
+## 下载 PiliPlus TV 2.4.0
+
+**Android 7.0 及以上选完整版，Android 4.0–6.0.1 选兼容版。** 在电视的「设置 → 关于本机」里查看 Android 版本。按系统选一个 APK 即可。
+
+|  | 完整版 | 兼容版（Legacy） |
+| --- | --- | --- |
+| 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0-Legacy.apk) |
+| 适用系统 | Android 7.0 起，API 24+ | 最低 Android 4.0，API 14。推荐给 Android 4.0–6.0.1 的老电视和盒子 |
+| 处理器 | ARMv7、ARM64、x86_64 | ARMv7、ARM64、x86、x86_64 |
+| 内容与账号 | 支持登录、动态、评论、直播、番剧、收藏和离线缓存 | 游客访问热门、排行榜、搜索、详情和分 P。本机收藏、续播和搜索记录独立保存 |
+| 播放 | ExoPlayer 或 mpv，支持 DASH、多画质和解码器选择 | 系统解码或兼容软解。仅支持游客可看的单文件 H.264/AAC MP4，可选自动、360P、720P，实际以片源为准 |
+| 弹幕与空降助手 | 支持弹幕、片段标记、投票、提交、搬运同步、贡献统计和自定义服务地址 | 保留弹幕和空降助手。支持分类跳过、静音、撤销、投票、预览、按分 P 保存草稿和提交片段 |
+| 升级 | 应用内「设置 → 系统与更新 → 检查更新」，或覆盖安装无后缀的 APK | 手动下载文件名以 `-Legacy.apk` 结尾的安装包覆盖升级 |
+| 包名 | `com.example.piliplus.tv` | `com.example.piliplus.tv.legacy` |
+
+**Android 7.0 及以上的设备运行较慢？** 先在完整版的「设置 → 外观设置 → 运行模式」选「精简」，减少界面动画和图片内存占用，保留登录、播放画质和互动功能。仅支持 32 位 x86 的设备选兼容版。Android 4.0 以下、ARMv5、ARMv6 和 MIPS 设备没有适配包。
+
+两版都可以与手机版共存，彼此也可共存，数据独立保存。升级同一版本类型无需卸载。兼容版不提供登录、动态、评论、直播、番剧、离线缓存和 DASH。低内存设备进入兼容版精简模式时，弹幕默认关闭，可在播放菜单手动开启。两版的空降助手默认连接 [bsb.prts.cc](https://bsb.prts.cc)。
+
+[2.4.0 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.0) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [SHA-256 校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/SHA256SUMS.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy-Source.zip)
 
 [反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
 
@@ -15,33 +34,26 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 >
 > [查看与上游的详细对比](https://github.com/ertcm/PiliPower#和-piliplus-手机版有什么区别) · [下载手机版](https://github.com/ertcm/PiliPower/releases/latest) · 喜欢的话，欢迎点个 ⭐ Star！
 
-### 两个安装包怎么选
+### 升级与反馈
 
-| 安装包 | 用途 |
-| --- | --- |
-| [PiliPlus-TV-2.3.4.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4.apk) | **日常使用，推荐下载。** 不写入弹幕诊断文件，应用内默认更新也使用这个版本。 |
-| [PiliPlus-TV-2.3.4-DM-Log.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.3.4/PiliPlus-TV-2.3.4-DM-Log.apk) | **排查问题时使用。** 启动后自动在本机 Download 目录写入诊断日志。持续写入会增加少量开销，复现后建议换回普通版。 |
+完整版默认每天首次启动时检查更新，确认后才会下载。更新页显示进度和下载路径，允许通知后也能在通知栏查看。若系统未自动打开安装器，点击「安装（选择安装器）」。可在「系统与更新」关闭自动检查，或在「更新地址」恢复[默认更新源](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。兼容版请使用上方单独的下载链接。
 
-两个包的播放功能、版本号、包名和签名相同，可互相覆盖安装，不能同时安装。无需卸载或清除数据。后缀为 `.sha256` 的文件用于校验下载内容。
+2.4.0 的两个 APK 均未开启弹幕文件诊断。原 2.3.4 普通版和 DM-Log 版均可覆盖升级到 2.4.0 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
 
-### 如何用日志反馈问题
+<details>
+<summary>使用旧版 DM-Log 的日志反馈问题</summary>
 
-日志能帮助判断弹幕卡顿、突然消失或加载慢发生在哪个环节，也能辅助排查黑屏、缓冲和解码问题。记录内容包括设备型号、Android 版本、分辨率、帧间隔、弹幕进出数量、控件和侧栏状态、分段请求结果及播放器状态。不会记录弹幕原文、完整请求地址或登录凭据，也不会自动上传。
+如果已用 2.3.4 DM-Log 复现问题，可以附上已有日志，无需为此降级。日志有助于排查弹幕卡顿、突然消失、加载缓慢、播放黑屏和解码异常。它记录设备型号、Android 版本、分辨率、帧间隔、弹幕进出数量、控件与侧栏状态、分段请求结果及播放器状态。不会记录弹幕原文、完整请求地址或登录凭据，也不会自动上传。
 
-1. 覆盖安装日志版，启动后查看日志路径提示。Android 9 及更早版本如提示存储权限，请允许写入。
-2. 复现问题，记下视频时间点和按键顺序，例如「02:15 打开选集，连续按下键，返回后弹幕仍卡顿」。
-3. 打开文件管理器，在 `/sdcard/Download/` 找到本次最新的 `PiliPlus-DM-*.txt`。每次新进程启动会创建新文件，单文件上限约 4 MB。
-4. **提交 PR（Pull Request）时，欢迎把脱敏后的日志作为附件拖到 PR 描述或评论中。** 如果修复了性能问题，建议附上同一设备、同一视频的修复前后日志。只反馈问题也可以直接[提交 Issue](https://github.com/ertcm/PiliPlus/issues/new/choose)，无需写代码。
+1. 记下视频时间点和按键顺序，例如「02:15 打开选集，连续按下键，返回后弹幕仍卡顿」。
+2. 在 `/sdcard/Download/` 查找复现时生成的 `PiliPlus-DM-*.txt`。每次新进程启动会创建新文件，单文件上限约 4 MB。
+3. **提交 PR 或 Issue 时，欢迎附上脱敏后的日志。** 如修复了性能问题，建议附上同一设备、同一视频的修复前后记录。请先删除隐私信息，勿上传 Cookie、令牌、登录二维码或完整系统日志。
 
-请注明版本、设备型号、Android 版本、播放器内核及复现步骤。附件会公开，请先检查内容并删去隐私信息，不要附带 Cookie、令牌、登录二维码或完整系统日志。分享后可手动删除 Download 中的旧文件。
+</details>
 
-首次安装请使用上方 APK。默认每天首次启动时检查更新，可在「设置 → 系统与更新 → 自动检查更新」关闭。确认后才会下载。更新页显示进度，允许通知后也能在通知栏查看。校验通过后显示安装包路径，可用「安装（选择安装器）」手动选择安装器。已安装的用户可在「设置 → 系统与更新 → 检查更新」手动检查新版。在「项目地址」可扫码、复制链接或打开此分支。自定义更新源会保留，选择「更新地址 → 恢复默认地址」可切回本仓库。
+[PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [+16 测试记录](TV_AUDIT.md) · [上游原始说明](README.upstream.md)
 
-此测试版沿用本机调试签名。自行构建的 APK 若签名不同，Android 将拒绝覆盖安装。
-
-[安装与遥控器指南](TV.md) · [PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [+16 测试记录](TV_AUDIT.md) · [上游原始说明](README.upstream.md)
-
-## 一加 13T 实机截图
+## 完整版 · 一加 13T 实机截图
 
 横屏使用遥控器方向键操作。点击图片可查看原图。
 
@@ -53,7 +65,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 设置分类截自 2.3.2，其余画面截自 2.3.1。视频与封面仅用于展示界面。
 
-## 电视上的主要功能
+## 完整版的主要功能
 
 | 场景 | 用法 |
 | --- | --- |
@@ -72,20 +84,20 @@ git clone --branch android-tv --single-branch https://github.com/ertcm/PiliPlus.
 cd PiliPlus
 ```
 
-构建环境使用 Flutter 3.50.3、JDK 21 和 Android SDK 37。请先阅读[构建步骤](TV.md#开发)。上游补丁会修改 Flutter SDK 和依赖缓存，建议为项目准备独立环境。
+完整版构建环境使用 Flutter 3.50.3、JDK 21 和 Android SDK 37。请先阅读[构建步骤](TV.md#开发)。上游补丁会修改 Flutter SDK 和依赖缓存，建议为项目准备独立环境。
 
-适配目标为 Android 7.0 及以上的电视和盒子。当前主要使用 Android 16 手机横屏模拟遥控器测试。部分人机验证可能需要鼠标，播放能力取决于设备、片源和账号权限。空降助手默认使用第三方服务 [bsb.prts.cc](https://bsb.prts.cc)，可在设置中更改或关闭。
+完整版面向 Android 7.0 及以上的电视和盒子。低版本系统可参考[兼容版构建与验证记录](legacy/README.md)。部分人机验证可能需要鼠标，播放能力取决于设备、片源和账号权限。完整版可在设置中更改或关闭空降助手服务。
 
 ## 项目来源与致谢
 
 - 基于 [bggRGjQaUbCoE/PiliPlus 的 7929ad2](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 开发，沿用其 Flutter 工程、账号体系、内容接口和播放逻辑。感谢 [PiliPala](https://github.com/guozhigq/pilipala)、[PiliPalaX](https://github.com/orz12/PiliPalaX) 及历代贡献者。
 - 本分支合并并适配了 **BLBL 下游项目 [MyMaskKing/blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)** 的部分功能和源码逻辑，包括三栏搜索、遥控器焦点、影视角标识别、高赞弹幕标识和播放设置。相关逻辑按 PiliPlus 的 Flutter 与 Android 架构移植，具体对应关系见[逐项对照](BLBL_UP_AUDIT.md)。感谢 BLBL 原作者和 blbl-up 维护者。
 - 滚动和固定弹幕由 [Android 原生引擎](android/app/src/main/kotlin/com/example/piliplus/TvDanmaku.kt) 绘制，设计参考了 blbl-up 和 [MyBili](https://github.com/chenyyoung/bilibili-MyTVB)。高级弹幕和兼容模式使用 [canvas_danmaku](third_party/canvas_danmaku/README.md) 的电视端修改版，保留上游 PR #20 的满轨处理。感谢 Predidit 和 PiliPlus 分支的贡献者，组件继续采用 [MIT 许可](third_party/canvas_danmaku/LICENSE)。
-- 感谢 [media-kit](https://github.com/media-kit/media-kit) 和 [AndroidX Media3](https://github.com/androidx/media) 提供播放能力。
+- 感谢 [media-kit](https://github.com/media-kit/media-kit) 和 [AndroidX Media3](https://github.com/androidx/media) 提供播放能力。兼容版使用 FFmpeg 与 Conscrypt，详见[组件和许可说明](legacy/src/main/assets/notices/Components.txt)。
 
 ## 反馈与许可
 
-请先[搜索已有反馈](https://github.com/ertcm/PiliPlus/issues)，再选择[报告故障或建议功能](https://github.com/ertcm/PiliPlus/issues/new/choose)。反馈电视版问题时，请注明分支、版本、电视或盒子型号、Android 版本、播放器内核和复现步骤。请勿公开账号凭据、登录二维码或未经脱敏的日志。电视版问题请在本 Fork 讨论，避免打扰上游维护者。
+请先[搜索已有反馈](https://github.com/ertcm/PiliPlus/issues)，再选择[报告故障或建议功能](https://github.com/ertcm/PiliPlus/issues/new/choose)。反馈电视版问题时，请注明完整版或兼容版、版本号、电视或盒子型号、Android 版本、播放器内核和复现步骤。请勿公开账号凭据、登录二维码或未经脱敏的日志。电视版问题请在本 Fork 讨论，避免打扰上游维护者。
 
 本项目与哔哩哔哩及上述项目的官方团队无隶属关系。电视版沿用 PiliPlus 的 [GNU GPL v3.0](LICENSE)。原作者的版权声明和贡献历史保留，第三方组件遵循各自的许可。截图中的视频、封面及商标归各自权利人所有。
 

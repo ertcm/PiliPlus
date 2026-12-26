@@ -10,7 +10,18 @@ body:
     id: version
     attributes:
       label: PiliPlus TV 版本
-      placeholder: "例如 2.3.2"
+      placeholder: "例如 2.4.0"
+    validations:
+      required: true
+  - type: dropdown
+    id: edition
+    attributes:
+      label: 安装的版本
+      options:
+        - 完整版（Android 7.0 及以上）
+        - 兼容版（文件名含 Legacy，Android 4.0 起）
+        - 旧版 DM-Log 诊断包
+        - 不确定或自行构建
     validations:
       required: true
   - type: input
@@ -28,6 +39,9 @@ body:
         - 不涉及或不确定
         - ExoPlayer
         - mpv
+        - 兼容版系统解码
+        - 兼容软解 · 直出
+        - 兼容软解 · 画布
   - type: textarea
     id: steps
     attributes:
