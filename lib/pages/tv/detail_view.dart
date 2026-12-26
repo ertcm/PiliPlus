@@ -136,8 +136,13 @@ class _TvDetailViewState extends State<TvDetailView> {
     }
   }
 
+  bool _revealPending = false;
+
   void _reveal() {
+    if (_revealPending) return;
+    _revealPending = true;
     WidgetsBinding.instance.addPostFrameCallback((_) {
+      _revealPending = false;
       if (!mounted || !_page.hasClients) return;
       final scroll = _page.position;
       double offset = 0;
@@ -153,14 +158,16 @@ class _TvDetailViewState extends State<TvDetailView> {
         final top = box.localToGlobal(Offset.zero, ancestor: root).dy;
         offset = _offset(scroll, top - 10, top + box.size.height + 18);
       }
-      _move(scroll, offset);
+      tvRevealPosition(scroll, offset);
       if (row == .tag && _tags.hasClients) {
         final node = _tagKeys[_cursor(row)]?.currentContext?.findRenderObject();
         if (node != null) {
           _tags.position.ensureVisible(
             node,
             alignment: .35,
-            duration: const Duration(milliseconds: 135),
+            duration: _tags.position.isScrollingNotifier.value
+                ? Duration.zero
+                : TvLook.motion(context, 135),
             curve: Curves.easeOut,
           );
         }
@@ -174,19 +181,6 @@ class _TvDetailViewState extends State<TvDetailView> {
       return end - scroll.viewportDimension;
     }
     return scroll.pixels;
-  }
-
-  static void _move(ScrollPosition scroll, double offset) {
-    final next = offset.clamp(0.0, scroll.maxScrollExtent);
-    if ((next - scroll.pixels).abs() < .5 &&
-        !scroll.isScrollingNotifier.value) {
-      return;
-    }
-    scroll.animateTo(
-      next,
-      duration: const Duration(milliseconds: 155),
-      curve: Curves.easeOutCubic,
-    );
   }
 
   void _select(TvDetailOp group, int position) {
@@ -749,10 +743,7 @@ class _DetailRailState extends State<_DetailRail> {
       if (!mounted || !scroll.hasClients) return;
       final x = widget.cursor * width;
       final offset = _TvDetailViewState._offset(scroll.position, x, x + width);
-      _TvDetailViewState._move(
-        scroll.position,
-        (offset / width).round() * width,
-      );
+      tvRevealOffset(scroll, (offset / width).round() * width);
     });
   }
 

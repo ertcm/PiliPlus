@@ -43,6 +43,22 @@ internal class TvDevice(private val activity: Activity) {
     fun bind(channel: MethodChannel) {
         channel.setMethodCallHandler { call, result ->
             when(call.method) {
+                "interfaceProfile" -> worker.execute {
+                    // Avoid probing codecs, enumerating apps or measuring
+                    // transient free RAM on the cold start path.
+                    val profile = runCatching {
+                        val am = activity.getSystemService(ActivityManager::class.java)
+                        val info = ActivityManager.MemoryInfo()
+                        am.getMemoryInfo(info)
+                        mapOf(
+                            "sdk" to Build.VERSION.SDK_INT,
+                            "memoryMB" to (info.totalMem / 1048576L).toInt(),
+                            "heapMB" to am.memoryClass,
+                            "lowRam" to am.isLowRamDevice,
+                        )
+                    }.getOrNull()
+                    activity.runOnUiThread { result.success(profile) }
+                }
                 "updateStart" -> {
                     try {
                         TvUpdateService.begin(activity, call.arguments as Map<*, *>)

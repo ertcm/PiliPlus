@@ -1,0 +1,212 @@
+package com.example.piliplus.tv.legacy;
+
+import android.app.Activity;
+import android.app.Dialog;
+import android.graphics.Color;
+import android.graphics.drawable.ColorDrawable;
+import android.os.Handler;
+import android.os.Looper;
+import android.text.TextUtils;
+import android.view.Gravity;
+import android.view.KeyEvent;
+import android.view.Window;
+import android.widget.LinearLayout;
+import android.widget.TextView;
+
+import java.util.ArrayList;
+import java.util.List;
+import java.util.concurrent.Executor;
+
+import static com.example.piliplus.tv.legacy.SearchKeys.*;
+import static com.example.piliplus.tv.legacy.Tv.*;
+
+/** D-pad input remains usable without a TV IME or a working suggestion service. */
+final class SearchKeyboard extends Dialog {
+    interface Input { void accept(String value); }
+    private final Tv tv;
+    private final SearchKeys keys;
+    private final TextView[][] cells = new TextView[ROWS][COLUMNS];
+    private final TextView display, hint;
+    private final List<String> options = new ArrayList<>();
+    private final Handler ui = new Handler(Looper.getMainLooper());
+    private final Preferences prefs;
+    private final Input submit, system;
+    private final Executor worker;
+    private final Runnable request = this::suggest;
+    private Catalog pending;
+
+    SearchKeyboard(Activity host, Tv tv, Preferences prefs, String initial, Executor worker,
+                   Input submit, Input system) {
+        super(host);
+        this.tv = tv;
+        this.prefs = prefs;
+        this.submit = submit;
+        this.system = system;
+        this.worker = worker;
+        keys = new SearchKeys(initial);
+        requestWindowFeature(Window.FEATURE_NO_TITLE);
+        getWindow().setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
+        getWindow().setWindowAnimations(0);
+        LinearLayout panel = tv.line(true);
+        panel.setPadding(tv.px(26), tv.px(19), tv.px(26), tv.px(16));
+        tv.paint(panel, PANEL, 20);
+        panel.addView(tv.label("搜索视频", 30, TEXT, true), FILL, tv.px(44));
+        display = tv.label("", 26, TEXT, true);
+        display.setPadding(tv.px(16), 0, tv.px(16), 0);
+        display.setEllipsize(TextUtils.TruncateAt.START);
+        tv.paint(display, BG, 10);
+        display.setOnClickListener(v -> openIme());
+        panel.addView(display, FILL, tv.px(56));
+        hint = tv.label("", 20, MUTED, false);
+        panel.addView(hint, FILL, tv.px(45));
+        for (int row = 0; row < ROWS; row++) {
+            LinearLayout strip = tv.line(false);
+            panel.addView(strip, FILL, tv.px(57));
+            for (int col = 0; col < COLUMNS; col++) {
+                int x = col, y = row;
+                boolean side = col == 6;
+                TextView key = cells[row][col] = tv.label("", side || row == 6 ? 22 : 26, TEXT, true);
+                key.setGravity(side ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
+                if (side) key.setPadding(tv.px(16), 0, tv.px(14), 0);
+                key.setOnClickListener(v -> {
+                    if (x == 6 && y > options.size()) return;
+                    keys.x = x;
+                    keys.y = y;
+                    press();
+                });
+                LinearLayout.LayoutParams size = side ? flex(false) :
+                        new LinearLayout.LayoutParams(tv.px(95), FILL);
+                size.setMargins(tv.px(side ? 18 : 4), tv.px(4), tv.px(4), tv.px(4));
+                strip.addView(key, size);
+            }
+        }
+        setContentView(panel);
+        refresh();
+    }
+
+    @Override protected void onStart() {
+        super.onStart();
+        getWindow().setLayout(tv.px(1080), WRAP);
+    }
+
+    @Override protected void onStop() {
+        cancelRequest();
+        super.onStop();
+    }
+
+    private void cancelRequest() {
+        ui.removeCallbacks(request);
+        if (pending != null) pending.net.cancel();
+        pending = null;
+    }
+
+    private void refresh() {
+        cancelRequest();
+        options.clear();
+        boolean empty = keys.value().isEmpty();
+        boolean suggest = !prefs.paused() && keys.canSuggest();
+        if (empty && !prefs.paused()) {
+            for (String item : prefs.searches()) {
+                if (options.size() == ROWS - 1) break;
+                options.add(item);
+            }
+        }
+        display.setText(empty ? "输入拼音、关键词或 BV 号" : keys.value());
+        display.setTextColor(empty ? MUTED : TEXT);
+        hint.setText(prefs.paused() ? "记录已暂停，联想已关闭     菜单键搜索" :
+                !options.isEmpty() ? "右侧为最近搜索     菜单键搜索" :
+                "左右选择字母     输入法可输入中文     菜单键搜索");
+        if (suggest) ui.postDelayed(request, 400);
+        keys.move(0, 0, options.size());
+        render();
+    }
+
+    private void suggest() {
+        if (!isShowing()) return;
+        String term = keys.value().trim();
+        Catalog task = pending = new Catalog();
+        worker.execute(() -> {
+            try {
+                List<String> result = task.suggest(term);
+                ui.post(() -> {
+                    if (!isShowing() || pending != task || result.isEmpty()) return;
+                    pending = null;
+                    options.addAll(result);
+                    hint.setText("右侧为搜索建议     菜单键搜索");
+                    render();
+                });
+            } catch (Exception ignored) {
+                // Optional suggestions never block normal search.
+            }
+        });
+    }
+
+    private void paint(int x, int y) {
+        TextView v = cells[y][x];
+        boolean focused = keys.x == x && keys.y == y;
+        boolean visible = x != 6 || y <= options.size();
+        v.setText(x != 6 ? keys.label(y * 6 + x) : y == 0 ? "搜索" :
+                visible ? options.get(y - 1) : "");
+        v.setTextColor(focused ? DARK : x == 6 && y == 0 ? PEACH : TEXT);
+        tv.paint(v, focused ? PEACH : visible ? SURFACE : PANEL, 9);
+    }
+
+    private void render() {
+        for (int y = 0; y < ROWS; y++)
+            for (int x = 0; x < COLUMNS; x++) paint(x, y);
+    }
+
+    private void openIme() {
+        dismiss();
+        system.accept(keys.value());
+    }
+
+    private void send(String value) {
+        if (value.trim().isEmpty()) {
+            tv.note("请输入关键词或 BV 号");
+            return;
+        }
+        dismiss();
+        submit.accept(value);
+    }
+
+    private void press() {
+        int index = keys.y * 6 + keys.x;
+        if (keys.x == 6) send(keys.y == 0 ? keys.value() : options.get(keys.y - 1));
+        else if (index == SYSTEM) openIme();
+        else if (index == SHIFT) {
+            keys.edit(SHIFT);
+            render();
+        } else {
+            keys.edit(index);
+            refresh();
+        }
+    }
+
+    @Override public boolean onKeyDown(int code, KeyEvent event) {
+        if (back(code)) {
+            if (event.getRepeatCount() == 0) dismiss();
+        } else if (arrow(code)) {
+            int x = keys.x, y = keys.y;
+            keys.move(code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 0,
+                    code == KeyEvent.KEYCODE_DPAD_DOWN ? 1 : code == KeyEvent.KEYCODE_DPAD_UP ? -1 : 0,
+                    options.size());
+            paint(x, y);
+            paint(keys.x, keys.y);
+        } else if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_SEARCH) {
+            if (event.getRepeatCount() == 0) send(keys.value());
+        } else if (ok(code)) {
+            if (event.getRepeatCount() == 0) press();
+        } else if (code == KeyEvent.KEYCODE_DEL) {
+            keys.edit(DELETE);
+            refresh();
+        } else {
+            int c = event.getUnicodeChar();
+            if (c == 0 && code >= KeyEvent.KEYCODE_0 && code <= KeyEvent.KEYCODE_9)
+                c = '0' + code - KeyEvent.KEYCODE_0;
+            if (c < 32 || c > 126) return super.onKeyDown(code, event);
+            if (keys.append(String.valueOf((char) c))) refresh();
+        }
+        return true;
+    }
+}

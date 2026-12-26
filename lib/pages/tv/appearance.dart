@@ -30,7 +30,8 @@ extension _Appearance on _TvHomeState {
     TvLook.mode = tvPref('tv.mode', 0).clamp(0, 2);
     TvLook.font = tvPref('tv.font', 1.0).clamp(.85, 1.15);
     TvLook.scale = tvPref('tv.scale', 1.0).clamp(.85, 1.1);
-    TvLook.images = tvPref('tv.images', 1).clamp(0, 2);
+    TvLook.applyInterface(tvPref(TvInterfaceProfile.key, 0));
+    TvLook.images = TvLook.quality(tvPref('tv.images', -1));
   }
 
   void _look(String key, Object value) {
@@ -71,10 +72,21 @@ extension _Appearance on _TvHomeState {
       (v) => _look('tv.scale', v),
     ),
     _choice(
-      '图片质量',
-      TvLook.images,
+      '运行模式',
+      TvLook.interfaceMode,
       [0, 1, 2],
-      (v) => ['流畅', '标准', '高清'][v],
+      (v) => v == 0
+          ? '自动 · ${TvLook.profile.compact(0) ? '精简' : '标准'}'
+          : TvInterfaceProfile.choices[v],
+      (v) => _look(TvInterfaceProfile.key, v),
+    ),
+    _choice(
+      '图片质量',
+      tvPref('tv.images', -1).clamp(-1, 2),
+      [-1, 0, 1, 2],
+      (v) => v == -1
+          ? '跟随运行模式 · ${TvLook.compact ? '流畅' : '标准'}'
+          : ['流畅', '标准', '高清'][v],
       (v) => _look('tv.images', v),
     ),
     _switch(

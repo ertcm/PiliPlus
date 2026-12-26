@@ -1,6 +1,8 @@
 import 'dart:io';
 
+import 'package:PiliPlus/pages/tv/interface_profile.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
+import 'package:PiliPlus/pages/tv/widgets.dart' show TvLook;
 import 'package:PiliPlus/pages/tv/startup.dart';
 
 import 'package:PiliPlus/build_config.dart';
@@ -11,6 +13,7 @@ import 'package:PiliPlus/common/widgets/route_aware_mixin.dart';
 import 'package:PiliPlus/common/widgets/scale_app.dart';
 import 'package:PiliPlus/common/widgets/scroll_behavior.dart';
 import 'package:PiliPlus/http/init.dart';
+import 'package:PiliPlus/http/sponsor_block.dart' show SponsorBlock;
 import 'package:PiliPlus/http/tv_ipv4.dart';
 import 'package:PiliPlus/models/common/theme/theme_color_type.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/fullscreen.dart';
@@ -121,6 +124,7 @@ void main() async {
   ScaledWidgetsFlutterBinding.ensureInitialized();
   if (!PlatformUtils.isTV) MediaKit.ensureInitialized();
   if (PlatformUtils.isTV) {
+    final profile = TvInterfaceProfile.detect();
     await tvPrepare('应用数据目录', _initAppPath);
     await tvPrepare('本地设置和账号', GStorage.init);
     TvPrivacy.current = TvPrivacy.restore(
@@ -130,6 +134,9 @@ void main() async {
     await tvPrepare('离线缓存目录', _initDownPath);
     await tvPrepare('图片缓存', CacheManager.ensureInitialized);
     await FontUtils.init();
+    TvLook.profile = await profile;
+    SponsorBlock.tvAndroidApi = TvLook.profile.sdk;
+    TvLook.applyInterface(tvPref(TvInterfaceProfile.key, 0));
   } else {
     await _initAppPath();
     try {

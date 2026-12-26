@@ -1,0 +1,97 @@
+plugins {
+    id 'com.android.application' version '9.3.1'
+}
+
+repositories {
+    google()
+    mavenCentral()
+}
+
+def tvVersion = providers.fileContents(layout.projectDirectory.file('../pubspec.yaml'))
+        .asText.get().readLines().find { it.startsWith('version:') }.split(':')[1].trim()
+def (major, minor, patch) = tvVersion.tokenize('.').collect { it as int }
+def keys = new Properties()
+def keyFile = file('../android/key.properties')
+if (keyFile.exists()) keyFile.withInputStream { keys.load(it) }
+
+// Use the raster icon on ICS. Gradient vector banners need Android 7 or newer.
+def icons = tasks.register('legacyIcons', Sync) {
+    from('../android/app/src/main/res') {
+        include 'mipmap-*dpi/ic_launcher.png'
+    }
+    from('../android/app/src/main/res/drawable/tv_banner.xml') {
+        into 'drawable-v24'
+    }
+    into layout.buildDirectory.dir('generated/legacyIcons')
+}
+
+def licenses = tasks.register('legacyLicense', Sync) {
+    from('../LICENSE') { rename { 'GPL-3.0.txt' } }
+    into layout.buildDirectory.dir('generated/legacyAssets/notices')
+}
+
+def decoderAbis = ['armeabi-v7a', 'x86', 'arm64-v8a', 'x86_64']
+def decoderDir = layout.buildDirectory.dir('decoder')
+def verifyDecoder = tasks.register('verifyLegacyDecoder') {
+    doLast {
+        decoderAbis.each { abi ->
+            def library = decoderDir.get().file("${abi}/libpili_compat.so").asFile
+            if (!library.isFile() || library.length() == 0) {
+                throw new GradleException("Missing ${abi} decoder. Run bash legacy/native/build.sh first.")
+            }
+        }
+    }
+}
+
+android {
+    namespace = 'com.example.piliplus.tv.legacy'
+    compileSdk = 37
+
+    defaultConfig {
+        applicationId = 'com.example.piliplus.tv.legacy'
+        minSdk = 14
+        targetSdk = 37
+        versionName = tvVersion
+        versionCode = major * 10000000 + minor * 100000 + patch
+    }
+    buildFeatures.buildConfig = true
+    compileOptions {
+        sourceCompatibility = JavaVersion.VERSION_1_8
+        targetCompatibility = JavaVersion.VERSION_1_8
+    }
+    sourceSets.main.res.srcDir 'build/generated/legacyIcons'
+    sourceSets.main.assets.srcDir 'build/generated/legacyAssets'
+    sourceSets.main.resources.srcDir '../assets/tv'
+    sourceSets.main.jniLibs.srcDir 'build/decoder'
+    packaging.jniLibs.useLegacyPackaging = true
+    signingConfigs {
+        if (keys.storeFile) {
+            release {
+                def signingFile = new File(keys.storeFile)
+                storeFile = signingFile.absolute ? signingFile : new File(file('../android/app'), keys.storeFile)
+                storePassword = keys.storePassword
+                keyAlias = keys.keyAlias
+                keyPassword = keys.keyPassword
+                enableV1Signing = true
+                enableV2Signing = true
+            }
+        }
+    }
+    buildTypes.release {
+        signingConfig = signingConfigs.findByName('release') ?: signingConfigs.debug
+    }
+}
+
+tasks.named('preBuild').configure { dependsOn icons, licenses }
+tasks.matching { it.name == 'mergeDebugJniLibFolders' || it.name == 'mergeReleaseJniLibFolders' }
+        .configureEach { dependsOn verifyDecoder }
+
+dependencies {
+    // These branches still include Dalvik/armeabi-v7a and pre-Lollipop TLS.
+    implementation 'org.conscrypt:conscrypt-android:2.5.3'
+    implementation 'com.squareup.okhttp3:okhttp:3.12.13'
+    implementation 'com.squareup.okio:okio:1.17.6'
+    testImplementation 'junit:junit:4.13.2'
+    testImplementation 'org.hamcrest:hamcrest-core:1.3'
+    testImplementation 'org.json:json:20250517'
+}

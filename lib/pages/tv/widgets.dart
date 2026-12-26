@@ -2,6 +2,7 @@ import 'dart:async';
 import 'dart:io' show File;
 import 'dart:math' as math;
 
+import 'package:PiliPlus/pages/tv/interface_profile.dart';
 import 'package:flutter/services.dart';
 import 'package:material_ui/material_ui.dart';
 
@@ -15,6 +16,28 @@ abstract final class TvLook {
   static double font = 1;
   static double scale = 1;
   static int images = 1;
+  static TvInterfaceProfile profile = const TvInterfaceProfile();
+  static int interfaceMode = 0;
+  static final _budget = TvImageBudget(PaintingBinding.instance.imageCache);
+
+  static bool get compact => profile.compact(interfaceMode);
+  static String get interfaceLabel => compact ? '精简' : '标准';
+  static void applyInterface(int choice) {
+    interfaceMode = choice >= 0 && choice < TvInterfaceProfile.choices.length
+        ? choice
+        : 0;
+    _budget.apply(compact: compact);
+  }
+
+  static bool reducedMotion(BuildContext context) =>
+      compact || MediaQuery.disableAnimationsOf(context);
+  static Duration motion(BuildContext context, int milliseconds) =>
+      reducedMotion(context)
+      ? Duration.zero
+      : Duration(milliseconds: milliseconds);
+
+  static int quality(int preference) =>
+      preference >= 0 && preference <= 2 ? preference : (compact ? 0 : 1);
   static bool get light => mode == 1;
   static Color get text => light ? ink : Colors.white;
   static Color get hint => light ? const Color(0xff47556b) : soft;
@@ -255,8 +278,8 @@ class TvRailIdentity extends StatelessWidget {
                     child: Image(
                       image: ResizeImage(
                         TvCover.provider(url),
-                        width: 144,
-                        height: 144,
+                        width: TvLook.compact ? 88 : 144,
+                        height: TvLook.compact ? 88 : 144,
                         policy: ResizeImagePolicy.fit,
                       ),
                       fit: BoxFit.cover,
@@ -662,7 +685,7 @@ class TvButton extends StatelessWidget {
       behavior: HitTestBehavior.opaque,
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 110),
+        duration: TvLook.motion(context, 110),
         padding: const EdgeInsets.symmetric(horizontal: 15, vertical: 9),
         decoration: BoxDecoration(
           borderRadius: BorderRadius.circular(24),
@@ -735,16 +758,21 @@ class TvCover extends StatelessWidget {
       child: Center(child: Icon(Icons.live_tv_rounded, color: soft, size: 34)),
     );
     if (localPath case final path?) {
+      final limit = featured ? (TvLook.compact ? 800 : 960) : 400;
       return Image(
         image: ResizeImage(
           FileImage(File(path)),
-          width: featured ? 960 : 400,
-          height: featured ? 960 : 400,
+          width: limit,
+          height: limit,
           policy: ResizeImagePolicy.fit,
         ),
         fit: BoxFit.cover,
-        errorBuilder: (_, _, _) =>
-            TvCover(url, featured: featured, avatar: avatar),
+        errorBuilder: (_, _, _) => TvCover(
+          url,
+          featured: featured,
+          avatar: avatar,
+          portrait: portrait,
+        ),
         frameBuilder: (_, image, frame, _) =>
             frame == null ? placeholder : image,
       );
@@ -766,7 +794,7 @@ class TvCover extends StatelessWidget {
                 ? '@1920w_1080h_1c.webp'
                 : '@960w_540h_1c.webp')
           : avatar
-          ? '@240w_240h_1c.webp'
+          ? (TvLook.compact ? '@128w_128h_1c.webp' : '@240w_240h_1c.webp')
           : featured
           ? '@1280w_720h_1c.webp'
           : portrait
@@ -774,7 +802,7 @@ class TvCover extends StatelessWidget {
           : '@640w_360h_1c.webp';
     }
     final width = avatar
-        ? 240
+        ? (TvLook.compact ? 128 : 240)
         : switch (TvLook.images) {
             0 =>
               featured
@@ -816,7 +844,10 @@ void revealRow(
   double padding = 0,
   double start = 0,
 }) {
-  if (!controller.hasClients || !controller.position.hasContentDimensions) {
+  if (controller.positions.length != 1 ||
+      !controller.position.hasContentDimensions ||
+      extent <= 0 ||
+      row < 0) {
     return;
   }
   final p = controller.position;
@@ -827,10 +858,38 @@ void revealRow(
       : end > p.pixels
       ? end
       : p.pixels;
-  if (offset != p.pixels) {
-    controller.animateTo(
-      offset.clamp(0.0, p.maxScrollExtent),
-      duration: const Duration(milliseconds: 155),
+  tvRevealOffset(controller, offset);
+}
+
+/// A second directional input can reverse a pending animation. Stop the old
+/// target even when the newly selected row is already inside the viewport.
+void tvRevealOffset(
+  ScrollController controller,
+  double offset, {
+  int ms = 155,
+}) {
+  if (controller.positions.length != 1) return;
+  tvRevealPosition(controller.position, offset, ms: ms);
+}
+
+void tvRevealPosition(ScrollPosition p, double offset, {int ms = 155}) {
+  if (!p.hasContentDimensions || !offset.isFinite) return;
+  final target = offset.clamp(p.minScrollExtent, p.maxScrollExtent);
+  final pending = p.isScrollingNotifier.value;
+  if (target == p.pixels && !pending) return;
+  if (TvLook.compact ||
+      pending ||
+      WidgetsBinding
+          .instance
+          .platformDispatcher
+          .accessibilityFeatures
+          .disableAnimations ||
+      (target - p.pixels).abs() >= p.viewportDimension) {
+    p.jumpTo(target);
+  } else {
+    p.animateTo(
+      target,
+      duration: Duration(milliseconds: ms),
       curve: Curves.easeOutCubic,
     );
   }

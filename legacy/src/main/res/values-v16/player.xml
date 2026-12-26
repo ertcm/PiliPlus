@@ -1,0 +1,3 @@
+<resources>
+    <bool name="acceleratePlayer">true</bool>
+</resources>

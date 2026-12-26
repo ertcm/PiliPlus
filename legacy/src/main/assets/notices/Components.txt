@@ -1,0 +1,27 @@
+PiliPlus TV 兼容版（GNU GPL 3.0）
+https://github.com/ertcm/PiliPlus
+See the legacy/ directory in the android-tv branch.
+
+PiliPlus
+https://github.com/bggRGjQaUbCoE/PiliPlus
+
+FFmpeg 7.1.6
+Copyright FFmpeg contributors, LGPL 2.1 or later.
+https://ffmpeg.org/releases/ffmpeg-7.1.6.tar.xz
+Only MP4, H.264 and AAC decoding is enabled. The native source, build options and relinking instructions are in legacy/native and legacy/README.md. The library is built without GPL-only components, networking or encoders.
+
+Conscrypt 2.5.3, Apache License 2.0
+https://github.com/google/conscrypt/tree/2.5.3
+Includes BoringSSL. See Conscrypt notices and the source tree for attribution.
+
+OkHttp 3.12.13 and Okio 1.17.6
+Copyright Square, Inc. Apache License 2.0
+https://github.com/square/okhttp
+https://github.com/square/okio
+
+ISRG Root X1 and X2
+https://letsencrypt.org/certificates/
+Used only for the community service on older Android versions.
+
+空降助手社区服务
+https://bsb.prts.cc

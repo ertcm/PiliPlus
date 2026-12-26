@@ -40,6 +40,7 @@ void main() {
   Completer<void>? hotGate;
   Completer<void>? recommendationGate;
   final hotPages = <int>[];
+  var hotUnavailable = false;
   late Directory scratch;
   final calls = <String>[];
   final danmakuPosts = <Map<String, dynamic>>[];
@@ -94,6 +95,16 @@ void main() {
           if (options.path == Api.hotList) {
             hotPages.add(page as int);
             if (hotGate != null) await hotGate!.future;
+            if (hotUnavailable) {
+              handler.resolve(
+                Response<dynamic>(
+                  requestOptions: options,
+                  statusCode: 200,
+                  data: {'code': -503, 'message': 'service unavailable'},
+                ),
+              );
+              return;
+            }
           }
           if (options.path == Api.mediaList) {
             queries.add(options.queryParameters);
@@ -1099,6 +1110,7 @@ void main() {
           if (gate != null && !gate.isCompleted) gate.complete();
         }
         hotGate = recommendationGate = null;
+        hotUnavailable = false;
         await box.deleteAll(
           settings.keys.where((k) => !original.containsKey(k)),
         );
@@ -1204,6 +1216,62 @@ void main() {
         expect(offset(tester), greaterThan(at));
         expect(hotPages, [1, 2]);
         expect(recommendations(), 1);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'a failed refresh preserves the visible page until a retry succeeds',
+      (tester) async {
+        await start(tester, {SettingBoxKey.enableSaveLastData: false});
+        await keys(tester, [up, right, for (int i = 0; i < 7; i++) down]);
+        expect(hotPages, [1, 2]);
+        final at = offset(tester);
+        expect(at, greaterThan(0));
+        hotUnavailable = true;
+        await press(tester, menu);
+        expect(hotPages, [1, 2, 1]);
+        expect(offset(tester), at);
+        await keys(tester, [back, left, right]);
+        expect(offset(tester), at);
+        hotUnavailable = false;
+        await press(tester, menu);
+        expect(hotPages, [1, 2, 1, 1]);
+        expect(offset(tester), 0);
+        expect(find.text('热门-1'), findsOneWidget);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
+
+    testWidgets(
+      'a slow first page becomes retryable without accepting a stale response',
+      (tester) async {
+        await start(tester);
+        final gate = hotGate = Completer<void>();
+        addTearDown(() {
+          if (!gate.isCompleted) gate.complete();
+        });
+        await press(tester, up);
+        await tester.sendKeyEvent(right);
+        await tester.pump();
+        await tester.pump(const Duration(seconds: 4));
+        expect(find.text('重新加载'), findsNothing);
+        await tester.sendKeyEvent(menu);
+        await tester.pump();
+        expect(hotPages, [1]);
+        await tester.pump(const Duration(seconds: 3));
+        expect(find.text('重新加载'), findsOneWidget);
+
+        hotGate = null;
+        await press(tester, menu);
+        expect(hotPages, [1, 1]);
+        expect(find.text('热门-1'), findsOneWidget);
+        expect(find.text('重新加载'), findsNothing);
+        hotUnavailable = true;
+        gate.complete();
+        await tester.pumpAndSettle();
+        expect(find.text('热门-1'), findsOneWidget);
+        expect(hotPages, [1, 1]);
         await tester.pumpWidget(const SizedBox.shrink());
       },
     );

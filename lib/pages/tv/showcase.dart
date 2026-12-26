@@ -214,7 +214,7 @@ class _Showcase extends StatelessWidget {
                 Positioned.fill(
                   left: size.maxWidth * .40,
                   child: AnimatedSwitcher(
-                    duration: const Duration(milliseconds: 260),
+                    duration: TvLook.motion(context, 260),
                     layoutBuilder: (child, previous) => Stack(
                       fit: StackFit.expand,
                       children: [...previous, ?child],
@@ -346,7 +346,7 @@ class _Showcase extends StatelessWidget {
                           Row(
                             children: [
                               AnimatedContainer(
-                                duration: const Duration(milliseconds: 150),
+                                duration: TvLook.motion(context, 150),
                                 height: slim
                                     ? 30
                                     : compact
@@ -434,7 +434,7 @@ class _Showcase extends StatelessWidget {
                               vertical: 8,
                             ),
                             child: AnimatedContainer(
-                              duration: const Duration(milliseconds: 180),
+                              duration: TvLook.motion(context, 180),
                               width: i == slide ? 24 : 7,
                               height: 7,
                               decoration: BoxDecoration(

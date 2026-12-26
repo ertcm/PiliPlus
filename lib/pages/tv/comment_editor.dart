@@ -372,13 +372,10 @@ class _TvCommentReaderState extends State<TvCommentReader> {
         );
       case TvKey.up || TvKey.down:
         if (!scroll.hasClients) return;
-        scroll.animateTo(
-          (scroll.offset + (key == TvKey.down ? 116 : -116)).clamp(
-            0.0,
-            scroll.position.maxScrollExtent,
-          ),
-          duration: const Duration(milliseconds: 150),
-          curve: Curves.easeOut,
+        tvRevealOffset(
+          scroll,
+          scroll.offset + (key == TvKey.down ? 116 : -116),
+          ms: 150,
         );
       case TvKey.ok:
         Navigator.pop(context, cursor);

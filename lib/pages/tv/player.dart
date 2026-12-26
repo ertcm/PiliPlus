@@ -1327,13 +1327,10 @@ class TvPlayerState extends State<TvPlayer> {
               Navigator.pop(ctx);
             } else if (scroll.hasClients &&
                 (key == TvKey.down || key == TvKey.up)) {
-              scroll.animateTo(
-                (scroll.offset + (key == TvKey.down ? 112 : -112)).clamp(
-                  0.0,
-                  scroll.position.maxScrollExtent,
-                ),
-                duration: const Duration(milliseconds: 150),
-                curve: Curves.easeOut,
+              tvRevealOffset(
+                scroll,
+                scroll.offset + (key == TvKey.down ? 112 : -112),
+                ms: 150,
               );
             }
           },

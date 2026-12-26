@@ -74,7 +74,7 @@ extension _PlayerHeader on TvPlayerState {
             behavior: HitTestBehavior.opaque,
             onTap: _quickFollow,
             child: AnimatedContainer(
-              duration: const Duration(milliseconds: 110),
+              duration: TvLook.motion(context, 110),
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
               decoration: BoxDecoration(
                 color: authorFocus

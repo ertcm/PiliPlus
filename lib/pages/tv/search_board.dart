@@ -439,7 +439,7 @@ class TvSearchBoardState extends State<TvSearchBoard> {
       },
       onLongPress: hold,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 100),
+        duration: TvLook.motion(context, 100),
         margin: const EdgeInsets.all(3),
         padding: EdgeInsets.symmetric(horizontal: left ? 10 : 3),
         decoration: BoxDecoration(

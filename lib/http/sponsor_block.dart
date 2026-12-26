@@ -1,7 +1,9 @@
 import 'dart:convert';
+import 'dart:io' show HandshakeException, HttpClient, SecurityContext;
 
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
+import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/sponsor_block_api.dart';
 import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
@@ -10,6 +12,8 @@ import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
 import 'package:PiliPlus/models_new/sponsor_block/user_info.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
+import 'package:dio/io.dart';
+import 'package:flutter/services.dart' show rootBundle;
 import 'package:flutter/foundation.dart' show kDebugMode;
 
 /// https://github.com/hanydd/BilibiliSponsorBlock/wiki/API
@@ -34,6 +38,46 @@ abstract final class SponsorBlock {
     ),
   );
 
+  // Android 7.0 can lack the ISRG roots used by bsb.prts.cc. Keep
+  // supplementary trust local to this one HTTPS origin on affected TVs.
+  // Neither the global context nor a user-defined server is changed.
+  static int tvAndroidApi = 0;
+  static Future<Dio>? _communityClient;
+
+  static bool useCommunityRoots(String path, int sdk) {
+    if (sdk != 24 && sdk != 25) return false;
+    final uri = Uri.tryParse(path);
+    return uri != null &&
+        uri.isScheme('https') &&
+        uri.hasAuthority &&
+        uri.host.isNotEmpty &&
+        uri.userInfo.isEmpty &&
+        uri.port == 443 &&
+        uri.origin == HttpString.sponsorBlockBaseUrl &&
+        uri.path.startsWith('/api/');
+  }
+
+  static Future<Dio> _configureCommunityClient() async {
+    final tls = SecurityContext(withTrustedRoots: true);
+    var loaded = false;
+    for (final name in ['isrg-x1', 'isrg-x2']) {
+      try {
+        final file = await rootBundle.load('assets/tv/trust/$name.pem');
+        tls.setTrustedCertificatesBytes(
+          file.buffer.asUint8List(file.offsetInBytes, file.lengthInBytes),
+        );
+        loaded = true;
+      } catch (_) {
+        // A vendor may already supply this certificate. Retain system trust.
+      }
+    }
+    if (!loaded) return _client;
+    return Dio(_client.options.copyWith(followRedirects: false))
+      ..httpClientAdapter = IOHttpClientAdapter(
+        createHttpClient: () => HttpClient(context: tls),
+      );
+  }
+
   static Future<Response> _request(
     String path, {
     Map<String, dynamic>? queryParameters,
@@ -42,7 +86,10 @@ abstract final class SponsorBlock {
     CancelToken? cancelToken,
   }) async {
     try {
-      final res = await _client.request<dynamic>(
+      final client = useCommunityRoots(path, tvAndroidApi)
+          ? await (_communityClient ??= _configureCommunityClient())
+          : _client;
+      final res = await client.request<dynamic>(
         path,
         queryParameters: queryParameters,
         data: data,
@@ -64,7 +111,17 @@ abstract final class SponsorBlock {
       return Response(
         statusCode: -1,
         requestOptions: e.requestOptions,
-        data: {'message': post ? '连接异常，请先刷新确认操作结果' : '无法连接空降助手服务器'},
+        data: {
+          'message': post
+              ? '连接异常，请先刷新确认操作结果'
+              : e.type == DioExceptionType.badCertificate ||
+                    e.error is HandshakeException
+              ? '安全连接失败，请检查系统时间和服务器证书'
+              : e.type == DioExceptionType.connectionTimeout ||
+                    e.type == DioExceptionType.receiveTimeout
+              ? '空降助手服务器连接超时，请稍后重试'
+              : '无法连接空降助手服务器',
+        },
       );
     }
   }

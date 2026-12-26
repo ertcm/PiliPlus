@@ -640,11 +640,7 @@ class _TvArticleState extends State<_TvArticle> {
         _ => 0.0,
       };
       if (offset != 0) {
-        scroll.animateTo(
-          (scroll.offset + offset).clamp(0.0, scroll.position.maxScrollExtent),
-          duration: const Duration(milliseconds: 142),
-          curve: Curves.easeOutCubic,
-        );
+        tvRevealOffset(scroll, scroll.offset + offset, ms: 142);
       }
     }
   }

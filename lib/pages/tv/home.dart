@@ -17,6 +17,7 @@ import 'package:PiliPlus/models/common/video/subtitle_pref_type.dart';
 import 'package:PiliPlus/pages/tv/maintenance.dart';
 import 'package:PiliPlus/pages/tv/updates.dart';
 
+import 'package:PiliPlus/pages/tv/interface_profile.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/play_info.dart';
 import 'package:PiliPlus/pages/tv/verification.dart';
@@ -227,6 +228,8 @@ class _TvHomeState extends State<TvHome> {
   final _lastTab = <int, int>{};
   TvFeed? _renderedFeed;
   final _refreshing = <TvFeed>{};
+  final _initialWaits = <TvFeed, Timer>{};
+  bool get _slowStart => _initialWaits[feed]?.isActive == false;
   final tabScroll = ScrollController();
   final tabKeys = <int, GlobalKey>{};
   int customCursor = 0;
@@ -330,6 +333,10 @@ class _TvHomeState extends State<TvHome> {
   @override
   void dispose() {
     _watchChanges.cancel();
+    for (final wait in _initialWaits.values) {
+      wait.cancel();
+    }
+    _initialWaits.clear();
     _historyTimer?.cancel();
     unbindTvUpdates();
     grid.dispose();
@@ -372,12 +379,21 @@ class _TvHomeState extends State<TvHome> {
     }
     final loading = feed;
     final result = loading.load();
+    if (loading.busy && loading.items.isEmpty) {
+      _initialWaits[loading] = Timer(const Duration(seconds: 6), () {
+        if (mounted && feed == loading && loading.busy) setState(() {});
+      });
+    }
     if (loading.items.isNotEmpty) {
       WidgetsBinding.instance.addPostFrameCallback((_) {
         if (mounted && feed == loading && loading.busy) setState(() {});
       });
     }
-    await result;
+    try {
+      await result;
+    } finally {
+      _initialWaits.remove(loading)?.cancel();
+    }
     if (!mounted || feed != loading) return;
     setState(() {});
     if (explicit &&
@@ -589,9 +605,11 @@ class _TvHomeState extends State<TvHome> {
         Scrollable.ensureVisible(
           ctx,
           alignment: .45,
-          duration: channel == Channel.settings
+          duration:
+              channel == Channel.settings ||
+                  tabScroll.position.isScrollingNotifier.value
               ? Duration.zero
-              : const Duration(milliseconds: 140),
+              : TvLook.motion(context, 140),
           curve: Curves.easeOut,
         );
       }
@@ -772,6 +790,8 @@ class _TvHomeState extends State<TvHome> {
             _login();
           } else if (length > 0) {
             _open(feed.items[index]);
+          } else if (feed.busy && _slowStart) {
+            _refreshColumn();
           } else if (!feed.busy) {
             if (_searchBlocked) {
               _verifySearch();
@@ -848,13 +868,7 @@ class _TvHomeState extends State<TvHome> {
     if (settings) {
       _revealSetting();
     } else if (onFeature || (featured > 0 && position < columns)) {
-      grid.animateTo(
-        onFeature
-            ? 0
-            : (gridStart - 34).clamp(0.0, grid.position.maxScrollExtent),
-        duration: const Duration(milliseconds: 230),
-        curve: Curves.easeOutCubic,
-      );
+      tvRevealOffset(grid, onFeature ? 0 : gridStart - 34, ms: 230);
     } else {
       revealRow(
         grid,
@@ -871,13 +885,15 @@ class _TvHomeState extends State<TvHome> {
   Future<void> _refreshKeepingList(TvFeed source) async {
     if (!_refreshing.add(source)) return;
     final target = (rail, _activeTab);
-    final live = source.channel == Channel.live;
+    final recommendations = source.channel == Channel.home && source.tab == 0;
     final fresh = TvFeed(
       source.channel,
       source.tab,
       liveGroups: source.liveGroups,
       liveArea: source.liveArea,
       liveSort: source.liveSort,
+      indexFilters: source.indexFilters,
+      indexLabels: source.indexLabels,
     );
     _rebuild();
     try {
@@ -890,15 +906,16 @@ class _TvHomeState extends State<TvHome> {
           !identical(fresh.recommender, Accounts.get(.recommend))) {
         return;
       }
-      if (fresh.error != null || (!live && fresh.items.isEmpty)) {
+      if (fresh.error != null ||
+          (source.channel != Channel.live && fresh.items.isEmpty)) {
         if (feed == source) {
           SmartDialog.showToast(
-            live ? '直播刷新失败，已保留当前列表' : '暂未获取新内容，已保留上次的推荐',
+            recommendations ? '暂未获取新内容，已保留上次的推荐' : '刷新失败，已保留当前列表',
           );
         }
         return;
       }
-      if (!live) {
+      if (recommendations && Pref.enableSaveLastData) {
         final previous = tvOlderRecommendations(
           source.items,
           fresh.items,
@@ -910,10 +927,7 @@ class _TvHomeState extends State<TvHome> {
         fresh.items.addAll(previous);
       }
       if (feed == source) {
-        if (live &&
-            _renderedFeed == source &&
-            grid.hasClients &&
-            grid.offset != 0) {
+        if (_renderedFeed == source && grid.hasClients && grid.offset != 0) {
           grid.jumpTo(0);
         }
         grid.start = gridStart = 0;
@@ -937,7 +951,7 @@ class _TvHomeState extends State<TvHome> {
   }
 
   Future<void> _refreshColumn() async {
-    if (opening || feed.busy && feed.items.isEmpty) return;
+    if (opening || feed.busy && feed.items.isEmpty && !_slowStart) return;
     if (words) {
       final board = searchBoard.currentState;
       if (board == null) {
@@ -953,9 +967,13 @@ class _TvHomeState extends State<TvHome> {
       SmartDialog.showToast('已刷新当前页面');
       return;
     }
+    // Keep a usable page while a public feed refreshes. Only the recommendation
+    // preference controls whether older items are appended after success.
     final keep =
         channel == Channel.live ||
-        channel == Channel.home && tab == 0 && Pref.enableSaveLastData;
+        channel == Channel.home ||
+        channel == Channel.zone ||
+        channel == Channel.cinema;
     if (keep &&
         feed.items.isNotEmpty &&
         feed.currentAccount &&
@@ -1886,7 +1904,7 @@ class _TvHomeState extends State<TvHome> {
     final accent = tvAccent(context);
     return AnimatedContainer(
       width: open ? 181 : 65,
-      duration: const Duration(milliseconds: 170),
+      duration: TvLook.motion(context, 170),
       curve: Curves.easeOutCubic,
       clipBehavior: Clip.antiAlias,
       decoration: BoxDecoration(
@@ -1942,7 +1960,7 @@ class _TvHomeState extends State<TvHome> {
                       children: [
                         const SizedBox(width: 11),
                         AnimatedContainer(
-                          duration: const Duration(milliseconds: 140),
+                          duration: TvLook.motion(context, 140),
                           height: 42,
                           width: open ? 158 : 43,
                           decoration: BoxDecoration(
@@ -2004,7 +2022,26 @@ class _TvHomeState extends State<TvHome> {
     if (length == 0) {
       if (feed.busy) {
         return Center(
-          child: CircularProgressIndicator(color: tvAccent(context)),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              CircularProgressIndicator(color: tvAccent(context)),
+              if (_slowStart) ...[
+                const SizedBox(height: 18),
+                Text(
+                  '加载时间较长，可以先切换栏目，或按菜单键重试',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: TvLook.hint, fontSize: 16),
+                ),
+                const SizedBox(height: 16),
+                TvButton(
+                  '重新加载',
+                  focused: area == _Area.content,
+                  onTap: _refreshColumn,
+                ),
+              ],
+            ],
+          ),
         );
       }
       final locked = feed.loginRequired;
@@ -2300,7 +2337,7 @@ class _NavigationTab extends StatelessWidget {
     return GestureDetector(
       onTap: onTap,
       child: AnimatedContainer(
-        duration: const Duration(milliseconds: 145),
+        duration: TvLook.motion(context, 145),
         decoration: BoxDecoration(
           color: focus ? accent : Colors.transparent,
           borderRadius: BorderRadius.circular(20),
@@ -2384,8 +2421,8 @@ class _Card extends StatelessWidget {
       crossAxisAlignment: CrossAxisAlignment.start,
       children: [
         AnimatedScale(
-          scale: focused ? 1.045 : 1,
-          duration: const Duration(milliseconds: 110),
+          scale: focused && !TvLook.reducedMotion(context) ? 1.045 : 1,
+          duration: TvLook.motion(context, 110),
           child: DecoratedBox(
             position: DecorationPosition.foreground,
             decoration: BoxDecoration(
