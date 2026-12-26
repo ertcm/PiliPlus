@@ -73,7 +73,7 @@ cd PiliPlus
 
 以下由本分支独立创作、可单独使用的文件采用 [MIT + NO CLAUDE 1.0（MITNC）](LICENSE-MITNC)，许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
 
-- 独立工具包括 [弹幕运动分析](tool/tv_danmaku_motion.py)、[帧时间统计](tool/tv_frame_stats.dart)、[本地模拟服务](tool/tv_block_fixture.py) 和 [APK 校验](tool/verify_tv_apk.ps1)。
+- 独立工具包括 [弹幕运动分析](tool/tv_danmaku_motion.py)、[弹幕诊断日志分析](tool/tv_dm_trace.py)及其[回归测试](tool/tv_dm_trace_test.py)、[帧时间统计](tool/tv_frame_stats.dart)、[本地模拟服务](tool/tv_block_fixture.py) 和 [APK 校验](tool/verify_tv_apk.ps1)。
 - 原创宣传素材包括 [电视版介绍](docs/promo/README.md)、[宣传横幅](docs/promo/tv.svg) 和独立海报（[PNG](docs/promo/poster.png) · [SVG](docs/promo/poster.svg)）。
 
 此项授权仅覆盖上述文件。应用源码和 APK 仍遵循 GPL-3.0，第三方代码、截图中的内容及商标不在此授权范围内。独立文件再分发时请随附完整的 LICENSE-MITNC。

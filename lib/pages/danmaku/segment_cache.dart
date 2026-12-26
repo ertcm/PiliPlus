@@ -58,14 +58,21 @@ class _SegmentRequest {
 /// Shared, bounded cache. Only the current segment and its neighbours
 /// survive long seeks. Failed requests never spin at the player tick rate.
 class DanmakuSegments {
-  DanmakuSegments(this.cid, this.fetch, {int Function()? clock})
-    : _clock = clock ?? _monotonic;
+  DanmakuSegments(
+    this.cid,
+    this.fetch, {
+    int Function()? clock,
+    this.loadTimeout,
+    this.onLoad,
+  }) : _clock = clock ?? _monotonic;
 
   static final _watch = Stopwatch()..start();
   static int _monotonic() => _watch.elapsedMilliseconds;
 
   final int cid;
   final SegmentLoader fetch;
+  final Duration? loadTimeout;
+  final void Function(int index, int ms, int? rows, bool timedOut)? onLoad;
   final int Function() _clock;
   final _loaded = HashMap<int, DanmakuSegment>();
   final _loading = <int, _SegmentRequest>{};
@@ -104,18 +111,36 @@ class DanmakuSegments {
   bool _canRequest(int index) => (_retries[index]?.after ?? 0) <= _clock();
 
   Future<DanmakuSegment?> _request(int index, _SegmentRequest request) async {
+    final start = _clock();
+    bool timedOut = false;
     DanmakuSegment? data;
     try {
-      data = await Future.any<DanmakuSegment?>([
+      final pending = Future.any<DanmakuSegment?>([
         Future.sync(() => fetch(index, request.token)),
         request.token.whenCancel.then<DanmakuSegment?>((_) => null),
       ]);
+      final limit = loadTimeout;
+      data = limit == null
+          ? await pending
+          : await pending.timeout(
+              limit,
+              onTimeout: () {
+                // Limit the entire attempt, including a response that keeps
+                // trickling in just before the transport's idle timeout.
+                if (!request.token.isCancelled) {
+                  timedOut = true;
+                  request.token.cancel();
+                }
+                return null;
+              },
+            );
     } catch (_) {
       // A bad segment must not stop subsequent segments or playback.
     } finally {
       if (identical(_loading[index], request)) _loading.remove(index);
     }
-    if (_closed || request.token.isCancelled) return null;
+    if (_closed || (request.token.isCancelled && !timedOut)) return null;
+    onLoad?.call(index, _clock() - start, data?.rows.length, timedOut);
     if (_current != null && (index - _current!).abs() <= 1) {
       if (data != null) {
         _retries.remove(index);

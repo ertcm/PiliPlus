@@ -25,6 +25,9 @@ final _setCookieReg = RegExp('(?<=)(,)(?=[^;]+?=)');
 class AccountManager extends Interceptor {
   AccountManager();
 
+  // Multi-source reads report the final error in their owning view.
+  static const handlesReadError = 'piliplus.handlesReadError';
+
   static String blockServer = Pref.blockServer;
 
   static String getCookies(List<Cookie> cookies) {
@@ -157,7 +160,9 @@ class AccountManager extends Interceptor {
       return handler.next(err);
     }
 
-    if (options.method != 'POST') toast(err);
+    if (options.method != 'POST' && options.extra[handlesReadError] != true) {
+      toast(err);
+    }
 
     if (err.response case final res?) {
       if (_boundRequestAccount(options) case final account?) {

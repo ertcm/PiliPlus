@@ -71,7 +71,12 @@ Future<void> readOnTv(
 /// Write operations can update a single row without losing the open page,
 /// focus or loaded history. A dismissed page simply has no attached state.
 class TvShelfController {
+  TvShelfController({this.onHeader, this.onContent});
+  final VoidCallback? onHeader, onContent;
   _TvShelfState? _state;
+  void handleKey(TvKey key) => _state?._key(key);
+  void showMenu({bool row = false}) => _state?._menu(forRow: row);
+  void focusContent(bool focused) => _state?._setHeader(!focused);
   void focus(Object id) => _state?._focusEntry(id);
   void remove(Object id, {bool numbered = false, String? summary}) =>
       _state?._edit(id, numbered: numbered, newSummary: summary);
@@ -110,6 +115,11 @@ class TvShelf extends StatefulWidget {
 }
 
 class _TvShelfState extends State<TvShelf> {
+  bool get embedded => widget.controller?.onHeader != null;
+  void _setHeader(bool value) {
+    if (mounted && header != value) setState(() => header = value);
+  }
+
   static const height = 76.0;
   final items = <ShelfEntry>[];
   final scroll = ScrollController();
@@ -174,6 +184,7 @@ class _TvShelfState extends State<TvShelf> {
   @override
   void initState() {
     super.initState();
+    header = embedded;
     widget.reload?.addListener(_reset);
     widget.controller?._state = this;
     _load();
@@ -310,7 +321,7 @@ class _TvShelfState extends State<TvShelf> {
       summary = note ?? (reset ? null : summary);
       if (first) {
         index = 0;
-        header = false;
+        if (!embedded) header = false;
       }
       if (reset && focusedId != null) {
         final found = items.indexWhere((it) => it.id == focusedId);
@@ -427,7 +438,8 @@ class _TvShelfState extends State<TvShelf> {
       return;
     }
     if (key == TvKey.up && index == 0) {
-      setState(() => header = true);
+      _setHeader(true);
+      widget.controller?.onHeader?.call();
       return;
     }
     if (header) {
@@ -456,6 +468,324 @@ class _TvShelfState extends State<TvShelf> {
     final accent = tvAccent(context);
     final label = tvLabelAccent(context);
     final selected = items.isEmpty ? null : items[index];
+    final body = Column(
+      children: [
+        if (!embedded)
+          Row(
+            children: [
+              Icon(widget.icon, color: label, size: 29),
+              const SizedBox(width: 14),
+              Expanded(
+                child: Text(
+                  heading ?? widget.title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                    fontSize: 25,
+                    fontWeight: FontWeight.w700,
+                  ),
+                ),
+              ),
+              if ((acting || busy && widget.refresh == null) &&
+                  ModalRoute.isCurrentOf(context) == true)
+                const SizedBox.square(
+                  dimension: 18,
+                  child: CircularProgressIndicator(strokeWidth: 2),
+                ),
+              const SizedBox(width: 14),
+              TvButton(
+                '更多操作',
+                icon: Icons.more_horiz,
+                focused: header,
+                onTap: _menu,
+              ),
+            ],
+          ),
+        if (!embedded && summary != null)
+          Padding(
+            padding: const EdgeInsets.only(top: 10),
+            child: Align(
+              alignment: Alignment.centerLeft,
+              child: Text(
+                summary!,
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: TvLook.hint),
+              ),
+            ),
+          ),
+        if (!embedded) const SizedBox(height: 18),
+        Expanded(
+          child: Row(
+            children: [
+              Expanded(
+                flex: 6,
+                child: items.isEmpty
+                    ? Center(
+                        child: busy
+                            ? const CircularProgressIndicator()
+                            : TvButton(
+                                error != null
+                                    ? (page > 0 && more && !_retryReset
+                                          ? '确认继续'
+                                          : '按确认重试')
+                                    : widget.empty,
+                                focused: !header,
+                                onTap: () {
+                                  widget.controller?.onContent?.call();
+                                  _open();
+                                },
+                              ),
+                      )
+                    : ListView.builder(
+                        controller: scroll,
+                        itemExtent: height,
+                        itemCount: items.length,
+                        itemBuilder: (_, i) {
+                          final row = items[i];
+                          final focus = !header && i == index;
+                          return GestureDetector(
+                            onTap: () {
+                              if (acting ||
+                                  _menuOpen ||
+                                  i >= items.length ||
+                                  items[i].id != row.id) {
+                                return;
+                              }
+                              widget.controller?.onContent?.call();
+                              setState(() {
+                                index = i;
+                                header = false;
+                              });
+                              _open();
+                            },
+                            child: Container(
+                              margin: const EdgeInsets.only(
+                                bottom: 6,
+                              ),
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 14,
+                                vertical: 9,
+                              ),
+                              decoration: BoxDecoration(
+                                borderRadius: BorderRadius.circular(
+                                  14,
+                                ),
+                                color: focus
+                                    ? accent
+                                    : TvLook.text.withValues(
+                                        alpha: .054,
+                                      ),
+                              ),
+                              child: Row(
+                                children: [
+                                  if (row.image != null)
+                                    ClipRRect(
+                                      borderRadius: BorderRadius.circular(
+                                        row.avatar ? 30 : 7,
+                                      ),
+                                      child: SizedBox(
+                                        width: row.avatar ? 52 : 92,
+                                        height: 52,
+                                        child: TvCover(
+                                          row.image,
+                                          avatar: row.avatar,
+                                          localPath: row.localCover,
+                                        ),
+                                      ),
+                                    )
+                                  else
+                                    SizedBox(
+                                      width: 32,
+                                      child: Text(
+                                        '${i + 1}',
+                                        style: TextStyle(
+                                          color: focus ? ink : label,
+                                          fontWeight: FontWeight.w700,
+                                        ),
+                                      ),
+                                    ),
+                                  const SizedBox(width: 12),
+                                  Expanded(
+                                    child: Column(
+                                      mainAxisAlignment:
+                                          MainAxisAlignment.center,
+                                      crossAxisAlignment:
+                                          CrossAxisAlignment.start,
+                                      children: [
+                                        TvEmoteText(
+                                          row.title,
+                                          emotes: row.emotes,
+                                          maxLines: 1,
+                                          style: TextStyle(
+                                            fontSize: 17,
+                                            fontWeight: FontWeight.w600,
+                                            color: focus ? ink : TvLook.text,
+                                          ),
+                                        ),
+                                        if (row.info.isNotEmpty) ...[
+                                          const SizedBox(height: 4),
+                                          Text(
+                                            row.info,
+                                            maxLines: 1,
+                                            overflow: TextOverflow.ellipsis,
+                                            style: TextStyle(
+                                              fontSize: 14,
+                                              color: focus ? ink : TvLook.hint,
+                                            ),
+                                          ),
+                                        ],
+                                      ],
+                                    ),
+                                  ),
+                                  if (focus)
+                                    const Icon(
+                                      Icons.chevron_right_rounded,
+                                      color: ink,
+                                    ),
+                                ],
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+              ),
+              const SizedBox(width: 30),
+              Expanded(
+                flex: 4,
+                child: Container(
+                  padding: const EdgeInsets.all(22),
+                  decoration: BoxDecoration(
+                    borderRadius: BorderRadius.circular(22),
+                    gradient: LinearGradient(
+                      begin: Alignment.topLeft,
+                      end: Alignment.bottomRight,
+                      colors: [
+                        Color.lerp(TvLook.base, accent, .16)!,
+                        TvLook.card,
+                      ],
+                    ),
+                  ),
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      if (selected?.image != null) ...[
+                        Flexible(
+                          flex: selected!.body.isEmpty ? 9 : 5,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(
+                              selected.avatar ? 65 : 12,
+                            ),
+                            child: AspectRatio(
+                              aspectRatio: selected.avatar ? 1 : 16 / 9,
+                              child: TvCover(
+                                selected.image,
+                                avatar: selected.avatar,
+                                localPath: selected.localCover,
+                              ),
+                            ),
+                          ),
+                        ),
+                        const SizedBox(height: 14),
+                      ] else ...[
+                        Icon(widget.icon, size: 36, color: label),
+                        const SizedBox(height: 18),
+                      ],
+                      Text(
+                        selected != null &&
+                                selected.info.isNotEmpty &&
+                                (selected.emotes.isNotEmpty ||
+                                    selected.body == selected.title ||
+                                    selected.body.startsWith(
+                                      '${selected.title}\n',
+                                    ))
+                            ? selected.info
+                            : selected?.title ?? widget.title,
+                        style: const TextStyle(
+                          fontSize: 20,
+                          fontWeight: FontWeight.bold,
+                        ),
+                        maxLines: 2,
+                        overflow: TextOverflow.ellipsis,
+                      ),
+                      const SizedBox(height: 10),
+                      Expanded(
+                        flex: selected?.image == null
+                            ? 8
+                            : selected!.body.isEmpty
+                            ? 2
+                            : 3,
+                        child: TvEmoteText(
+                          selected == null
+                              ? (busy
+                                    ? '正在加载…'
+                                    : error ?? summary ?? widget.empty)
+                              : selected.body.isEmpty
+                              ? selected.info
+                              : selected.body,
+                          emotes: selected?.emotes ?? const {},
+                          style: TextStyle(
+                            color: TvLook.hint,
+                            height: 1.45,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ),
+                      const SizedBox(height: 8),
+                      Text(
+                        header && embedded
+                            ? '左右切换    ↓ 进入内容'
+                            : header
+                            ? '确认  打开操作菜单'
+                            : selected == null
+                            ? (busy
+                                  ? '返回  退出'
+                                  : error != null &&
+                                        page > 0 &&
+                                        more &&
+                                        !_retryReset
+                                  ? '确认  继续'
+                                  : error == null
+                                  ? '确认  刷新'
+                                  : '确认  重试')
+                            : '确认  ${selected.verb}     长按  更多',
+                        style: TextStyle(
+                          color: label,
+                          fontWeight: FontWeight.w600,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+        const SizedBox(height: 12),
+        Row(
+          children: [
+            Expanded(
+              child: Text(
+                embedded && header
+                    ? '左右切换栏目     ↓ 进入内容     菜单键 更多操作'
+                    : selected == null
+                    ? '菜单键 更多操作     返回 上一页'
+                    : error ?? '上下选择     左右翻页     菜单键 更多操作     返回 上一页',
+                maxLines: 1,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(color: TvLook.hint, fontSize: 14),
+              ),
+            ),
+            if (selected != null)
+              Text(
+                '${index + 1} / ${items.length}${more ? ' +' : ''}',
+                style: TextStyle(color: label),
+              ),
+          ],
+        ),
+      ],
+    );
+    if (embedded) return body;
     return Remote(
       onKey: _key,
       onHold: acting ? null : () => _menu(forRow: true),
@@ -465,328 +795,7 @@ class _TvShelfState extends State<TvShelf> {
           child: TvStage(
             child: Padding(
               padding: const EdgeInsets.fromLTRB(40, 27, 40, 20),
-              child: Column(
-                children: [
-                  Row(
-                    children: [
-                      Icon(widget.icon, color: label, size: 29),
-                      const SizedBox(width: 14),
-                      Expanded(
-                        child: Text(
-                          heading ?? widget.title,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: const TextStyle(
-                            fontSize: 25,
-                            fontWeight: FontWeight.w700,
-                          ),
-                        ),
-                      ),
-                      if ((acting || busy && widget.refresh == null) &&
-                          ModalRoute.isCurrentOf(context) == true)
-                        const SizedBox.square(
-                          dimension: 18,
-                          child: CircularProgressIndicator(strokeWidth: 2),
-                        ),
-                      const SizedBox(width: 14),
-                      TvButton(
-                        '更多操作',
-                        icon: Icons.more_horiz,
-                        focused: header,
-                        onTap: _menu,
-                      ),
-                    ],
-                  ),
-                  if (summary != null)
-                    Padding(
-                      padding: const EdgeInsets.only(top: 10),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          summary!,
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: TvLook.hint),
-                        ),
-                      ),
-                    ),
-                  const SizedBox(height: 18),
-                  Expanded(
-                    child: Row(
-                      children: [
-                        Expanded(
-                          flex: 6,
-                          child: items.isEmpty
-                              ? Center(
-                                  child: busy
-                                      ? const CircularProgressIndicator()
-                                      : TvButton(
-                                          error != null
-                                              ? (page > 0 &&
-                                                        more &&
-                                                        !_retryReset
-                                                    ? '确认继续'
-                                                    : '按确认重试')
-                                              : widget.empty,
-                                          focused: !header,
-                                          onTap: _open,
-                                        ),
-                                )
-                              : ListView.builder(
-                                  controller: scroll,
-                                  itemExtent: height,
-                                  itemCount: items.length,
-                                  itemBuilder: (_, i) {
-                                    final row = items[i];
-                                    final focus = !header && i == index;
-                                    return GestureDetector(
-                                      onTap: () {
-                                        if (acting ||
-                                            _menuOpen ||
-                                            i >= items.length ||
-                                            items[i].id != row.id) {
-                                          return;
-                                        }
-                                        setState(() {
-                                          index = i;
-                                          header = false;
-                                        });
-                                        _open();
-                                      },
-                                      child: Container(
-                                        margin: const EdgeInsets.only(
-                                          bottom: 6,
-                                        ),
-                                        padding: const EdgeInsets.symmetric(
-                                          horizontal: 14,
-                                          vertical: 9,
-                                        ),
-                                        decoration: BoxDecoration(
-                                          borderRadius: BorderRadius.circular(
-                                            14,
-                                          ),
-                                          color: focus
-                                              ? accent
-                                              : TvLook.text.withValues(
-                                                  alpha: .054,
-                                                ),
-                                        ),
-                                        child: Row(
-                                          children: [
-                                            if (row.image != null)
-                                              ClipRRect(
-                                                borderRadius:
-                                                    BorderRadius.circular(
-                                                      row.avatar ? 30 : 7,
-                                                    ),
-                                                child: SizedBox(
-                                                  width: row.avatar ? 52 : 92,
-                                                  height: 52,
-                                                  child: TvCover(
-                                                    row.image,
-                                                    avatar: row.avatar,
-                                                    localPath: row.localCover,
-                                                  ),
-                                                ),
-                                              )
-                                            else
-                                              SizedBox(
-                                                width: 32,
-                                                child: Text(
-                                                  '${i + 1}',
-                                                  style: TextStyle(
-                                                    color: focus ? ink : label,
-                                                    fontWeight: FontWeight.w700,
-                                                  ),
-                                                ),
-                                              ),
-                                            const SizedBox(width: 12),
-                                            Expanded(
-                                              child: Column(
-                                                mainAxisAlignment:
-                                                    MainAxisAlignment.center,
-                                                crossAxisAlignment:
-                                                    CrossAxisAlignment.start,
-                                                children: [
-                                                  TvEmoteText(
-                                                    row.title,
-                                                    emotes: row.emotes,
-                                                    maxLines: 1,
-                                                    style: TextStyle(
-                                                      fontSize: 17,
-                                                      fontWeight:
-                                                          FontWeight.w600,
-                                                      color: focus
-                                                          ? ink
-                                                          : TvLook.text,
-                                                    ),
-                                                  ),
-                                                  if (row.info.isNotEmpty) ...[
-                                                    const SizedBox(height: 4),
-                                                    Text(
-                                                      row.info,
-                                                      maxLines: 1,
-                                                      overflow:
-                                                          TextOverflow.ellipsis,
-                                                      style: TextStyle(
-                                                        fontSize: 14,
-                                                        color: focus
-                                                            ? ink
-                                                            : TvLook.hint,
-                                                      ),
-                                                    ),
-                                                  ],
-                                                ],
-                                              ),
-                                            ),
-                                            if (focus)
-                                              const Icon(
-                                                Icons.chevron_right_rounded,
-                                                color: ink,
-                                              ),
-                                          ],
-                                        ),
-                                      ),
-                                    );
-                                  },
-                                ),
-                        ),
-                        const SizedBox(width: 30),
-                        Expanded(
-                          flex: 4,
-                          child: Container(
-                            padding: const EdgeInsets.all(22),
-                            decoration: BoxDecoration(
-                              borderRadius: BorderRadius.circular(22),
-                              gradient: LinearGradient(
-                                begin: Alignment.topLeft,
-                                end: Alignment.bottomRight,
-                                colors: [
-                                  Color.lerp(TvLook.base, accent, .16)!,
-                                  TvLook.card,
-                                ],
-                              ),
-                            ),
-                            child: Column(
-                              crossAxisAlignment: CrossAxisAlignment.start,
-                              children: [
-                                if (selected?.image != null) ...[
-                                  Flexible(
-                                    flex: selected!.body.isEmpty ? 9 : 5,
-                                    child: ClipRRect(
-                                      borderRadius: BorderRadius.circular(
-                                        selected.avatar ? 65 : 12,
-                                      ),
-                                      child: AspectRatio(
-                                        aspectRatio: selected.avatar
-                                            ? 1
-                                            : 16 / 9,
-                                        child: TvCover(
-                                          selected.image,
-                                          avatar: selected.avatar,
-                                          localPath: selected.localCover,
-                                        ),
-                                      ),
-                                    ),
-                                  ),
-                                  const SizedBox(height: 14),
-                                ] else ...[
-                                  Icon(widget.icon, size: 36, color: label),
-                                  const SizedBox(height: 18),
-                                ],
-                                Text(
-                                  selected != null &&
-                                          selected.info.isNotEmpty &&
-                                          (selected.emotes.isNotEmpty ||
-                                              selected.body == selected.title ||
-                                              selected.body.startsWith(
-                                                '${selected.title}\n',
-                                              ))
-                                      ? selected.info
-                                      : selected?.title ?? widget.title,
-                                  style: const TextStyle(
-                                    fontSize: 20,
-                                    fontWeight: FontWeight.bold,
-                                  ),
-                                  maxLines: 2,
-                                  overflow: TextOverflow.ellipsis,
-                                ),
-                                const SizedBox(height: 10),
-                                Expanded(
-                                  flex: selected?.image == null
-                                      ? 8
-                                      : selected!.body.isEmpty
-                                      ? 2
-                                      : 3,
-                                  child: TvEmoteText(
-                                    selected == null
-                                        ? (busy
-                                              ? '正在加载…'
-                                              : error ??
-                                                    summary ??
-                                                    widget.empty)
-                                        : selected.body.isEmpty
-                                        ? selected.info
-                                        : selected.body,
-                                    emotes: selected?.emotes ?? const {},
-                                    style: TextStyle(
-                                      color: TvLook.hint,
-                                      height: 1.45,
-                                      fontSize: 15,
-                                    ),
-                                  ),
-                                ),
-                                const SizedBox(height: 8),
-                                Text(
-                                  header
-                                      ? '确认  打开操作菜单'
-                                      : selected == null
-                                      ? (busy
-                                            ? '返回  退出'
-                                            : error != null &&
-                                                  page > 0 &&
-                                                  more &&
-                                                  !_retryReset
-                                            ? '确认  继续'
-                                            : error == null
-                                            ? '确认  刷新'
-                                            : '确认  重试')
-                                      : '确认  ${selected.verb}     长按  更多',
-                                  style: TextStyle(
-                                    color: label,
-                                    fontWeight: FontWeight.w600,
-                                  ),
-                                ),
-                              ],
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
-                  const SizedBox(height: 12),
-                  Row(
-                    children: [
-                      Expanded(
-                        child: Text(
-                          selected == null
-                              ? '菜单键 更多操作     返回 上一页'
-                              : error ??
-                                    '上下选择     左右翻页     菜单键 更多操作     返回 上一页',
-                          maxLines: 1,
-                          overflow: TextOverflow.ellipsis,
-                          style: TextStyle(color: TvLook.hint, fontSize: 14),
-                        ),
-                      ),
-                      if (selected != null)
-                        Text(
-                          '${index + 1} / ${items.length}${more ? ' +' : ''}',
-                          style: TextStyle(color: label),
-                        ),
-                    ],
-                  ),
-                ],
-              ),
+              child: body,
             ),
           ),
         ),

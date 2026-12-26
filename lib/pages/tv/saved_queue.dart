@@ -97,60 +97,62 @@ Future<void> tvPlayUploads(
   await _start(context, queue, queue.entries.first);
 });
 
-Future<TvQueuePage> _firstUploads(int mid, bool hot) async {
-  if (tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app)) {
-    try {
-      final data = (await MemberHttp.spaceArchive(
-        type: .video,
-        mid: mid,
-        order: hot ? .click : .pubdate,
-      )).data;
-      final entries = <TvQueueEntry>[];
-      for (final v in data.item ?? []) {
-        final aid = int.tryParse(v.param ?? '');
-        final bv = IdUtils.videoId(v.bvid, aid: aid);
-        if (bv == null) continue;
-        entries.add(
-          TvQueueEntry(
-            bv,
-            v.title ?? '',
-            cid: (v.cid ?? 0) > 0 ? v.cid : null,
-            cover: v.cover,
-          ),
-        );
-      }
-      if (entries.isNotEmpty) {
-        return (
-          entries: entries,
-          next: data.hasNext == false ? null : IdUtils.bv2av(entries.last.bvid),
-        );
-      }
-    } catch (_) {
-      // Match the profile shelf's first-page fallback to the web API.
-    }
-  }
-  final data = (await MemberHttp.searchArchive(
-    mid: mid,
-    pn: 1,
-    order: hot ? .click : .pubdate,
-  )).data;
-  final entries = [
-    for (final v in data.list?.vlist ?? [])
-      if (IdUtils.videoId(v.bvid) case final valid?)
+Future<TvQueuePage> _firstUploads(int mid, bool hot) => TvUploadSource().load(
+  page: 1,
+  preferApp: tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app),
+  app: () async {
+    final data = (await MemberHttp.spaceArchive(
+      type: .video,
+      handlesReadError: true,
+      mid: mid,
+      order: hot ? .click : .pubdate,
+    )).data;
+    final entries = <TvQueueEntry>[];
+    for (final v in data.item ?? []) {
+      final aid = int.tryParse(v.param ?? '');
+      final bv = IdUtils.videoId(v.bvid, aid: aid);
+      if (bv == null) continue;
+      entries.add(
         TvQueueEntry(
-          valid,
+          bv,
           v.title ?? '',
           cid: (v.cid ?? 0) > 0 ? v.cid : null,
           cover: v.cover,
         ),
-  ];
-  return (
-    entries: entries,
-    next: entries.isNotEmpty && (data.page?.count ?? 0) > 30
-        ? IdUtils.bv2av(entries.last.bvid)
-        : null,
-  );
-}
+      );
+    }
+    return (
+      entries: entries,
+      next: entries.isEmpty || data.hasNext == false
+          ? null
+          : IdUtils.bv2av(entries.last.bvid),
+    );
+  },
+  web: () async {
+    final data = (await MemberHttp.searchArchive(
+      mid: mid,
+      handlesReadError: true,
+      pn: 1,
+      order: hot ? .click : .pubdate,
+    )).data;
+    final entries = [
+      for (final v in data.list?.vlist ?? [])
+        if (IdUtils.videoId(v.bvid) case final valid?)
+          TvQueueEntry(
+            valid,
+            v.title ?? '',
+            cid: (v.cid ?? 0) > 0 ? v.cid : null,
+            cover: v.cover,
+          ),
+    ];
+    return (
+      entries: entries,
+      next: entries.isNotEmpty && (data.page?.count ?? 0) > 30
+          ? IdUtils.bv2av(entries.last.bvid)
+          : null,
+    );
+  },
+);
 
 Future<void> tvResumeQueue(BuildContext context) => tvGuard(() async {
   final key = tvQueueKey;

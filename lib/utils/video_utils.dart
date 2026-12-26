@@ -19,6 +19,15 @@ import 'package:PiliPlus/utils/storage_pref.dart';
   return const (BrowserUa.pc, HttpString.baseUrl);
 }
 
+typedef ResolvedVideoStreams = ({
+  VideoItem video,
+  VideoDecodeFormatType codec,
+  String videoUrl,
+  String audioUrl,
+  AudioQuality? audio,
+  List<ProgressivePart> parts,
+});
+
 abstract final class VideoUtils {
   static CDNService cdnService = Pref.defaultCDNService;
   static String? liveCdnUrl = Pref.liveCdnUrl;
@@ -137,15 +146,7 @@ abstract final class VideoUtils {
 
   /// Resolve every selected address before replacing the current source. A
   /// rejected translation or refresh should leave the old media intact.
-  static ({
-    VideoItem video,
-    VideoDecodeFormatType codec,
-    String videoUrl,
-    String audioUrl,
-    AudioQuality? audio,
-    List<ProgressivePart> parts,
-  })
-  resolveStreams(
+  static ResolvedVideoStreams resolveStreams(
     PlayUrlModel model, {
     required int quality,
     required int audioQuality,

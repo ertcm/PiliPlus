@@ -25,9 +25,11 @@ import 'package:PiliPlus/models/common/video/source_type.dart';
 import 'package:PiliPlus/models/common/video/video_decode_type.dart';
 import 'package:PiliPlus/models/common/video/video_type.dart';
 import 'package:PiliPlus/models/video/play/url.dart';
+import 'package:PiliPlus/pages/tv/media3.dart' show TvDecoderMode, TvMedia3;
 import 'package:PiliPlus/pages/tv/play_info.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/pages/tv/playback_logic.dart' show tvSourceHint;
+import 'package:PiliPlus/pages/tv/video_codecs.dart';
 import 'package:PiliPlus/pages/tv/vtt.dart' show tvSubtitleIndex;
 import 'package:PiliPlus/models_new/download/bili_download_entry_info.dart';
 import 'package:PiliPlus/models_new/media_list/media_list.dart';
@@ -820,7 +822,7 @@ class VideoDetailController extends GetxController
     return null;
   }
 
-  NetworkSource _networkSource() {
+  NetworkSource _networkSource({void Function()? onVideoStable}) {
     final session = Accounts.videoSession;
     final request = _sourceRequest;
     final audio = data.dash?.audio
@@ -840,6 +842,7 @@ class VideoDetailController extends GetxController
     return NetworkSource(
       videoSource: videoUrl!,
       audioSource: audioUrl,
+      onVideoStable: onVideoStable,
       parts: _videoParts,
       videoCodec: firstVideo.codecs?.split('.').first,
       routes: PlatformUtils.isTV
@@ -900,8 +903,8 @@ class VideoDetailController extends GetxController
                   (videos == null || videos.isEmpty)) {
                 return null;
               }
-              final other =
-                  tvPref('tv.autoCodec', true) && (decode || attempt >= 2);
+              final automatic = tvPref('tv.autoCodec', true);
+              final other = automatic && (decode || attempt >= 2);
               final lower = tvPref('tv.autoLower', false) && attempt >= 3;
               var q = quality;
               if (lower && videos != null) {
@@ -913,24 +916,42 @@ class VideoDetailController extends GetxController
               if (videos != null && !videos.any((v) => v.id == q)) {
                 if (!lower) model = data;
               }
-              final order = <VideoDecodeFormatType>{
-                if (other && currentDecodeFormats != VideoDecodeFormatType.AVC)
-                  VideoDecodeFormatType.AVC,
-                if (other)
-                  ...preferCodecs.where((c) => c != currentDecodeFormats),
-                currentDecodeFormats,
-                ...preferCodecs,
-              };
+              final order = tvCodecOrder(
+                preferCodecs,
+                automatic && Platform.isAndroid && tvUsesExo
+                    ? await tvVideoCodecs.probe()
+                    : const {},
+                current: currentDecodeFormats,
+                switchCodec: other,
+              );
+              if (!valid()) return null;
               final selected = VideoUtils.resolveStreams(
                 model,
                 quality: q,
                 audioQuality:
                     currentAudioQa?.code ?? plPlayerController.cacheAudioQa,
-                codecs: order.toList(),
+                codecs: order,
               );
               if (!valid() || (!lower && selected.video.id != quality)) {
                 return null;
               }
+              final player = plPlayerController.videoPlayerController;
+              final confirm =
+                  automatic &&
+                      decode &&
+                      selected.video.id == quality &&
+                      player is TvMedia3 &&
+                      player.preferredDecoder == null &&
+                      player.decoderMode == TvDecoderMode.preferred
+                  ? tvCodecHints.afterRecovery(
+                      cid: cid.value,
+                      quality: quality,
+                      decoder: player.decoderMode.index,
+                      original: currentDecodeFormats,
+                      working: selected.codec,
+                      reason: reason,
+                    )
+                  : null;
               data = model;
               _videoParts = selected.parts;
               firstVideo = selected.video;
@@ -939,7 +960,7 @@ class VideoDetailController extends GetxController
               currentVideoQa.value = firstVideo.quality;
               videoUrl = selected.videoUrl;
               audioUrl = selected.audioUrl;
-              final next = _networkSource();
+              final next = _networkSource(onVideoStable: confirm);
               plPlayerController.dataSource = next;
               return next;
             },
@@ -1225,6 +1246,12 @@ class VideoDetailController extends GetxController
       return true;
     }
 
+    final support = PlatformUtils.isTV &&
+            Platform.isAndroid &&
+            tvUsesExo &&
+            tvPref('tv.autoCodec', true)
+        ? tvVideoCodecs.probe()
+        : null;
     final query = _getVideoUrl(
       VideoQuality.hdrVivid.code,
       token,
@@ -1281,14 +1308,36 @@ class VideoDetailController extends GetxController
         return;
       }
       final candidate = response.dash?.video?.firstOrNull;
-      final stream = VideoUtils.resolveStreams(
-        response,
-        quality: candidate == null
-            ? VideoQuality.clear480.code
-            : _preferredQuality(candidate),
-        audioQuality: plPlayerController.cacheAudioQa,
-        codecs: preferCodecs,
-      );
+      final known = support == null
+          ? const <VideoDecodeFormatType, bool>{}
+          : await support;
+      if (expired()) return;
+      final codecs = support == null
+          ? preferCodecs
+          : tvCodecOrder(preferCodecs, known);
+      ResolvedVideoStreams resolve(List<VideoDecodeFormatType> order) =>
+          VideoUtils.resolveStreams(
+            response,
+            quality: candidate == null
+                ? VideoQuality.clear480.code
+                : _preferredQuality(candidate),
+            audioQuality: plPlayerController.cacheAudioQa,
+            codecs: order,
+          );
+      var stream = resolve(codecs);
+      if (candidate != null && support != null && tvPref('tv.recover', true)) {
+        final hint = tvCodecHints.lookup(
+          cid: cid.value,
+          quality: stream.video.id,
+          decoder: TvDecoderMode.preferred.index,
+          original: stream.codec,
+        );
+        if (hint != null && known[hint] != false) {
+          // Resolve only from this response. Missing alternatives leave the
+          // selected quality and the user's order unchanged.
+          stream = resolve([hint, ...codecs]);
+        }
+      }
       data = response;
       _videoParts = stream.parts;
       currentAudioQa = stream.audio;

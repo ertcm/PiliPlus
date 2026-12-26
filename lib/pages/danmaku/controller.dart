@@ -3,6 +3,8 @@ import 'package:PiliPlus/grpc/dm.dart';
 import 'package:PiliPlus/http/danmaku_block.dart';
 import 'package:PiliPlus/models/user/danmaku_rule.dart';
 import 'package:PiliPlus/pages/danmaku/segment_cache.dart';
+import 'package:PiliPlus/pages/tv/danmaku_source.dart';
+import 'package:PiliPlus/pages/tv/native_danmaku.dart';
 import 'package:PiliPlus/pages/tv/preferences.dart';
 import 'package:PiliPlus/plugin/pl_player/controller.dart';
 import 'package:PiliPlus/plugin/pl_player/models/data_source.dart';
@@ -77,7 +79,7 @@ class PlDanmakuController {
   DanmakuSegments _createSegments(int cid) {
     late final DanmakuSegments source;
     bool current() => !_disposed && identical(segments, source) && _sameOwner;
-    source = DanmakuSegments(cid, (index, token) async {
+    Future<DanmakuSegment?> fetch(int index, CancelToken token) async {
       if (!current() || cid <= 0) return null;
       final shield = _shield;
       final List<DanmakuElem> items;
@@ -94,11 +96,19 @@ class PlDanmakuController {
         if (!current() || token.isCancelled || file == null) return null;
         items = await file.rows(index);
       } else {
-        final response = (await DmGrpc.dmSegMobile(
-          cid: cid,
-          segmentIndex: index + 1,
-          cancelToken: token,
-        )).dataOrNull;
+        final response = PlatformUtils.isTV
+            ? await TvDanmakuSource.load(
+                cid: cid,
+                aid: _player.cid == cid ? _player.currentAid : null,
+                part: index + 1,
+                token: token,
+                current: current,
+              )
+            : (await DmGrpc.dmSegMobile(
+                cid: cid,
+                segmentIndex: index + 1,
+                cancelToken: token,
+              )).dataOrNull;
         if (!current() || token.isCancelled || response == null) return null;
         if (response.state == 1) _player.dmState.add(cid);
         items = response.elems;
@@ -112,7 +122,15 @@ class PlDanmakuController {
         merge: _player.mergeDanmaku,
         self: _loggedIn ? _player.midHash : null,
       );
-    });
+    }
+
+    final onlineTV = PlatformUtils.isTV && !_isFileSource;
+    source = DanmakuSegments(
+      cid,
+      fetch,
+      loadTimeout: onlineTV ? const Duration(seconds: 10) : null,
+      onLoad: onlineTV ? TvNativeDanmaku.reportSegment : null,
+    );
     return source;
   }
 

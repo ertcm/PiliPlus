@@ -12,6 +12,7 @@ import 'package:PiliPlus/plugin/pl_player/models/play_status.dart';
 import 'package:PiliPlus/plugin/pl_player/utils/danmaku_options.dart';
 import 'package:PiliPlus/utils/danmaku_utils.dart';
 import 'package:canvas_danmaku/canvas_danmaku.dart';
+import 'package:get/get.dart' show Obx;
 import 'package:material_ui/material_ui.dart';
 
 /// 传入播放器控制器，监听播放进度，加载对应弹幕
@@ -113,7 +114,8 @@ class _PlDanmakuState extends State<PlDanmaku> {
       return;
     }
 
-    if (!playerController.playerStatus.isPlaying) {
+    if (!playerController.playerStatus.isPlaying ||
+        (PlatformUtils.isTV && playerController.isBuffering.value)) {
       return;
     }
 
@@ -203,15 +205,21 @@ class _PlDanmakuState extends State<PlDanmaku> {
     void bind(DanmakuController<DanmakuExtra> controller) {
       playerController.danmakuController = _controller = controller;
       playerController.danmakuSegments = _plDanmakuController.segments;
+      if (PlatformUtils.isTV && !playerController.playerStatus.isPlaying) {
+        controller.pause();
+      }
     }
 
     if (PlatformUtils.isTV) {
-      return TvDanmakuLayer<DanmakuExtra>(
-        useNative: tvPref('tv.nativeDanmaku', true),
-        visible: widget.opacity > 0,
-        opacity: widget.opacity,
-        createdController: bind,
-        option: option,
+      return Obx(
+        () => TvDanmakuLayer<DanmakuExtra>(
+          useNative: tvPref('tv.nativeDanmaku', true),
+          visible: widget.opacity > 0,
+          buffering: playerController.isBuffering.value,
+          opacity: widget.opacity,
+          createdController: bind,
+          option: option,
+        ),
       );
     }
     return DanmakuScreen<DanmakuExtra>(createdController: bind, option: option);

@@ -117,6 +117,7 @@ class TvMedia3 extends PlatformPlayer {
   List<({String url, int durationMs})> _parts = const [];
   String? lastFailure;
   NetworkSource? _vod;
+  void Function()? _confirmRecovery;
   final _watch = TvVodWatch();
   Timer? _poll;
   int _epoch = 0;
@@ -148,11 +149,18 @@ class TvMedia3 extends PlatformPlayer {
       final reason = _watch.tick(
         ready: metrics['ready'] == true,
         frame: (metrics['frameMs'] as int? ?? -1) >= 0,
-        position: state.position.inMilliseconds,
+        position: metrics['position'] as int? ?? state.position.inMilliseconds,
         buffer: state.buffer.inMilliseconds,
         buffering: state.buffering,
         recovering: _recovering,
+        videoBuffered:
+            metrics['videoBuffered'] == true && tvPref('tv.autoCodec', true),
       );
+      if (_confirmRecovery != null && _watch.stable) {
+        final confirm = _confirmRecovery;
+        _confirmRecovery = null;
+        confirm?.call();
+      }
       if (reason == 'BUDGET_TIMEOUT') {
         _failVod('BUDGET_TIMEOUT');
       } else if (reason != null && !_recovering) {
@@ -201,7 +209,6 @@ class TvMedia3 extends PlatformPlayer {
         return;
       }
       final old = _source!;
-      final cues = _cues;
       final extras = Map<String, String>.of(old.extras ?? {})
         ..remove('audio')
         ..remove('videoCodec');
@@ -211,7 +218,6 @@ class TvMedia3 extends PlatformPlayer {
       if (next.videoCodec case final codec?) extras['videoCodec'] = codec;
       final start = state.position > previous ? state.position : previous;
       if (reason.contains('DECOD')) _preferredDecoder = null;
-      final version = _subtitleVersion + 1;
       await open(
         Media(
           next.parts.isEmpty ? next.videoSource : next.parts.first.url,
@@ -223,12 +229,6 @@ class TvMedia3 extends PlatformPlayer {
         vod: next,
         recovering: true,
       );
-      if (hasSource &&
-          _generation == generation + 1 &&
-          _subtitleVersion == version) {
-        _cues = cues;
-        _updateCaption();
-      }
     } catch (error, trace) {
       assert(() {
         debugPrint('recovery failed: ${error.runtimeType}\n$trace');
@@ -340,12 +340,16 @@ class TvMedia3 extends PlatformPlayer {
         m['generation'] != _generation) {
       return;
     }
+    // A DASH audio renderer can advance for seconds before any video is
+    // presented. Keep the resume/seek target until a real frame is visible.
+    final waitingForVideo = _vod != null && (m['frameMs'] as int? ?? 0) < 0;
     if (call.method == 'failure') {
       if (lastFailure != null) return;
       _cancelBufferWatch();
       final code = 'Media3 · ${m["error"]}';
       lastFailure = code;
-      if (m['position'] case final int offset when offset >= 0) {
+      if (m['position'] case final int offset
+          when offset >= 0 && !waitingForVideo) {
         final end = state.duration.inMilliseconds;
         state.position = Duration(
           milliseconds: end > 0 && offset > end ? end : offset,
@@ -374,17 +378,44 @@ class TvMedia3 extends PlatformPlayer {
       return;
     }
     if (call.method != 'state' || lastFailure != null) return;
+    final length = m['duration'] as int;
+    final ended = m['ended'] == true;
+    // A short audio track can end before the first-frame watchdog fires.
+    // Keep an explicit seek to the end, but never advance the queue just
+    // because audio completed without a picture.
+    final blankEnd = ended && length > state.position.inMilliseconds;
+    if (waitingForVideo &&
+        _requested &&
+        (m['videoUnsupported'] == true || blankEnd)) {
+      if (!_recovering) {
+        // Pause only this native generation. The user's play request remains
+        // active so the newly selected video can start normally.
+        if (!ended) unawaited(_send('pause').catchError((Object _) {}));
+        _startVod();
+        unawaited(
+          _recoverVod(
+            m['videoUnsupported'] == true
+                ? 'ERROR_CODE_DECODING_FORMAT_UNSUPPORTED'
+                : 'FRAME_TIMEOUT',
+          ),
+        );
+      }
+      return;
+    }
     final first = metrics.isEmpty;
     final wasPlaying = state.playing,
         wasBuffering = state.buffering,
         wasCompleted = state.completed;
     final position = state.position, buffer = state.buffer;
     metrics = m;
-    final ended = m['ended'] == true;
     state.playing = m['playing'] == true;
     state.completed = ended;
-    state.buffering = m['buffering'] == true;
-    state.position = Duration(milliseconds: m['position']);
+    state.buffering =
+        m['buffering'] == true ||
+        (waitingForVideo && _requested && m['ready'] == true);
+    if (!waitingForVideo) {
+      state.position = Duration(milliseconds: m['position']);
+    }
     state.buffer = Duration(milliseconds: m['buffer']);
     if (_recovering &&
         m['ready'] == true &&
@@ -397,7 +428,6 @@ class TvMedia3 extends PlatformPlayer {
     }
     if (ended) _requested = false;
     _watchBuffer(progress: state.position != position || state.buffer > buffer);
-    final length = m['duration'] as int;
     if (length > 0 && (first || state.duration.inMilliseconds != length)) {
       state.duration = Duration(milliseconds: length);
       durationController.add(state.duration);
@@ -443,6 +473,7 @@ class TvMedia3 extends PlatformPlayer {
     List<({String url, int durationMs})> parts = const [],
     NetworkSource? vod,
     bool recovering = false,
+    bool preserveSubtitles = false,
   }) async {
     if (_disposed || _current != this) return;
     if (!recovering) {
@@ -454,6 +485,12 @@ class TvMedia3 extends PlatformPlayer {
       _watch.reopened();
     }
     _vod = vod?.routes == null ? null : vod;
+    _confirmRecovery =
+        recovering &&
+            _preferredDecoder == null &&
+            _decoderMode == TvDecoderMode.preferred
+        ? _vod?.onVideoStable
+        : null;
     lastFailure = null;
     _cancelBufferWatch();
     _requested = play;
@@ -465,9 +502,13 @@ class TvMedia3 extends PlatformPlayer {
     if (_source?.extras?['videoCodec'] != codec) _preferredDecoder = null;
     _source = media;
     _generation++;
-    _subtitleVersion++;
-    _cues = [];
-    caption.value = '';
+    // A transport retry changes the native generation, not the episode.
+    // Keep the current track (including a pending user selection) through a
+    // failed reopen, and invalidate it only when a different item is opened.
+    if (!recovering && !preserveSubtitles) {
+      _subtitleVersion++;
+      _cues = [];
+    }
     metrics = {};
     if ((output.value ?? -1) >= 0) output.value = null;
     if (state.playing) playingController.add(false);
@@ -480,6 +521,7 @@ class TvMedia3 extends PlatformPlayer {
       ..completed = false
       ..playing = false
       ..buffering = true;
+    _updateCaption();
     completedController.add(false);
     bufferingController.add(true);
     final opening = _generation;
@@ -553,7 +595,10 @@ class TvMedia3 extends PlatformPlayer {
   // Some codecs fail while flushing a seek or changing resolution. Reopen
   // once with a fresh native decoder. A second failure must reach the user.
   bool tryRecoverDecoder(String event, {required bool play}) {
+    // Routed VOD already ran through _recoverVod. A second recovery here
+    // would reset its attempt counter on every terminal decoder error.
     if (!hasSource ||
+        _vod != null ||
         decoderRetried ||
         event != lastFailure ||
         event != 'Media3 · ERROR_CODE_DECODING_FAILED' ||
@@ -597,27 +642,13 @@ class TvMedia3 extends PlatformPlayer {
 
   Future<void> reload({bool play = true}) async {
     if (_source case final src?) {
-      final cues = _cues;
-      final generation = _generation + 1, version = _subtitleVersion + 1;
-      try {
-        await open(
-          src.extras?['live'] == '1'
-              ? src
-              : src.copyWith(start: state.position),
-          play: play,
-          parts: _parts,
-          vod: _vod,
-        );
-      } finally {
-        // A failed platform call can be retried manually. Keep captions
-        // for that retry unless the user changed tracks or moved on.
-        if (hasSource &&
-            generation == _generation &&
-            version == _subtitleVersion) {
-          _cues = cues;
-          _updateCaption();
-        }
-      }
+      await open(
+        src.extras?['live'] == '1' ? src : src.copyWith(start: state.position),
+        play: play,
+        parts: _parts,
+        vod: _vod,
+        preserveSubtitles: true,
+      );
     }
   }
 
@@ -657,6 +688,11 @@ class TvMedia3 extends PlatformPlayer {
         : state.duration > Duration.zero && duration > state.duration
         ? state.duration
         : duration;
+    if (_vod != null && (metrics['frameMs'] as int? ?? -1) < 0) {
+      state.position = target;
+      positionController.add(target);
+      _updateCaption();
+    }
     return _send('seek', {'value': target.inMilliseconds});
   }
 

@@ -26,6 +26,7 @@ class MainActivity : AudioServiceActivity() {
 
     override fun onResume() {
         super.onResume()
+        if (BuildConfig.TV_DM_TRACE) TvDmTrace.start(this)
         tvDanmaku?.foreground(true)
     }
     private var lifecycleChannel: io.flutter.plugin.common.MethodChannel? = null

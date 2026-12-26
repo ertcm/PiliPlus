@@ -183,22 +183,100 @@ void main() {
       },
     );
   }
-  testWidgets('a new fixed row avoids self-sends even on a busy screen', (
+  testWidgets(
+    'fixed comments never replace visible scrolling items on a busy screen',
+    (
+      tester,
+    ) async {
+      await layer(tester, area: .25);
+      controller.addDanmaku(DanmakuContentItem('mine', selfSend: true));
+      burst(controller.trackCount - 1);
+      await frames(tester, 6);
+      expect(scroll().length, controller.trackCount);
+      final moving = controller.scrollDanmaku.expand((lane) => lane).toList();
+      for (final item in moving) {
+        item.xPosition = 400 - item.width / 2;
+      }
+      for (final type in [DanmakuItemType.top, DanmakuItemType.bottom]) {
+        controller.addDanmaku(DanmakuContentItem('pin', type: type));
+        await frames(tester, 2);
+        expect(controller.staticDanmaku.nonNulls, isEmpty);
+        expect(
+          controller.scrollDanmaku.expand((lane) => lane),
+          orderedEquals(moving),
+        );
+        expect(moving.every((item) => item.image != null), isTrue);
+      }
+      moving.last.xPosition = 0;
+      controller.addDanmaku(
+        DanmakuContentItem('safe', type: DanmakuItemType.bottom),
+      );
+      await frames(tester, 2);
+      expect(controller.staticDanmaku.last?.content.text, 'safe');
+      expect(controller.scrollDanmaku.last.single, same(moving.last));
+      expect(scroll(), contains('mine'));
+      expect(tester.takeException(), isNull);
+    },
+  );
+
+  testWidgets('busy lanes allow a short fixed item before crossing', (
     tester,
   ) async {
     await layer(tester, area: .25);
-    controller.addDanmaku(DanmakuContentItem('mine', selfSend: true));
-    burst(controller.trackCount - 1);
+    controller.updateOption(controller.option.copyWith(staticDuration: 1));
+    burst(controller.trackCount);
     await frames(tester, 6);
-    expect(scroll().length, controller.trackCount);
+    final before = scroll().toList();
+    expect(before.length, controller.trackCount);
     controller.addDanmaku(DanmakuContentItem('pin', type: DanmakuItemType.top));
     await frames(tester, 2);
-    final at = controller.staticDanmaku.indexWhere((i) => i != null);
-    expect(at, greaterThan(0));
-    expect(controller.scrollDanmaku[at], isEmpty);
-    expect(scroll(), contains('mine'));
-    expect(tester.takeException(), isNull);
+    expect(controller.staticDanmaku.first?.content.text, 'pin');
+    expect(scroll(), before);
+    await tester.pump(const Duration(milliseconds: 1100));
+    await frames(tester, 14);
+    expect(controller.staticDanmaku.nonNulls, isEmpty);
+    expect(scroll(), before);
   });
+
+  testWidgets(
+    'converting a fixed comment preserves the original and metadata',
+    (tester) async {
+      await layer(tester, area: .25);
+      controller.updateOption(controller.option.copyWith(static2Scroll: true));
+      burst(controller.trackCount);
+      await frames(tester, 6);
+      final before = controller.scrollDanmaku.expand((lane) => lane).toList();
+      for (final item in before) {
+        item.xPosition = 400 - item.width / 2;
+      }
+      controller.addDanmaku(
+        DanmakuContentItem(
+          'converted',
+          type: DanmakuItemType.bottom,
+          selfSend: true,
+          isColorful: true,
+          count: 3,
+          extra: 127,
+        ),
+      );
+      await frames(tester, 2);
+      final after = controller.scrollDanmaku.expand((lane) => lane).toList();
+      expect(controller.staticDanmaku.nonNulls, isEmpty);
+      expect(after, containsAll(before));
+      expect(after.length, before.length + 1);
+      final converted = after
+          .singleWhere((e) => e.content.text == 'converted')
+          .content;
+      expect(converted.type, DanmakuItemType.scroll);
+      expect(converted.selfSend, isTrue);
+      expect(converted.isColorful, isTrue);
+      expect(converted.count, 3);
+      expect(converted.extra, 127);
+      controller.clear();
+      expect(scroll(), isEmpty);
+      expect(after.every((item) => item.image == null), isTrue);
+    },
+  );
 
   testWidgets(
     'shrinking the area frees hidden images and keeps visible tracks',
@@ -257,6 +335,67 @@ void main() {
     expect(tester.takeException(), isNull);
     expect(controller.trackCount, 0);
   });
+  testWidgets('narrowing the viewport retains in-flight rolling images', (
+    tester,
+  ) async {
+    Future<void> resize(double width) => tester.pumpWidget(
+      Directionality(
+        textDirection: TextDirection.ltr,
+        child: Align(
+          child: SizedBox(
+            width: width,
+            height: 300,
+            child: TvDanmakuLayer<int>(
+              option: const DanmakuOption(fontSize: 20),
+              visible: true,
+              createdController: (c) => controller = c,
+            ),
+          ),
+        ),
+      ),
+    );
+    await resize(740);
+    controller.addDanmaku(DanmakuContentItem('keep'));
+    await frames(tester, 6);
+    final item = controller.scrollDanmaku.first.single;
+    final image = item.image;
+    expect(item.xPosition, greaterThan(400));
+    await resize(400);
+    await frames(tester, 15);
+    expect(controller.scrollDanmaku.first.single, same(item));
+    expect(item.image, same(image));
+    expect(item.xPosition, inExclusiveRange(0, 400));
+    expect(item.expired, isFalse);
+    expect(tester.takeException(), isNull);
+  });
+
+  testWidgets('a long fixed-speed scroll survives a skipped paint interval', (
+    tester,
+  ) async {
+    await layer(tester);
+    controller.updateOption(
+      controller.option.copyWith(
+        duration: 1,
+        scrollFixedVelocity: true,
+      ),
+    );
+    controller.addDanmaku(DanmakuContentItem('W' * 100, selfSend: true));
+    await frames(tester, 11);
+    final item = controller.scrollDanmaku.first.single;
+    expect(item.width, greaterThan(1000));
+    final bitmap = item.image;
+    // This frame also runs the periodic cleanup.
+    await tester.pump(const Duration(milliseconds: 1100));
+    expect(item.xPosition, lessThan(0));
+    expect(item.xPosition + item.width, greaterThan(0));
+    expect(controller.scrollDanmaku.first.single, same(item));
+    expect(item.image, same(bitmap));
+    await tester.pump(const Duration(seconds: 4));
+    await frames(tester, 14);
+    expect(scroll(), isEmpty);
+    expect(item.image, isNull);
+  });
+
   testWidgets('media position bursts span multiple frames without reordering', (
     tester,
   ) async {

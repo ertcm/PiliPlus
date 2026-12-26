@@ -31,6 +31,8 @@ sealed class DataSource {
 
 class NetworkSource extends DataSource {
   final Map<String, Object>? routes;
+  /// Called once after a recovered stream actually renders and advances.
+  final void Function()? onVideoStable;
   final Future<NetworkSource?> Function(
     String reason,
     int attempt,
@@ -40,6 +42,7 @@ class NetworkSource extends DataSource {
   final String? videoCodec;
   NetworkSource({
     this.routes,
+    this.onVideoStable,
     this.recover,
     this.videoCodec,
     required super.videoSource,

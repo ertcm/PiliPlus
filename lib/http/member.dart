@@ -7,6 +7,7 @@ import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/error_msg.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/http/loading_state.dart';
+import 'package:PiliPlus/utils/accounts/account_manager/account_mgr.dart';
 import 'package:PiliPlus/models/common/member/archive_order_type_app.dart';
 import 'package:PiliPlus/models/common/member/archive_order_type_web.dart';
 import 'package:PiliPlus/models/common/member/archive_sort_type_app.dart';
@@ -127,6 +128,7 @@ abstract final class MemberHttp {
     int? seasonId,
     int? seriesId,
     bool? includeCursor,
+    bool handlesReadError = false,
   }) async {
     final params = {
       'aid': ?aid,
@@ -153,6 +155,9 @@ abstract final class MemberHttp {
       type.api,
       queryParameters: params,
       options: Options(
+        extra: handlesReadError
+            ? {AccountManager.handlesReadError: true}
+            : null,
         headers: {
           'bili-http-engine': 'cronet',
           'user-agent': Constants.userAgentApp,
@@ -353,6 +358,7 @@ abstract final class MemberHttp {
     required int pn,
     String? keyword,
     String? specialType, // e.g. 'charging'
+    bool handlesReadError = false,
     ArchiveOrderTypeWeb order = .pubdate,
   }) async {
     String dmImgStr = Utils.base64EncodeRandomString(16, 64);
@@ -377,6 +383,9 @@ abstract final class MemberHttp {
       Api.searchArchive,
       queryParameters: params,
       options: Options(
+        extra: handlesReadError
+            ? {AccountManager.handlesReadError: true}
+            : null,
         headers: {
           HttpHeaders.userAgentHeader: BrowserUa.pc,
           HttpHeaders.refererHeader: '${HttpString.spaceBaseUrl}/$mid',

@@ -8,6 +8,38 @@ import 'package:PiliPlus/utils/em.dart';
 import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/tv_preferences.dart';
 import 'package:fixnum/fixnum.dart' show Int64;
+import 'package:dio/dio.dart' show DioException, DioExceptionType;
+
+/// The App cursor and Web page number cannot be interchanged mid-list.
+class TvUploadSource {
+  bool? _app;
+
+  Future<T> load<T>({
+    required int page,
+    required bool preferApp,
+    required Future<T> Function() app,
+    required Future<T> Function() web,
+  }) async {
+    final owner = Accounts.mainSession;
+    var useApp = page == 1 ? preferApp : _app ?? preferApp;
+    Future<T> request() => useApp ? app() : web();
+    T value;
+    try {
+      value = await request();
+    } catch (e) {
+      if (page != 1 ||
+          owner != Accounts.mainSession ||
+          e is DioException && e.type == DioExceptionType.cancel) {
+        rethrow;
+      }
+      useApp = !useApp;
+      value = await request();
+    }
+    if (owner != Accounts.mainSession) throw StateError('账号已切换');
+    _app = useApp;
+    return value;
+  }
+}
 
 typedef TvMemberSearchHit = ({
   TvQueueEntry video,

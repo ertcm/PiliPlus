@@ -78,6 +78,7 @@ class TvDanmakuLayer<T> extends StatefulWidget {
     super.key,
     required this.option,
     required this.visible,
+    this.buffering = false,
     this.opacity = 1,
     this.useNative = false,
     required this.createdController,
@@ -85,6 +86,7 @@ class TvDanmakuLayer<T> extends StatefulWidget {
 
   final DanmakuOption option;
   final bool visible;
+  final bool buffering;
   final bool useNative;
   final double opacity;
   final ValueChanged<DanmakuController<T>> createdController;
@@ -97,10 +99,14 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   final _pending = Queue<DanmakuContentItem<T>>();
   final _cost = Stopwatch();
   late DanmakuController<T> _canvas;
+  bool _bound = false;
   int? _callback;
   double _width = 0;
   bool _paused = false;
   bool _covered = false;
+  // Keep independent stop reasons. A buffer refill cannot undo an explicit
+  // pause, and a late play event cannot resume a covered or stalled layer.
+  bool get _suspended => _paused || _covered || widget.buffering;
   bool _nativeFailed = false;
   bool _flushQueued = false;
   TvNativeDanmaku? _native;
@@ -117,7 +123,7 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
         _native = null;
         _nativeFailed = true;
       });
-      if (!_paused && _pending.isNotEmpty) _schedule();
+      if (!_suspended && _pending.isNotEmpty) _schedule();
     },
   );
 
@@ -125,6 +131,15 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
     _flushQueued = false;
     final engine = _native;
     if (engine == null || engine.textureId == null || _pending.isEmpty) return;
+    // Create and batch delivery are asynchronous. The native renderer rejects
+    // ordinary items while paused, so keep accepted items until it resumes.
+    if (_suspended) {
+      if (_pending.any((item) => item.selfSend)) {
+        engine.add(_pending.where((item) => item.selfSend));
+        _pending.removeWhere((item) => item.selfSend);
+      }
+      return;
+    }
     engine.add(_pending);
     _pending.clear();
   }
@@ -145,6 +160,8 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
 
   void _bind(DanmakuController<T> canvas) {
     _canvas = canvas;
+    _bound = true;
+    if (_suspended) canvas.pause();
     widget.createdController(
       DanmakuController<T>(
         addDanmaku: _add,
@@ -165,11 +182,14 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
   }
 
   bool _add(DanmakuContentItem<T> item) {
-    if (!mounted || !widget.visible || _canvas.option.hideWhat(item.type)) {
+    if (!mounted ||
+        !widget.visible ||
+        (_covered && !item.selfSend) ||
+        _canvas.option.hideWhat(item.type)) {
       return false;
     }
     if (_native != null && item.type != DanmakuItemType.special) {
-      if ((_paused || _covered) && !item.selfSend) return false;
+      if (_paused && !item.selfSend) return false;
       if (_pending.length >= 96) {
         if (_pending.first.selfSend && !item.selfSend) return false;
         _pending.removeFirst();
@@ -224,42 +244,57 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
         if (tracks[at].isEmpty) return true;
         final bottom = item.type == DanmakuItemType.bottom;
         final left = (_width - fixed[at]!.width) / 2;
-        bool collides(DanmakuItem<T> moving) =>
-            !moving.expired && moving.xPosition + moving.width > left;
-        int destination = at;
-        int? cost;
+        final right = _width - left;
+        final option = _canvas.option;
+        bool collides(DanmakuItem<T> moving) {
+          if (moving.expired || moving.xPosition + moving.width <= left) {
+            return false;
+          }
+          final ms = option.durationInMilliseconds;
+          if (ms <= 0 || moving.suspend) return true;
+          final distance = option.scrollFixedVelocity
+              ? _width
+              : _width + moving.width;
+          // Leave an extra 12 frames at 24 Hz for canvas_danmaku's lazy
+          // static-item cleanup. The native scheduler expires on each vsync.
+          final lifetime = option.staticDurationInMilliseconds + 500;
+          return moving.xPosition - distance * lifetime / ms < right;
+        }
+
+        int free = -1;
         for (var i = 0; i < fixed.length; i++) {
           final dest = bottom ? fixed.length - 1 - i : i;
           if (dest != at && fixed[dest] != null) continue;
-          int score = 0;
-          for (final moving in tracks[dest]) {
-            if (collides(moving)) {
-              score += moving.content.selfSend
-                  ? 100000
-                  : moving.xPosition >= _width
-                  ? 1
-                  : 3;
-            }
+          if (tracks[dest].isEmpty) {
+            free = dest;
+            break;
           }
-          if (cost == null || score < cost) {
-            destination = dest;
-            cost = score;
-            if (cost == 0) break;
+          if (free < 0 && !tracks[dest].any(collides)) free = dest;
+        }
+        if (free >= 0) {
+          if (free != at) {
+            fixed[free] = fixed[at];
+            fixed[at] = null;
           }
+          return true;
         }
-        if (destination != at) {
-          fixed[destination] = fixed[at];
-          fixed[at] = null;
+        // No free row. Release only the incoming fixed item. The rolling
+        // items keep their images, lane and position through the next paint.
+        fixed[at]!.dispose();
+        fixed[at] = null;
+        if (!_canvas.option.static2Scroll || _canvas.option.hideScroll) {
+          return false;
         }
-        // Retire only comments that have yet to pass the occupied area.
-        // User-authored comments keep their upstream priority.
-        if (cost != 0) {
-          tracks[destination].removeWhere(
-            (moving) =>
-                moving.needRemove(!moving.content.selfSend && collides(moving)),
-          );
-        }
-        return true;
+        return _place(
+          DanmakuContentItem<T>(
+            item.text,
+            color: item.color,
+            selfSend: item.selfSend,
+            isColorful: item.isColorful,
+            count: item.count,
+            extra: item.extra,
+          ),
+        );
       }
     }
     for (var i = 0; i < fixed.length; i++) {
@@ -307,7 +342,7 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
 
   void _drain(Duration _) {
     _callback = null;
-    if (!mounted || !widget.visible || _paused) return;
+    if (!mounted || !widget.visible || _suspended) return;
     _cost
       ..reset()
       ..start();
@@ -340,26 +375,44 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
 
   void _pause() {
     _paused = true;
-    _cancel();
-    _native?.pause(true);
-    _canvas.pause();
+    _syncPlayback();
   }
 
   void _resume() {
     _paused = false;
-    _native?.pause(_covered);
-    _canvas.resume();
-    if (mounted && _pending.isNotEmpty) _schedule();
+    _syncPlayback();
+  }
+
+  void _syncPlayback() {
+    if (!mounted || !_bound) return;
+    final stop = _suspended;
+    _native?.pause(stop);
+    if (stop) {
+      _cancel();
+      _canvas.pause();
+      return;
+    }
+    if (!_canvas.isRunning()) _canvas.resume();
+    if (_pending.isEmpty) return;
+    if (_native == null) {
+      _schedule();
+    } else {
+      _flush();
+    }
   }
 
   @override
   void didUpdateWidget(TvDanmakuLayer<T> oldWidget) {
     super.didUpdateWidget(oldWidget);
-    if (oldWidget.visible && !widget.visible) {
+    final rendererChanged = oldWidget.useNative != widget.useNative;
+    if (rendererChanged || oldWidget.visible && !widget.visible) {
       _clear();
       _native?.dispose();
       _native = null;
+      // A deliberate switch back to Android can retry an earlier failure.
+      if (rendererChanged) _nativeFailed = false;
     }
+    if (oldWidget.buffering != widget.buffering) _syncPlayback();
   }
 
   @override
@@ -377,14 +430,11 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
       _width = constraints.maxWidth;
       // HUD visibility never changes the danmaku region or running tracks.
       final size = constraints.biggest;
-      _covered = !TickerMode.valuesOf(context).enabled;
+      final hasViewport = size.isFinite && !size.isEmpty && _rowHeight > 0;
+      final wasCovered = _covered;
+      _covered = !TickerMode.valuesOf(context).enabled || !hasViewport;
       double? textureHeight;
-      if (widget.visible &&
-          widget.useNative &&
-          !_nativeFailed &&
-          size.isFinite &&
-          !size.isEmpty &&
-          _rowHeight > 0) {
+      if (widget.visible && widget.useNative && !_nativeFailed && hasViewport) {
         final height = constraints is VideoBoxConstraints
             ? constraints.videoHeight
             : size.height;
@@ -399,22 +449,24 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
           size.height,
           8 + rows * _rowHeight + _option.strokeWidth,
         );
-        // Use the system compositor only on a fullscreen player. While
-        // controls are open Flutter must draw them above the same tracks.
+        // Ordinary HUD changes must never detach the fullscreen SurfaceView.
+        // A right-side panel obscures pixels, not tracks. Unrelated dialogs
+        // still need the Flutter texture because they can overlap anywhere.
         final hud = context
             .dependOnInheritedWidgetOfExactType<TvSubtitleInsets>();
         final screen = MediaQuery.sizeOf(context);
         final fullscreen =
             (screen.width - size.width).abs() < 1 &&
             (screen.height - size.height).abs() < 1;
+        final side = hud?.panelWidth ?? 0.0;
         final direct =
             fullscreen &&
             !_covered &&
             hud != null &&
-            !hud.controls &&
-            !hud.preview &&
-            hud.panelWidth == 0 &&
-            ModalRoute.isCurrentOf(context) == true;
+            (side > 0 || ModalRoute.isCurrentOf(context) == true);
+        final panelFraction = direct && side > 0
+            ? side * math.min(size.width / 1024, size.height / 504) / size.width
+            : 0.0;
         (_native ??= _openNative())
           ..configure((
             size: Size(size.width, textureHeight),
@@ -430,9 +482,16 @@ class _TvDanmakuLayerState<T> extends State<TvDanmakuLayer<T>> {
             row: _rowHeight,
             option: _option,
           ))
-          ..pause(_paused || _covered);
+          ..setPanel(panelFraction)
+          ..reportHud(hud?.controls ?? false)
+          ..pause(_suspended);
+      } else if (!hasViewport) {
+        // A route can be laid out at zero size during a window transition.
+        // Hide the on-top surface too, but retain in-flight native tracks.
+        _native?.suspendOutput();
       }
-      final id = _native?.textureId;
+      if (_covered != wasCovered) _syncPlayback();
+      final id = textureHeight == null ? null : _native?.textureId;
       return TickerMode(
         enabled: widget.visible,
         child: Stack(

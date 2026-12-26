@@ -103,6 +103,9 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   void tvLoadFailed(String message) {
     if (_playerCount == 0) return;
+    // A stopped native SurfaceView sits above Flutter's retry prompt. Do not
+    // freeze the last frame of comments over the error message and action.
+    danmakuController?.clear();
     tvFailure = message;
     isBuffering.value = false;
     dataStatus.value = .error;
@@ -166,6 +169,7 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
 
   // 记录历史记录
   int? _aid;
+  int? get currentAid => _aid;
   String? _bvid;
   int? cid;
   int? _epid;
@@ -1629,17 +1633,20 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
     final command = ++_playCommand;
     // 播放时自动隐藏控制条
     if (hideControls) controls = false;
+    final target = _videoPlayerController;
+    if (target == null || !_background.requestPlay()) return;
     // repeat为true，将从头播放
     if (repeat) {
+      // Seeking away from ENDED may synchronously restore playWhenReady.
+      // Record the play request first or the late-play guard pauses replay.
       await seekTo(Duration.zero);
+      if (command != _playCommand ||
+          !identical(target, _videoPlayerController) ||
+          !_background.canPlayNow) {
+        return;
+      }
     }
 
-    final target = _videoPlayerController;
-    if (target == null ||
-        command != _playCommand ||
-        !_background.requestPlay()) {
-      return;
-    }
     _liveRecovery?.session.requested = true;
     _requestingPlay = true;
     try {

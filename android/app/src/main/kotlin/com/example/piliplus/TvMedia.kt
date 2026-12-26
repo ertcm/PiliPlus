@@ -77,6 +77,20 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
     init {
         engine.platformViewsController.registry.registerViewFactory("piliplus.tv/video", this)
         channel.setMethodCallHandler { call, result ->
+            if (call.method == "codecSupport") {
+                // Use Media3's own decoder list, including the same vendor guards
+                // as playback. Failed queries are unknown, not negative results.
+                TvRoutes.io.execute {
+                    val support = mutableMapOf<String, Boolean>()
+                    for ((key, mime) in mapOf("AVC" to MimeTypes.VIDEO_H264,
+                        "HEVC" to MimeTypes.VIDEO_H265, "AV1" to MimeTypes.VIDEO_AV1)) {
+                        runCatching { decoderCandidates(mime, false, false).isNotEmpty() }
+                            .onSuccess { support[key] = it }
+                    }
+                    handler.post { result.success(support) }
+                }
+                return@setMethodCallHandler
+            }
             if (call.method == "preheat") {
                 val client = clients.get(call.argument<Boolean>("ipv4") == true,
                     call.argument<String>("proxyHost"), call.argument<Int>("proxyPort"))
@@ -140,6 +154,16 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                         if (reuse == null) release()
                         session = id
                         generation = requestGeneration
+                        if (BuildConfig.TV_DM_TRACE) {
+                            val codec = when (config.videoCodec) {
+                                "avc1", "av01", "hev1", "hvc1", "dvh1" -> config.videoCodec
+                                null -> "none"
+                                else -> "other"
+                            }
+                            TvDmTrace.event("video open live=$live reuse=${reuse != null} " +
+                                "codec=$codec requested=${call.argument<Boolean>("play") == true} " +
+                                "vod=${config.vod} bufferMs=${config.maxMs} targetMb=${config.mb}")
+                        }
                         mediaKey = "$session/$generation"
                         openedAt = SystemClock.elapsedRealtime()
                         previousFrames = 0
@@ -257,10 +281,23 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                         result.success(names.orEmpty())
                         return@setMethodCallHandler
                     }
-                    "play" -> player?.play()
-                    "pause" -> player?.pause()
-                    "stop" -> player?.stop()
-                    "seek" -> player?.seekTo(call.argument<Number>("value")!!.toLong())
+                    "play", "pause", "stop" -> {
+                        if (BuildConfig.TV_DM_TRACE) TvDmTrace.event("video command=${call.method}")
+                        when (call.method) {
+                            "play" -> player?.play()
+                            "pause" -> player?.pause()
+                            else -> player?.stop()
+                        }
+                    }
+                    "seek" -> player?.let { p ->
+                        val target = call.argument<Number>("value")!!.toLong()
+                        if (BuildConfig.TV_DM_TRACE) {
+                            // A seek intentionally clears the old comments. Log only a
+                            // relative jump, never the media identity or play position.
+                            TvDmTrace.event("video seek deltaMs=${target - p.currentPosition}")
+                        }
+                        p.seekTo(target)
+                    }
                     "rate" -> player?.setPlaybackSpeed(call.argument<Number>("value")!!.toFloat())
                     "balance" -> balance.level = call.argument<Int>("value") ?: 0
                     "volume" -> player?.volume = call.argument<Number>("value")!!.toFloat().coerceIn(0f, 1f)
@@ -407,8 +444,10 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                         error.cause is MediaCodec.CodecException) {
                         "ERROR_CODE_DECODING_FAILED"
                     } else error.errorCodeName
+                    if (BuildConfig.TV_DM_TRACE) TvDmTrace.event("video failure=$code")
                     channel.invokeMethod("failure", mapOf("id" to session, "generation" to generation,
-                        "position" to p.currentPosition.coerceAtLeast(0L), "error" to code))
+                        "position" to p.currentPosition.coerceAtLeast(0L), "error" to code,
+                        "frameMs" to firstFrameMs))
                 }
             }
 
@@ -420,6 +459,7 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                 if (!current(eventTime) || renderTimeMs < openedAt) return
                 if (firstFrameMs < 0) {
                     firstFrameMs = renderTimeMs - openedAt
+                    if (BuildConfig.TV_DM_TRACE) TvDmTrace.event("video firstFrameMs=$firstFrameMs")
                     if (diagnostic) android.util.Log.i("PiliPlusFlow", "frame $mediaKey ms=$firstFrameMs")
                 }
                 if (texture != null) {
@@ -458,14 +498,35 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
         val elapsed = now - previousTime
         if (elapsed >= 1000) {
             fps = (frames - previousFrames).coerceAtLeast(0) * 1000.0 / elapsed
-            previousFrames = frames
             speed = bytes.getAndSet(0) * 1000L / elapsed
             videoTrack.sample(elapsed)
             audioTrack.sample(elapsed)
+            if (BuildConfig.TV_DM_TRACE) {
+                TvDmTrace.event("video playing=${p.isPlaying} buffering=${p.playbackState == Player.STATE_BUFFERING} " +
+                    "render=${if (texture != null) "texture" else "view"} size=${p.videoSize.width}x${p.videoSize.height} " +
+                    "fps=${fps.toInt()} droppedTotal=${counters?.droppedBufferCount ?: 0} decoder=$decoder " +
+                    "requested=${p.playWhenReady} aheadMs=${p.totalBufferedDuration} videoBps=${videoTrack.speed} " +
+                    "audioBps=${audioTrack.speed} videoError=${videoTrack.error.replace(' ', '_')} " +
+                    "audioError=${audioTrack.error.replace(' ', '_')} switches=${videoTrack.switches + audioTrack.switches} " +
+                    "videoSelected=${p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)} " +
+                    "videoSupported=${p.currentTracks.isTypeSupported(C.TRACK_TYPE_VIDEO)}")
+            }
+            previousFrames = frames
             previousTime = now
         }
+        // A merged DASH source can be READY with only audio playing. Wait for
+        // actual video tracks before deciding, as the initial timeline is empty.
+        val unsupportedVideo = playbackConfig?.vod == true && firstFrameMs < 0 &&
+            p.playbackState == Player.STATE_READY && p.currentTracks.containsType(C.TRACK_TYPE_VIDEO) &&
+            !p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO) &&
+            !p.currentTracks.isTypeSupported(C.TRACK_TYPE_VIDEO)
         channel.invokeMethod("state", mapOf(
             "id" to session, "generation" to generation,
+            "videoUnsupported" to unsupportedVideo,
+            "videoBuffered" to (p.playbackState == Player.STATE_BUFFERING &&
+                p.playWhenReady && p.playbackSuppressionReason == 0 &&
+                p.totalBufferedDuration >= 5000L && counters != null &&
+                p.currentTracks.isTypeSelected(C.TRACK_TYPE_VIDEO)),
             "playing" to (p.playWhenReady && p.playbackState != Player.STATE_ENDED && p.playbackState != Player.STATE_IDLE),
             "ended" to (p.playbackState == Player.STATE_ENDED),
             "buffering" to (p.playbackState == Player.STATE_BUFFERING),

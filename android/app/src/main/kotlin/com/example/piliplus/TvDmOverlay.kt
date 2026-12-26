@@ -11,7 +11,7 @@ import android.widget.FrameLayout
 
 /**
  * Fullscreen motion goes directly to the system compositor. The texture
- * remains available for windowed layouts, dialogs and Flutter controls.
+ * remains available for windowed layouts and dialogs.
  * SurfaceHolder serializes destruction with a locked canvas on the worker.
  */
 internal class TvDmOverlay(
@@ -21,6 +21,10 @@ internal class TvDmOverlay(
     private var view: SurfaceView? = null
     // Keep using the native rasterizer but present through its Flutter texture.
     private var disabled = tvTextureWorkaround
+    private var lastWidth = 0
+    private var lastHeight = 0
+    private var generation = 0
+    private var retried = false
 
     fun configure(displayHeight: Int, bufferWidth: Int, bufferHeight: Int) {
         if (disabled) return
@@ -36,7 +40,11 @@ internal class TvDmOverlay(
         try {
             val current = view
             if (current != null && current.layoutParams.height == displayHeight) {
-                current.holder.setFixedSize(bufferWidth, bufferHeight)
+                if (lastWidth != bufferWidth || lastHeight != bufferHeight) {
+                    current.holder.setFixedSize(bufferWidth, bufferHeight)
+                    lastWidth = bufferWidth
+                    lastHeight = bufferHeight
+                }
                 return
             }
             detach()
@@ -47,6 +55,8 @@ internal class TvDmOverlay(
             next.importantForAccessibility = View.IMPORTANT_FOR_ACCESSIBILITY_NO
             next.holder.setFormat(PixelFormat.TRANSLUCENT)
             next.holder.setFixedSize(bufferWidth, bufferHeight)
+            lastWidth = bufferWidth
+            lastHeight = bufferHeight
             next.holder.addCallback(this)
             view = next
             content.addView(next, FrameLayout.LayoutParams(
@@ -57,12 +67,32 @@ internal class TvDmOverlay(
         }
     }
 
-    fun disable() {
+    // A callback from a retiring surface must not tear down its successor.
+    fun unavailable(holder: SurfaceHolder) {
+        val old = view ?: return
+        if (old.holder !== holder) return
+        val height = old.layoutParams.height
+        detach()
+        if (retried) return
+        retried = true
+        val token = generation
+        // Allow one compositor recovery after a run of failed buffer locks.
+        // Closing the route, opening a panel or a new surface cancels it.
+        activity.window.decorView.postDelayed({
+            if (token == generation && view == null && !activity.isFinishing &&
+                !activity.isDestroyed && activity.hasWindowFocus()) {
+                configure(height, lastWidth, lastHeight)
+            }
+        }, 500)
+    }
+
+    private fun disable() {
         disabled = true
         detach()
     }
 
     fun detach() {
+        generation++
         val old = view ?: return
         view = null
         old.holder.removeCallback(this)

@@ -43,6 +43,8 @@ android {
         applicationId = "com.example.piliplus.tv"
         minSdk = flutter.minSdkVersion
         targetSdk = 37
+        buildConfigField("boolean", "TV_DM_TRACE",
+            (providers.gradleProperty("tvDmTrace").orNull == "true").toString())
         versionCode = tvVersionCode
         versionName = tvVersionName
     }
@@ -67,6 +69,7 @@ android {
     }
 
     buildFeatures {
+        buildConfig = true
         if (project.hasProperty("dev")) {
             resValues = true
         }

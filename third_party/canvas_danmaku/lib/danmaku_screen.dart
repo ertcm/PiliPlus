@@ -483,19 +483,28 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
     return _staticDanmakuItems[index] == null;
   }
 
+  // If painting is skipped, check the remaining distance. A long
+  // fixed-speed message can be visible for several nominal durations.
+  bool _scrollFinished(DanmakuItem<T> item) {
+    if (item.expired) return true;
+    final last = item.drawTick;
+    if (item.suspend || last == null || _viewWidth <= 0) return false;
+    final ms = _option.durationInMilliseconds;
+    final elapsedUs = _nowUs - (item.lastScrollUs ?? last * 1000);
+    if (elapsedUs <= 0 || elapsedUs < ms * 1000) return false;
+    final remaining = item.xPosition + item.width;
+    if (ms < 0) return elapsedUs * -ms >= remaining * 1000;
+    final distance = _option.scrollFixedVelocity
+        ? _viewWidth
+        : _viewWidth + item.width;
+    return elapsedUs * distance >= remaining * ms * 1000;
+  }
+
   @pragma("vm:prefer-inline")
   void _lazyTick(int tick) {
     // 移除屏幕外滚动弹幕
-    for (var i in _scrollDanmakuItems) {
-      i.removeWhereUnsafe(
-        (item) => item.needRemove(
-          item.expired ||
-              // `paint()` is skipped when `opacity` is `0`, `expired` is always `false`
-              (!item.suspend &&
-                  item.drawTick != null &&
-                  (tick - item.drawTick!) >= _option.durationInMilliseconds),
-        ),
-      );
+    for (final lane in _scrollDanmakuItems) {
+      lane.removeWhereUnsafe((item) => item.needRemove(_scrollFinished(item)));
     }
     // 移除静态弹幕
     _staticDanmakuItems.removeWhere(
@@ -547,6 +556,15 @@ class _DanmakuScreenState<T> extends State<DanmakuScreen<T>>
 
     final viewWidth = size.width;
     final viewHeight = size.height;
+    if (viewWidth != _viewWidth && _viewWidth > 0 && viewWidth > 0) {
+      for (final lane in _scrollDanmakuItems) {
+        for (final item in lane) {
+          final remaining =
+              (item.xPosition + item.width) / (_viewWidth + item.width);
+          item.xPosition = remaining * (viewWidth + item.width) - item.width;
+        }
+      }
+    }
     _viewWidth = viewWidth;
     if (_viewHeight != viewHeight) {
       _viewHeight = viewHeight;

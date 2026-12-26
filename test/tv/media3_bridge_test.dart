@@ -91,6 +91,9 @@ void main() {
     int? failedAt,
     int? texture,
     bool rendered = false,
+    int? frameMs,
+    bool unsupported = false,
+    bool ready = false,
   }) async {
     final msg = MethodCall(error == null ? 'state' : 'failure', {
       'id': id ?? backend.id,
@@ -106,6 +109,9 @@ void main() {
       'error': error,
       'textureId': texture,
       'frameReady': rendered,
+      'frameMs': ?frameMs,
+      if (ready) 'ready': true,
+      if (unsupported) 'videoUnsupported': true,
     });
     await messenger.handlePlatformMessage(
       channel.name,
@@ -129,6 +135,232 @@ void main() {
   const second = Media('https://example.invalid/next');
   const cues =
       'WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n第一句\n\n00:00:05.000 --> 00:00:07.800\n第二句';
+
+  testWidgets(
+    'unplayable video stops audio and retries once at the original position',
+    (tester) async {
+      final pending = Completer<NetworkSource?>();
+      final reasons = <String>[];
+      final playable = NetworkSource(
+        videoSource: second.uri,
+        audioSource: null,
+        routes: const {},
+      );
+      await backend.open(
+        first,
+        vod: NetworkSource(
+          videoSource: first.uri,
+          audioSource: null,
+          routes: const {},
+          recover: (reason, attempt, active) {
+            reasons.add(reason);
+            return pending.future;
+          },
+        ),
+      );
+      await event(
+        1,
+        clock: tester,
+        position: 1300,
+        buffering: true,
+        frameMs: -1,
+      );
+      expect(reasons, isEmpty);
+      await event(
+        1,
+        clock: tester,
+        position: 2750,
+        unsupported: true,
+        frameMs: -1,
+      );
+      await event(
+        1,
+        clock: tester,
+        position: 4400,
+        unsupported: true,
+        frameMs: -1,
+      );
+      expect(reasons, ['ERROR_CODE_DECODING_FORMAT_UNSUPPORTED']);
+      expect(commands.where((c) => c.method == 'pause'), hasLength(1));
+      expect(backend.state.position, const Duration(seconds: 1));
+      pending.complete(playable);
+      await tester.pump();
+      expect(commands.last.method, 'open');
+      expect(commands.last.arguments['offset'], 1000);
+      await event(
+        1,
+        clock: tester,
+        position: 6400,
+        unsupported: true,
+        frameMs: -1,
+      );
+      await event(2, clock: tester, position: 1333, frameMs: 140);
+      expect(reasons, hasLength(1));
+      expect(backend.state.position.inMilliseconds, 1333);
+      expect(backend.state.buffering, isFalse);
+      await backend.stop();
+    },
+  );
+
+  testWidgets(
+    'before the first VOD frame a seek takes precedence over an advancing audio clock',
+    (tester) async {
+      await backend.open(
+        first,
+        vod: NetworkSource(
+          videoSource: first.uri,
+          audioSource: null,
+          routes: const {},
+          recover: (reason, attempt, active) async => NetworkSource(
+            videoSource: second.uri,
+            audioSource: null,
+            routes: const {},
+          ),
+        ),
+      );
+      await event(1, clock: tester, position: 1200, frameMs: -1);
+      await backend.seek(const Duration(seconds: 5));
+      await event(1, clock: tester, position: 7200, frameMs: -1);
+      expect(backend.state.position, const Duration(seconds: 5));
+      await event(
+        1,
+        clock: tester,
+        error: 'ERROR_CODE_DECODING_FAILED',
+        failedAt: 7300,
+        frameMs: -1,
+      );
+      expect(commands.last.arguments['offset'], 5000);
+      await event(2, clock: tester, position: 5120, frameMs: 830);
+      expect(backend.state.position.inMilliseconds, 5120);
+      await backend.stop();
+    },
+  );
+
+  testWidgets('only a stable replacement can confirm automatic codec recovery', (
+    tester,
+  ) async {
+    int confirmed = 0;
+    final source = NetworkSource(
+      videoSource: first.uri,
+      audioSource: null,
+      routes: const {},
+      onVideoStable: () => confirmed++,
+    );
+    await backend.open(first, vod: source, recovering: true);
+    Future<void> tick(int index, {bool frame = true}) async {
+      await event(
+        1,
+        clock: tester,
+        position: index * 500,
+        ready: true,
+        frameMs: frame ? 200 : -1,
+      );
+      await tester.pump(const Duration(milliseconds: 500));
+    }
+    for (var i = 1; i <= 5; i++) {
+      await tick(i, frame: false);
+    }
+    for (var i = 6; i <= 10; i++) {
+      await tick(i);
+    }
+    expect(confirmed, 0);
+    await tick(10); // no progress interrupts the streak
+    for (var i = 11; i <= 15; i++) {
+      await tick(i);
+    }
+    expect(confirmed, 0);
+    await tick(16);
+    expect(confirmed, 1);
+    await tick(17);
+    expect(confirmed, 1);
+    await backend.stop();
+  });
+
+  testWidgets('a short VOD ending without a picture cannot skip to the next episode', (
+    tester,
+  ) async {
+    final attempts = <String>[];
+    final playable = NetworkSource(
+      videoSource: second.uri,
+      audioSource: null,
+      routes: const {},
+    );
+    await backend.open(
+      first,
+      vod: NetworkSource(
+        videoSource: first.uri,
+        audioSource: null,
+        routes: const {},
+        recover: (reason, count, active) async {
+          attempts.add(reason);
+          return playable;
+        },
+      ),
+    );
+    await event(1, clock: tester, ended: true, frameMs: -1, position: 12000);
+    expect(backend.state.completed, isFalse);
+    expect(attempts, ['FRAME_TIMEOUT']);
+    expect(commands.last.arguments['offset'], 1000);
+    await event(2, clock: tester, frameMs: 55, position: 1000);
+    await event(2, clock: tester, ended: true, frameMs: 55, position: 12000);
+    expect(backend.state.completed, isTrue);
+    await backend.stop();
+  });
+
+  testWidgets('seeking to the end before the first picture still completes', (
+    tester,
+  ) async {
+    await backend.open(
+      first,
+      vod: NetworkSource(
+        videoSource: first.uri,
+        audioSource: null,
+        routes: const {},
+      ),
+    );
+    await event(1, clock: tester, position: 1200, frameMs: -1);
+    await backend.seek(const Duration(seconds: 12));
+    await event(1, clock: tester, ended: true, frameMs: -1, position: 12000);
+    expect(backend.state.completed, isTrue);
+    expect(backend.lastFailure, isNull);
+    await backend.stop();
+  });
+
+  testWidgets('the decoder fallback cannot reset the VOD retry budget', (
+    tester,
+  ) async {
+    late NetworkSource source;
+    final attempts = <int>[];
+    source = NetworkSource(
+      videoSource: first.uri,
+      audioSource: null,
+      routes: const {},
+      recover: (reason, attempt, active) async {
+        attempts.add(attempt);
+        return source;
+      },
+    );
+    await backend.open(first, vod: source);
+    for (int generation = 1; generation <= 4; generation++) {
+      await event(
+        generation,
+        error: 'ERROR_CODE_DECODING_FAILED',
+        clock: tester,
+      );
+    }
+    expect(attempts, [1, 2, 3]);
+    expect(backend.lastFailure, 'Media3 · ERROR_CODE_DECODING_FAILED');
+    expect(
+      backend.tryRecoverDecoder(backend.lastFailure!, play: true),
+      isFalse,
+    );
+    await tester.pump(const Duration(seconds: 30));
+    expect(commands.where((c) => c.method == 'open'), hasLength(4));
+    await backend.reload();
+    expect(backend.lastFailure, isNull);
+    expect(backend.recoveryCount, 0);
+    await backend.stop();
+  });
 
   testWidgets('routed VOD survives a failed source and keeps both lists', (
     tester,
@@ -263,6 +495,96 @@ void main() {
       await backend.stop();
     },
   );
+  testWidgets('failed automatic reopen keeps the subtitles for a manual retry', (
+    tester,
+  ) async {
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      commands.add(call);
+      if (call.method == 'open' && call.arguments['generation'] == 2) {
+        throw PlatformException(code: 'MEDIA');
+      }
+      return null;
+    });
+    await backend.open(
+      first,
+      vod: NetworkSource(
+        videoSource: first.uri,
+        audioSource: null,
+        routes: const {},
+        recover: (reason, attempt, active) async => NetworkSource(
+          videoSource: second.uri,
+          audioSource: null,
+          routes: const {},
+        ),
+      ),
+    );
+    await backend.setSubtitleTrack(const SubtitleTrack.uri('memory://$cues'));
+    await event(1, clock: tester, position: 1200);
+    expect(backend.caption.value, '第一句');
+    await event(1, clock: tester, error: 'ERROR_CODE_IO_NETWORK_CONNECTION_FAILED', failedAt: 6200);
+    await tester.pump();
+    expect(backend.lastFailure, isNotNull);
+    await backend.reload(play: false);
+    expect(commands.last.arguments['offset'], 6200);
+    expect(backend.caption.value, '第二句');
+    await backend.open(second, play: false);
+    await event(4, clock: tester, position: 6200);
+    expect(backend.caption.value, isEmpty);
+  });
+
+  testWidgets('a subtitle selection during recovery wins over the old track', (
+    tester,
+  ) async {
+    final opening = Completer<void>();
+    messenger.setMockMethodCallHandler(channel, (call) async {
+      commands.add(call);
+      if (call.method == 'open' && call.arguments['generation'] == 2) {
+        await opening.future;
+      }
+      return null;
+    });
+    await backend.open(
+      first,
+      vod: NetworkSource(
+        videoSource: first.uri,
+        audioSource: null,
+        routes: const {},
+        recover: (reason, attempt, active) async => NetworkSource(
+          videoSource: second.uri,
+          audioSource: null,
+          routes: const {},
+        ),
+      ),
+    );
+    await backend.setSubtitleTrack(const SubtitleTrack.uri('memory://$cues'));
+    await event(
+      1,
+      clock: tester,
+      error: 'ERROR_CODE_IO_NETWORK_CONNECTION_FAILED',
+      failedAt: 1200,
+    );
+    expect(backend.sourceGeneration, 2);
+    expect(backend.caption.value, '第一句');
+    await backend.setSubtitleTrack(
+      SubtitleTrack.uri('memory://${cues.replaceAll("第一句", "新字幕")}'),
+    );
+    opening.complete();
+    await tester.pump();
+    await event(2, clock: tester, position: 1500, frameMs: 100);
+    expect(backend.caption.value, '新字幕');
+    await backend.stop();
+  });
+
+  test('a subtitle already being parsed survives a reload of the same episode', () async {
+    await backend.open(first, play: false);
+    final raw = 'memory://$cues\n\n${'NOTE test\n\n' * 4600}';
+    final loading = backend.setSubtitleTrack(SubtitleTrack.uri(raw));
+    await backend.reload(play: false);
+    await loading;
+    await event(2, position: 1400);
+    expect(backend.caption.value, '第一句');
+  });
+
   testWidgets('a late recovery cannot restart paused or replaced media', (
     tester,
   ) async {

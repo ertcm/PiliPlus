@@ -26,10 +26,46 @@ class TvNativeDanmaku {
 
   static const _channel = MethodChannel('piliplus.tv/danmaku');
   static final _sessions = <int, TvNativeDanmaku>{};
+
+  static void reportFallback(int part) {
+    _channel.invokeMethod<void>('segment', {
+      'part': part,
+      'web': true,
+    }).ignore();
+  }
+
+  static void reportWeb(
+    int part,
+    int status,
+    int size,
+    bool text,
+    String encoding,
+  ) {
+    _channel.invokeMethod<void>('segment', {
+      'part': part,
+      'status': status,
+      'bytes': size,
+      'text': text,
+      'encoding': encoding.trim().toLowerCase(),
+    }).ignore();
+  }
+
+  // A segment can finish before the renderer has a texture ID. Report it
+  // independently of that lifecycle. Never send video IDs or message text.
+  static void reportSegment(int index, int ms, int? rows, bool timedOut) {
+    _channel.invokeMethod<void>('segment', {
+      'part': index + 1,
+      'ms': ms,
+      'rows': rows,
+      'timeout': timedOut,
+    }).ignore();
+  }
+
   final VoidCallback onReady;
   final VoidCallback onFailure;
   bool _disposed = false;
   bool _paused = false;
+  bool _suspended = false;
   int? _id;
   int? get textureId => _id;
   TvDmLayout? _layout;
@@ -61,13 +97,45 @@ class TvNativeDanmaku {
 
   void configure(TvDmLayout layout) {
     final last = _layout;
-    if (_disposed || last == layout) return;
+    if (_disposed || last == layout && !_suspended) return;
+    _suspended = false;
     _layout = layout;
     if (last == null) {
       unawaited(_open(layout));
     } else if (_id != null) {
       unawaited(_send('configure', _config(layout)));
     }
+  }
+
+  void suspendOutput() {
+    if (_disposed || _suspended) return;
+    pause(true);
+    final layout = _layout;
+    if (layout == null || layout.directHeight == 0) return;
+    _suspended = true;
+    if (_id != null) unawaited(_send('configure', _suspendedConfig(layout)));
+  }
+
+  static Map<String, Object> _suspendedConfig(TvDmLayout layout) =>
+      _config(layout)..['directHeight'] = 0;
+
+  // A diagnostic event must never reconfigure or fail the renderer.
+  bool _hud = false;
+  void reportHud(bool visible) {
+    if (_disposed || visible == _hud) return;
+    _hud = visible;
+    if (_id != null) _notifyHud();
+  }
+
+  void _notifyHud() {
+    _channel.invokeMethod<void>('hud', {'id': _id, 'visible': _hud}).ignore();
+  }
+
+  double _panel = 0;
+  void setPanel(double fraction) {
+    if (_disposed || fraction == _panel) return;
+    _panel = fraction;
+    if (_id != null) unawaited(_send('panel', {'fraction': fraction}));
   }
 
   Future<void> _open(TvDmLayout initial) async {
@@ -80,7 +148,13 @@ class TvNativeDanmaku {
         return;
       }
       _sessions[id] = this;
-      if (_layout != initial) unawaited(_send('configure', _config(_layout!)));
+      if (_suspended) {
+        unawaited(_send('configure', _suspendedConfig(_layout!)));
+      } else if (_layout != initial) {
+        unawaited(_send('configure', _config(_layout!)));
+      }
+      if (_panel > 0) unawaited(_send('panel', {'fraction': _panel}));
+      if (_hud) _notifyHud();
       if (_paused) unawaited(_send('pause'));
       onReady();
     } on Exception {

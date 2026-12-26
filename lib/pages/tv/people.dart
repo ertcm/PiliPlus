@@ -21,6 +21,8 @@ import 'package:PiliPlus/http/search.dart';
 import 'package:PiliPlus/http/user.dart';
 import 'package:PiliPlus/http/video.dart';
 import 'package:PiliPlus/models/dynamics/result.dart';
+import 'package:PiliPlus/models_new/member_card_info/data.dart';
+import 'package:PiliPlus/models_new/space/space_season_series/item.dart';
 import 'package:PiliPlus/pages/tv/block_settings.dart';
 import 'package:PiliPlus/pages/tv/comment_service.dart';
 import 'package:PiliPlus/pages/tv/comments.dart';
@@ -34,6 +36,8 @@ import 'package:PiliPlus/utils/id_utils.dart';
 import 'package:PiliPlus/utils/page_utils.dart';
 import 'package:flutter_smart_dialog/flutter_smart_dialog.dart';
 import 'package:material_ui/material_ui.dart';
+
+part 'member_home.dart';
 
 enum TvPeople {
   follow('我的关注'),
@@ -204,56 +208,84 @@ Future<void> openTvMember(
   String? word,
   ValueChanged<int>? onRelation,
 }) {
+  if (word == null) {
+    return Navigator.of(context).push<void>(
+      MaterialPageRoute(
+        builder: (_) => _MemberHome(mid, hot, onRelation),
+      ),
+    );
+  }
+  return openShelf(context, _uploads(mid, hot, word, onRelation));
+}
+
+TvShelf _uploads(
+  int mid,
+  bool hot,
+  String? word,
+  ValueChanged<int>? onRelation, {
+  TvShelfController? controller,
+  String? Function()? author,
+  Map<String, ShelfAction> common = const {},
+}) {
   String? anchor;
   int? next;
   String? name, subtitle;
-  bool web = false;
+  final uploads = TvUploadSource();
   final search = word == null ? null : TvMemberSearch(mid, word);
-  final sort = word != null
+  String sort() => word != null
       ? '搜索 · $word'
       : hot
       ? '最多播放'
       : '最新发布';
-  return openShelf(
-    context,
-    TvShelf(
-      title: 'UP主页   /   $sort',
-      icon: Icons.account_circle_outlined,
-      empty: '没有可查看的投稿',
-      tools: {
-        '播放全部': (ctx) => tvPlayUploads(
-          ctx,
-          mid,
-          '${name ?? "UID $mid"} · ${word == null ? sort : "空间搜索"}',
-          hot,
-          word,
-        ),
-        '图文': (ctx) => _opus(ctx, mid, name),
-        '搜索 TA 的视频': (ctx) async {
-          final query = await tvInput(ctx, '搜索空间投稿', maxLength: 60);
-          if (query != null && query.trim().isNotEmpty && ctx.mounted) {
-            await openTvMember(
-              ctx,
-              mid,
-              word: query.trim(),
-              onRelation: onRelation,
-            );
-          }
+  return TvShelf(
+    controller: controller,
+    title: 'UP主页   /   ${sort()}',
+    icon: Icons.account_circle_outlined,
+    empty: '没有可查看的投稿',
+    tools: {
+      '播放全部': (ctx) => tvPlayUploads(
+        ctx,
+        mid,
+        '${author?.call() ?? name ?? "UID $mid"} · ${word == null ? sort() : "空间搜索"}',
+        hot,
+        word,
+      ),
+      '搜索 TA 的视频': (ctx) async {
+        final query = await tvInput(ctx, '搜索空间投稿', maxLength: 60);
+        if (query != null && query.trim().isNotEmpty && ctx.mounted) {
+          await openTvMember(
+            ctx,
+            mid,
+            word: query.trim(),
+            onRelation: onRelation,
+          );
+        }
+      },
+      if (controller != null)
+        '投稿排序': (ctx) async {
+          final choice = await chooseTv(ctx, '投稿排序', [
+            '最新发布',
+            '最多播放',
+          ], initial: hot ? 1 : 0);
+          if (!ctx.mounted || choice == null || hot == (choice == 1)) return;
+          hot = choice == 1;
+          await controller.refresh(first: true);
         },
-        if (word == null)
-          hot ? '最新发布' : '最多播放': (ctx) =>
-              openTvMember(ctx, mid, hot: !hot, onRelation: onRelation),
+      ...common,
+      if (word != null) ...{
+        '图文': (ctx) => openShelf(ctx, _opus(mid, () => name)),
         '查看动态': (ctx) => _memberDynamics(ctx, mid),
         '搜索 TA 的动态': (ctx) => _searchDynamics(ctx, mid),
         if (mid != Accounts.main.mid) '举报用户': (ctx) => tvReportMember(ctx, mid),
         if (mid != Accounts.main.mid)
           '关注管理': (ctx) => tvManageRelation(ctx, mid, onChanged: onRelation),
       },
-      load: (page) async {
-        if (page == 1) {
-          anchor = null;
-          next = null;
-          web = !tvPref('tv.apiApp', tvRecommendationSource == RcmdSource.app);
+    },
+    load: (page) async {
+      if (page == 1) {
+        anchor = null;
+        next = null;
+        if (controller == null) {
           try {
             final info = (await MemberHttp.memberCardInfo(mid: mid)).data;
             name = info.card?.name;
@@ -265,144 +297,157 @@ Future<void> openTvMember(
             ].join('      ');
           } catch (_) {}
         }
-        final heading = '${name ?? 'UID $mid'}   /   $sort';
-        if (search != null) {
-          final data = await search.load(page);
-          return ShelfBatch(
-            [
-              for (final hit in data.entries)
-                _video(
-                  hit.video.title,
-                  hit.video.bvid,
-                  hit.video.cover,
-                  cid: hit.video.cid,
-                  duration: hit.duration,
-                  desc: hit.description,
-                  summary: hit.author,
-                  published: hit.published,
-                  badge: hit.badge,
-                ),
-            ],
-            more: data.more,
-            heading: heading,
-            summary: subtitle,
-          );
-        }
-        if (!web) {
-          final result = await MemberHttp.spaceArchive(
+      }
+      name = author?.call() ?? name;
+      final heading = '${name ?? 'UID $mid'}   /   ${sort()}';
+      if (search != null) {
+        final data = await search.load(page);
+        return ShelfBatch(
+          [
+            for (final hit in data.entries)
+              _video(
+                hit.video.title,
+                hit.video.bvid,
+                hit.video.cover,
+                cid: hit.video.cid,
+                duration: hit.duration,
+                desc: hit.description,
+                summary: hit.author,
+                published: hit.published,
+                badge: hit.badge,
+              ),
+          ],
+          more: data.more,
+          heading: heading,
+          summary: subtitle,
+        );
+      }
+      return uploads.load(
+        page: page,
+        preferApp: tvPref(
+          'tv.apiApp',
+          tvRecommendationSource == RcmdSource.app,
+        ),
+        app: () async {
+          final data = (await MemberHttp.spaceArchive(
             type: .video,
+            handlesReadError: true,
             mid: mid,
             aid: anchor,
             next: next,
             order: hot ? .click : .pubdate,
+          )).data;
+          final last = data.item?.lastOrNull?.param;
+          final more =
+              data.hasNext != false && (last != anchor || next != data.next);
+          anchor = last;
+          next = data.next;
+          return ShelfBatch(
+            [
+              for (final v in data.item ?? [])
+                if (IdUtils.videoId(v.bvid, aid: int.tryParse(v.param ?? ''))
+                    case final bv?)
+                  _video(
+                    v.title,
+                    bv,
+                    v.cover,
+                    cid: v.cid,
+                    duration: v.duration,
+                    summary: [
+                      ?(v.owner.name ?? name),
+                      ?v.publishTimeText,
+                    ].join('    ·    '),
+                    badge: v.badges?.any((b) => b.text == '充电专属') == true
+                        ? '充电专属'
+                        : null,
+                  ),
+            ],
+            more: more,
+            heading: heading,
+            summary: subtitle,
           );
-          if (result.isSuccess) {
-            final data = result.data;
-            final last = data.item?.lastOrNull?.param;
-            final more =
-                data.hasNext != false && (last != anchor || next != data.next);
-            anchor = last;
-            next = data.next;
-            return ShelfBatch(
-              [
-                for (final v in data.item ?? [])
-                  if (IdUtils.videoId(v.bvid, aid: int.tryParse(v.param ?? ''))
-                      case final bv?)
-                    _video(
-                      v.title,
-                      bv,
-                      v.cover,
-                      cid: v.cid,
-                      duration: v.duration,
-                      summary: [
-                        ?(v.owner.name ?? name),
-                        ?v.publishTimeText,
-                      ].join('    ·    '),
-                      badge: v.badges?.any((b) => b.text == '充电专属') == true
-                          ? '充电专属'
-                          : null,
-                    ),
-              ],
-              more: more,
-              heading: heading,
-              summary: subtitle,
-            );
-          }
-          if (page > 1) throw result;
-          web = true;
-        }
-        final data = (await MemberHttp.searchArchive(
-          mid: mid,
-          pn: page,
-          order: hot ? .click : .pubdate,
-        )).data;
-        return ShelfBatch(
-          [
-            for (final v in data.list?.vlist ?? [])
-              if (v.bvid != null)
-                _video(
-                  v.title,
-                  v.bvid!,
-                  v.cover,
-                  cid: v.cid,
-                  duration: v.duration,
-                  desc: v.desc,
-                  summary: v.owner.name,
-                  published: v.pubdate,
-                  badge: v.badge,
-                ),
-          ],
-          more: page * 30 < (data.page?.count ?? 0),
-          heading: heading,
-          summary: subtitle,
-        );
-      },
-    ),
+        },
+        web: () async {
+          final data = (await MemberHttp.searchArchive(
+            mid: mid,
+            handlesReadError: true,
+            pn: page,
+            order: hot ? .click : .pubdate,
+          )).data;
+          return ShelfBatch(
+            [
+              for (final v in data.list?.vlist ?? [])
+                if (v.bvid != null)
+                  _video(
+                    v.title,
+                    v.bvid!,
+                    v.cover,
+                    cid: v.cid,
+                    duration: v.duration,
+                    desc: v.desc,
+                    summary: v.owner.name,
+                    published: v.pubdate,
+                    badge: v.badge,
+                  ),
+            ],
+            more: page * 30 < (data.page?.count ?? 0),
+            heading: heading,
+            summary: subtitle,
+          );
+        },
+      );
+    },
   );
 }
 
-Future<void> _opus(BuildContext ctx, int mid, String? name) {
+TvShelf _opus(
+  int mid,
+  String? Function() author, {
+  TvShelfController? controller,
+  Map<String, ShelfAction> common = const {},
+}) {
   String offset = '';
-  return openShelf(
-    ctx,
-    TvShelf(
-      title: '图文   /   ${name ?? "UID $mid"}',
-      icon: Icons.article_outlined,
-      empty: '暂无公开图文',
-      tools: {'查看空间动态': (context) => _memberDynamics(context, mid)},
-      load: (page) async {
-        final before = page == 1 ? '' : offset;
-        final data = (await MemberHttp.spaceOpus(
-          hostMid: mid,
-          page: page,
-          offset: before,
-        )).data;
-        final more =
-            data.hasMore == true &&
-            data.offset?.isNotEmpty == true &&
-            data.offset != before;
-        offset = data.offset ?? '';
-        return ShelfBatch([
-          for (final item in data.items ?? [])
-            if (item.opusId != null)
-              ShelfEntry(
-                item.content?.isNotEmpty == true
-                    ? item.content!.split('\n').first.trim()
-                    : '图文',
-                id: item.opusId,
-                info: [
-                  name ?? 'UID $mid',
-                  if (item.stat?.like?.isNotEmpty == true)
-                    '${item.stat!.like} 赞',
-                ].join('  ·  '),
-                image: item.cover?.url,
-                body: item.content ?? '',
-                verb: '阅读全文',
-                open: (ctx) => openTvOpus(ctx, item.opusId!, mid),
-              ),
-        ], more: more);
-      },
-    ),
+  return TvShelf(
+    controller: controller,
+    title: '图文   /   ${author() ?? "UID $mid"}',
+    icon: Icons.article_outlined,
+    empty: '暂无公开图文',
+    tools: {
+      ...common,
+      if (controller == null)
+        '查看空间动态': (context) => _memberDynamics(context, mid),
+    },
+    load: (page) async {
+      final before = page == 1 ? '' : offset;
+      final data = (await MemberHttp.spaceOpus(
+        hostMid: mid,
+        page: page,
+        offset: before,
+      )).data;
+      final more =
+          data.hasMore == true &&
+          data.offset?.isNotEmpty == true &&
+          data.offset != before;
+      offset = data.offset ?? '';
+      return ShelfBatch([
+        for (final item in data.items ?? [])
+          if (item.opusId != null)
+            ShelfEntry(
+              item.content?.isNotEmpty == true
+                  ? item.content!.split('\n').first.trim()
+                  : '图文',
+              id: item.opusId,
+              info: [
+                author() ?? 'UID $mid',
+                if (item.stat?.like?.isNotEmpty == true) '${item.stat!.like} 赞',
+              ].join('  ·  '),
+              image: item.cover?.url,
+              body: item.content ?? '',
+              verb: '阅读全文',
+              open: (ctx) => openTvOpus(ctx, item.opusId!, mid),
+            ),
+      ], more: more);
+    },
   );
 }
 
@@ -763,50 +808,62 @@ Future<void> _searchDynamics(BuildContext context, int mid) async {
 }
 
 Future<void> _memberDynamics(BuildContext context, int mid, {String? keyword}) {
-  String? offset;
   final reload = ValueNotifier<int>(0);
   return openShelf(
     context,
-    TvShelf(
-      title: keyword == null ? '空间动态' : '动态  /  $keyword',
-      tools: {
-        '搜索 TA 的动态': (ctx) => _searchDynamics(ctx, mid),
-        if (mid == Accounts.main.mid)
-          '发布动态': (ctx) async {
-            if (await publishTvDynamic(ctx) && ctx.mounted) reload.value++;
-          },
-      },
-      reload: reload,
-      empty: Accounts.main.isLogin ? '暂时没有公开动态' : '未获取到公开动态，可登录后重试',
-      icon: Icons.explore_outlined,
-      load: (page) async {
-        if (page == 1) offset = null;
-        final data =
-            (keyword == null
-                    ? await MemberHttp.memberDynamic(mid: mid, offset: offset)
-                    : await MemberHttp.dynSearch(
-                        mid: mid,
-                        pn: page,
-                        offset: offset ?? '',
-                        keyword: keyword,
-                      ))
-                .data;
-        final more =
-            data.hasMore == true &&
-            ((data.offset?.isNotEmpty == true && data.offset != offset) ||
-                (keyword != null &&
-                    data.offset?.isNotEmpty != true &&
-                    data.items?.isNotEmpty == true));
-        offset = data.offset;
-        return ShelfBatch([
-          for (final content in (data.items ?? const <DynamicItemModel>[]).map(
-            TvDynamicContent.new,
-          ))
-            _dynamicRow(content, reload),
-        ], more: more);
-      },
-    ),
+    _dynamicShelf(mid, reload, keyword: keyword),
   ).whenComplete(reload.dispose);
+}
+
+TvShelf _dynamicShelf(
+  int mid,
+  ValueNotifier<int> reload, {
+  String? keyword,
+  TvShelfController? controller,
+  Map<String, ShelfAction> common = const {},
+}) {
+  String? offset;
+  return TvShelf(
+    controller: controller,
+    title: keyword == null ? '空间动态' : '动态  /  $keyword',
+    tools: {
+      ...common,
+      '搜索 TA 的动态': (ctx) => _searchDynamics(ctx, mid),
+      if (mid == Accounts.main.mid)
+        '发布动态': (ctx) async {
+          if (await publishTvDynamic(ctx) && ctx.mounted) reload.value++;
+        },
+    },
+    reload: reload,
+    empty: Accounts.main.isLogin ? '暂时没有公开动态' : '未获取到公开动态，可登录后重试',
+    icon: Icons.explore_outlined,
+    load: (page) async {
+      if (page == 1) offset = null;
+      final data =
+          (keyword == null
+                  ? await MemberHttp.memberDynamic(mid: mid, offset: offset)
+                  : await MemberHttp.dynSearch(
+                      mid: mid,
+                      pn: page,
+                      offset: offset ?? '',
+                      keyword: keyword,
+                    ))
+              .data;
+      final more =
+          data.hasMore == true &&
+          ((data.offset?.isNotEmpty == true && data.offset != offset) ||
+              (keyword != null &&
+                  data.offset?.isNotEmpty != true &&
+                  data.items?.isNotEmpty == true));
+      offset = data.offset;
+      return ShelfBatch([
+        for (final content in (data.items ?? const <DynamicItemModel>[]).map(
+          TvDynamicContent.new,
+        ))
+          _dynamicRow(content, reload),
+      ], more: more);
+    },
+  );
 }
 
 ShelfEntry _dynamicRow(TvDynamicContent content, ValueNotifier<int> reload) {

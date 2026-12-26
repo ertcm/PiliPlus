@@ -5,6 +5,7 @@ import android.graphics.Bitmap
 import android.graphics.Color
 import android.graphics.Paint
 import android.graphics.PorterDuff
+import android.graphics.RectF
 import android.os.Build
 import android.os.Handler
 import android.os.HandlerThread
@@ -34,6 +35,11 @@ internal class TvDanmaku(activity: Activity, engine: FlutterEngine) {
     init {
         channel.setMethodCallHandler { call, result ->
             val args = call.arguments as Args
+            if (call.method == "segment") {
+                if (BuildConfig.TV_DM_TRACE) TvDmTrace.segment(args)
+                result.success(null)
+                return@setMethodCallHandler
+            }
             if (call.method == "create") {
                 if (Build.VERSION.SDK_INT < 23) {
                     result.error("unsupported", null, null)
@@ -52,6 +58,8 @@ internal class TvDanmaku(activity: Activity, engine: FlutterEngine) {
                 val id = (args["id"] as Number).toLong()
                 val session = sessions[id]
                 when (call.method) {
+                    "hud" -> session?.reportHud(args["visible"] == true)
+                    "panel" -> session?.panel(args.num("fraction"))
                     "configure" -> session?.configure(args)
                     "add" -> session?.add(args["items"] as List<*>)
                     "pause" -> session?.pause(true)
@@ -82,19 +90,27 @@ private class DmSurface(
     private val entry: TextureRegistry.SurfaceTextureEntry,
     private val failed: () -> Unit
 ) : Choreographer.FrameCallback {
+    private val trace = if (BuildConfig.TV_DM_TRACE) TvDmSample(entry.id()) else null
+    private val lowRam = (activity.getSystemService(Activity.ACTIVITY_SERVICE)
+        as android.app.ActivityManager).isLowRamDevice
     private val main = Handler(Looper.getMainLooper())
     private val thread = HandlerThread("PiliPlusDm", Process.THREAD_PRIORITY_DISPLAY).apply { start() }
     private val handler = Handler(thread.looper)
     private val choreographer by lazy { Choreographer.getInstance() }
     private val pending = ArrayDeque<TvDmMessage>()
     private val paint = Paint()
+    private val resized = RectF()
     private var surface: Surface? = null
     private var holder: SurfaceHolder? = null
     private var directFrames = 0
+    private var misses = 0
+    private var panelFraction = 0f
     private val overlay = TvDmOverlay(activity) { next ->
         dispatch {
             if (next != null && holder == null && active) clearTexture()
+            trace?.state("surface=${next?.let { System.identityHashCode(it) } ?: 0}")
             holder = next
+            misses = 0
             if (::tracks.isInitialized) request(redraw = true)
         }
     }
@@ -139,10 +155,22 @@ private class DmSurface(
         handler.post { safely(block) }
     }
 
+    fun reportHud(visible: Boolean) {
+        if (trace != null) dispatch { trace.state("controls", visible) }
+    }
+
+    fun panel(fraction: Float) = dispatch {
+        panelFraction = fraction.coerceIn(0f, 1f)
+        trace?.state("panel=$panelFraction")
+        request(redraw = true)
+    }
+
     fun configure(a: Args) {
         val w = a.num("width")
         val h = a.num("height")
-        val scale = min(a.num("scale"), min(1920f / w, 1080f / h))
+        // Cap uploads on texture-only platforms and low-memory TV boxes.
+        val limit = if (tvTextureWorkaround || lowRam) 1440f else 1920f
+        val scale = min(a.num("scale"), min(limit / w, 1080f / h))
         val newWidth = (w * scale).roundToInt().coerceAtLeast(1)
         val newHeight = (h * scale).roundToInt().coerceAtLeast(1)
         dispatch { applyConfig(a, w, scale, newWidth, newHeight) }
@@ -159,6 +187,10 @@ private class DmSurface(
             surface = Surface(texture)
         }
         rowHeight = a.num("row") * scale
+        trace?.state("config buffer=${width}x$height directHeight=${a.num("directHeight")} " +
+            "rows=${a.num("rows")} scale=$scale opacity=${a.num("opacity")} scrollMs=${a.num("duration")} " +
+            "staticMs=${a.num("staticDuration")} fixedSpeed=${a["fixed"]} " +
+            "massive=${a["massive"]} convert=${a["staticToScroll"]}")
         paint.alpha = (a.num("opacity") * 255).roundToInt().coerceIn(0, 255)
         val rules = TvDmRules(
             w, a.num("rows").toInt().coerceIn(0, 256), a.num("duration"), a.num("staticDuration"),
@@ -166,9 +198,19 @@ private class DmSurface(
             a["hideScroll"] == true, a["hideTop"] == true, a["hideBottom"] == true
         )
         val style = TvDmStyle(scale, a.num("font"), a.num("weight").toInt().coerceIn(0, 8), a.num("stroke"))
-        if (!::tracks.isInitialized) tracks = TvDmTracks(rules) else tracks.update(rules)
+        if (!::tracks.isInitialized) {
+            tracks = TvDmTracks(rules)
+        } else {
+            val before = tracks.moving
+            tracks.update(rules)
+            if (tracks.moving < before) {
+                trace?.state("layoutOrFilter removedNow=${before - tracks.moving}")
+            }
+        }
         if (!::glyphs.isInitialized || style != glyphs.style) {
-            if (::glyphs.isInitialized && glyphs.style.scale != scale) tracks.clear()
+            if (::glyphs.isInitialized && glyphs.style.scale != scale) {
+                trace?.state("resize preserved=${tracks.moving}")
+            }
             glyphs = TvDmGlyphs(style)
         }
         request(redraw = true)
@@ -193,6 +235,7 @@ private class DmSurface(
     }
 
     fun clear() = dispatch {
+        trace?.state("clear removedNow=${tracks.moving} queued=${pending.size}")
         pending.clear()
         tracks.clear()
         request(redraw = true)
@@ -200,6 +243,7 @@ private class DmSurface(
 
     fun pause(value: Boolean) = dispatch {
         if (paused != value) {
+            trace?.state("paused=$value")
             paused = value
             tracks.freeze()
             request()
@@ -207,6 +251,7 @@ private class DmSurface(
     }
 
     fun foreground(value: Boolean) = dispatch {
+        trace?.state("foreground=$value")
         active = value
         if (::tracks.isInitialized) {
             tracks.freeze()
@@ -251,30 +296,58 @@ private class DmSurface(
         val target = checkNotNull(surface)
         // All glyphs are already rasterized at buffer resolution. A CPU
         // canvas avoids HWUI's extra RenderThread queue and GPU uploads.
+        val beforeLock = if (BuildConfig.TV_DM_TRACE) System.nanoTime() else 0L
         val direct = holder
         val buffer = try {
-            direct?.lockCanvas()
+            if (direct != null && direct.surface.isValid) direct.lockCanvas() else null
         } catch (_: Exception) {
             null
         }
         if (direct != null && buffer == null) {
+            trace?.state("canvasMiss=${misses + 1}")
+            // A transient null can occur during surface recreation. Retry on
+            // vsync without disabling direct rendering for the rest of the video.
+            if (++misses < 3) {
+                request(redraw = true)
+                return@safely
+            }
             holder = null
-            main.post { overlay.disable() }
+            trace?.state("fallback=texture")
+            main.post { overlay.unavailable(direct) }
+        } else {
+            misses = 0
         }
         val canvas = buffer ?: target.lockCanvas(null)
+        val locked = if (BuildConfig.TV_DM_TRACE) System.nanoTime() else 0L
+        val drawn: Long
         try {
             canvas.drawColor(Color.TRANSPARENT, PorterDuff.Mode.CLEAR)
+            // Clear the entire buffer first. Only clip the foreground surface,
+            // never the track clock, lane geometry or Flutter fallback texture.
+            if (buffer != null && panelFraction > 0f) {
+                canvas.clipRect(0, 0, (canvas.width * (1f - panelFraction)).toInt(), canvas.height)
+            }
             val scale = glyphs.style.scale
             val items = tracks.items
             for (i in items.indices) {
                 val item = items[i]
                 val image = item.image
-                val y = 4f * scale + item.row * rowHeight + (rowHeight - image.height) / 2
-                // Both buffers match the raster size. Integer translations let
-                // the software canvas blit without resampling every glyph.
-                canvas.drawBitmap(image, (item.x * scale).roundToInt().toFloat(),
-                    y.roundToInt().toFloat(), paint)
+                val x = (item.x * scale).roundToInt().toFloat()
+                val center = 4f * scale + (item.row + .5f) * rowHeight
+                val pixels = item.width * scale
+                if (kotlin.math.abs(pixels - image.width) < .5f) {
+                    // Keep the common path an integer blit, without resampling.
+                    val y = (center - image.height * .5f).roundToInt().toFloat()
+                    canvas.drawBitmap(image, x, y, paint)
+                } else {
+                    // Only in-flight bitmaps from the previous resolution
+                    // need scaling. They retire naturally without a mass clear.
+                    val half = image.height * .5f * pixels / image.width
+                    resized.set(x, center - half, x + pixels, center + half)
+                    canvas.drawBitmap(image, null, resized, paint)
+                }
             }
+            drawn = if (BuildConfig.TV_DM_TRACE) System.nanoTime() else 0L
         } finally {
             if (direct != null && buffer != null) {
                 direct.unlockCanvasAndPost(canvas)
@@ -283,7 +356,9 @@ private class DmSurface(
                 target.unlockCanvasAndPost(canvas)
             }
         }
-        val work = System.nanoTime() - start
+        val end = System.nanoTime()
+        trace?.frame(start, beforeLock, locked, drawn, end, buffer != null, tracks, pending.size, paused)
+        val work = end - start
         workNs += work
         if (work > 16_666_667L) over16++
         peak = maxOf(peak, tracks.items.size)
@@ -310,6 +385,7 @@ private class DmSurface(
     }
 
     private fun shutdown(error: Throwable?) {
+        trace?.state("close error=${error?.javaClass?.simpleName ?: "none"}")
         closed = true
         if (posted) choreographer.removeFrameCallback(this)
         handler.removeCallbacksAndMessages(null)
