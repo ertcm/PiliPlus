@@ -5,14 +5,16 @@
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用遥控器就能搜索、选集、播放和调整弹幕。电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。
 
-## 下载 PiliPlus TV 2.4.0
+## 下载 PiliPlus TV 完整版 2.4.1 与兼容版 2.4.0
+
+**空降助手刷新或投票超时？** 使用默认服务器直连时，在播放页选择「空降助手 → 网络线路 → 优先 IPv6，IPv4 备用」。只更改空降助手的线路，视频和直播仍遵循全局网络设置。
 
 **Android 7.0 及以上选完整版，Android 4.0–6.0.1 选兼容版。** 在电视的「设置 → 关于本机」里查看 Android 版本。按系统选一个 APK 即可。
 
 |  | 完整版 | 兼容版（Legacy） |
 | --- | --- | --- |
-| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** |
-| GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0-Legacy.apk) |
+| Gitee 国内下载 | **[下载完整版 APK（2.4.0）](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** |
+| GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.1/PiliPlus-TV-2.4.1.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/313b5925de9f253cda6b7c34b6492cb6396ab42c/PiliPlus-TV-2.4.1.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0-Legacy.apk) |
 | 适用系统 | Android 7.0 起，API 24+ | 最低 Android 4.0，API 14。推荐给 Android 4.0–6.0.1 的老电视和盒子 |
 | 处理器 | ARMv7、ARM64、x86_64 | ARMv7、ARM64、x86、x86_64 |
 | 内容与账号 | 支持登录、动态、评论、直播、番剧、收藏和离线缓存 | 游客访问热门、排行榜、搜索、详情和分 P。本机收藏、续播和搜索记录独立保存 |
@@ -41,7 +43,7 @@ https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 
 兼容版请在上表下载 `-Legacy.apk` 覆盖安装，无需配置更新地址。
 
-[2.4.0 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.0) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [SHA-256 校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/SHA256SUMS.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy-Source.zip)
+[2.4.1 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.1) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [SHA-256 校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.1/SHA256SUMS.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy-Source.zip)
 
 [反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
 
@@ -55,7 +57,7 @@ https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 
 完整版默认每天首次启动时检查更新，确认后才会下载。更新页显示进度和下载路径，允许通知后也能在通知栏查看。若系统未自动打开安装器，点击「安装（选择安装器）」。可在「系统与更新」关闭自动检查，或在「更新地址」恢复[默认更新源](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。兼容版请使用上方单独的下载链接。
 
-2.4.0 的两个 APK 均未开启弹幕文件诊断。原 2.3.4 普通版和 DM-Log 版均可覆盖升级到 2.4.0 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
+两个版本均未开启弹幕文件诊断。2.4.0 完整版及 CF 测试包可覆盖升级到 2.4.1 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
 
 <details>
 <summary>使用旧版 DM-Log 的日志反馈问题</summary>
