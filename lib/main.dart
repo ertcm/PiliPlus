@@ -136,6 +136,11 @@ void main() async {
     await FontUtils.init();
     TvLook.profile = await profile;
     SponsorBlock.tvAndroidApi = TvLook.profile.sdk;
+    SponsorBlock.setPreferV6(tvPref(SponsorBlock.preferV6Key, false));
+    SponsorBlock.tvNetwork = (
+      ipv4Only: tvActiveNetwork.ipv4,
+      proxy: tvActiveNetwork.proxy,
+    );
     TvLook.applyInterface(tvPref(TvInterfaceProfile.key, 0));
   } else {
     await _initAppPath();

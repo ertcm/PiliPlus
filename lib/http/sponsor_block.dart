@@ -1,11 +1,13 @@
 import 'dart:convert';
-import 'dart:io' show HandshakeException, HttpClient, SecurityContext;
+import 'dart:io'
+    show HandshakeException, HttpException, SecurityContext, SocketException;
 
 import 'package:PiliPlus/build_config.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/loading_state.dart';
 import 'package:PiliPlus/http/sponsor_block_api.dart';
+import 'package:PiliPlus/http/tv_community_transport.dart';
 import 'package:PiliPlus/models/common/sponsor_block/post_segment_model.dart';
 import 'package:PiliPlus/models/common/sponsor_block/segment_type.dart';
 import 'package:PiliPlus/models_new/sponsor_block/segment_item.dart';
@@ -13,7 +15,8 @@ import 'package:PiliPlus/models_new/sponsor_block/user_info.dart';
 import 'package:PiliPlus/utils/storage_pref.dart';
 import 'package:dio/dio.dart';
 import 'package:dio/io.dart';
-import 'package:flutter/services.dart' show rootBundle;
+import 'package:flutter/services.dart'
+    show MethodChannel, MissingPluginException, rootBundle;
 import 'package:flutter/foundation.dart' show kDebugMode;
 
 /// https://github.com/hanydd/BilibiliSponsorBlock/wiki/API
@@ -42,7 +45,68 @@ abstract final class SponsorBlock {
   // supplementary trust local to this one HTTPS origin on affected TVs.
   // Neither the global context nor a user-defined server is changed.
   static int tvAndroidApi = 0;
+  static ({bool ipv4Only, ({String host, int port})? proxy})? tvNetwork;
+  static Future<SecurityContext?>? _communityRoots;
   static Future<Dio>? _communityClient;
+  static Future<Dio>? _customClient;
+  // No URL, query, credentials or response body is retained.
+  static final _recent = <String, String>{};
+  static String get recentResults => _recent.values.join('\n\n');
+  static const preferV6Key = 'tv.communityPreferV6';
+  static bool preferV6 = false;
+  static bool get supportsRouteChoice =>
+      tvNetwork != null &&
+      tvNetwork?.proxy == null &&
+      blockServer == HttpString.sponsorBlockBaseUrl;
+  static void setPreferV6(bool value) {
+    if (preferV6 == value) return;
+    preferV6 = value;
+    _recent.clear();
+    _pending.clear();
+  }
+
+  static const _native = MethodChannel('piliplus.tv/community');
+  static bool _nativeRoute(String path) =>
+      tvNetwork != null &&
+      (tvNetwork?.ipv4Only == true || preferV6) &&
+      tvNetwork?.proxy == null &&
+      path.startsWith('${HttpString.sponsorBlockBaseUrl}/api/');
+
+  static Future<Map<String, dynamic>> _androidRequest(
+    String path, {
+    Map<String, dynamic>? query,
+    bool post = false,
+    Object? data,
+    bool probe = false,
+    bool ipv6 = false,
+  }) async {
+    final uri = Uri.parse(path).replace(
+      queryParameters: query?.map((k, v) => MapEntry(k, v.toString())),
+    );
+    try {
+      final result = await _native
+          .invokeMapMethod<String, dynamic>('request', {
+            'url': uri.toString(),
+            'post': post,
+            'body': data == null ? null : jsonEncode(data),
+            'probe': probe,
+            'preferV6': ipv6,
+          })
+          .timeout(const Duration(seconds: 38));
+      if (result != null) return result;
+    } on MissingPluginException {
+      return {'unsent': true, 'trace': '原生通道不可用'};
+    } catch (_) {
+      // A lost platform reply is never proof that a write was not sent.
+    }
+    return {'trace': '未收到原生请求结果'};
+  }
+
+  static Future<String> _androidProbe(String path, bool ipv6) async {
+    final result = await _androidRequest(path, probe: true, ipv6: ipv6);
+    final code = result['status'];
+    return 'Android IPv${ipv6 ? 6 : 4}${code == null ? '' : ' · HTTP $code'}\n${result['trace']}';
+  }
 
   static bool useCommunityRoots(String path, int sdk) {
     if (sdk != 24 && sdk != 25) return false;
@@ -57,7 +121,7 @@ abstract final class SponsorBlock {
         uri.path.startsWith('/api/');
   }
 
-  static Future<Dio> _configureCommunityClient() async {
+  static Future<SecurityContext?> _loadRoots() async {
     final tls = SecurityContext(withTrustedRoots: true);
     var loaded = false;
     for (final name in ['isrg-x1', 'isrg-x2']) {
@@ -71,11 +135,66 @@ abstract final class SponsorBlock {
         // A vendor may already supply this certificate. Retain system trust.
       }
     }
-    if (!loaded) return _client;
+    return loaded ? tls : null;
+  }
+
+  static Future<TvCommunityTransport> _transport(String path) async {
+    final network = tvNetwork;
+    return TvCommunityTransport(
+      ipv4Only: network?.ipv4Only ?? false,
+      proxy: path.startsWith('${HttpString.sponsorBlockBaseUrl}/api/')
+          ? network?.proxy
+          : null,
+      context: useCommunityRoots(path, tvAndroidApi)
+          ? await (_communityRoots ??= _loadRoots())
+          : null,
+    );
+  }
+
+  static Future<String> diagnose() async {
+    final path = _api(SponsorBlockApi.uptimeStatus);
+    final transport = await _transport(path);
+    final previous = _recent.values.toList();
+    final reports = await Future.wait([
+      if (_nativeRoute(path) && preferV6) _androidProbe(path, true),
+      if (_nativeRoute(path)) _androidProbe(path, false),
+      transport.diagnose(Uri.parse(path)).then((report) => 'Flutter · $report'),
+    ]);
+    return [...previous, ...reports].join('\n\n');
+  }
+
+  static Future<Dio> _configureCommunityClient(String path) async {
+    final transport = await _transport(path);
     return Dio(_client.options.copyWith(followRedirects: false))
       ..httpClientAdapter = IOHttpClientAdapter(
-        createHttpClient: () => HttpClient(context: tls),
+        createHttpClient: transport.createClient,
       );
+  }
+
+  // Dio IO reports connectionTimeout from openUrl, before writing any
+  // headers or body. Never replay a vote after sending may have begun.
+  static Future<Response> sendWithRecovery(
+    Future<Response> Function(bool retry) send, {
+    required bool vote,
+    CancelToken? cancelToken,
+  }) async {
+    try {
+      return await send(false);
+    } on DioException catch (e) {
+      if (cancelToken?.isCancelled == true ||
+          e.error is HandshakeException ||
+          e.response != null) {
+        rethrow;
+      }
+      final retryRead =
+          !vote &&
+          (e.type == DioExceptionType.receiveTimeout ||
+              e.type == DioExceptionType.connectionError ||
+              (e.type == DioExceptionType.unknown &&
+                  (e.error is SocketException || e.error is HttpException)));
+      if (!retryRead && e.type != DioExceptionType.connectionTimeout) rethrow;
+      return send(true);
+    }
   }
 
   static Future<Response> _request(
@@ -86,16 +205,114 @@ abstract final class SponsorBlock {
     CancelToken? cancelToken,
   }) async {
     try {
-      final client = useCommunityRoots(path, tvAndroidApi)
-          ? await (_communityClient ??= _configureCommunityClient())
-          : _client;
-      final res = await client.request<dynamic>(
+      final community = path.startsWith(
+        '${HttpString.sponsorBlockBaseUrl}/api/',
+      );
+      final client = tvNetwork == null
+          ? _client
+          : community
+          ? await (_communityClient ??= _configureCommunityClient(path))
+          : await (_customClient ??= _configureCommunityClient(path));
+      final vote =
+          post && path.endsWith('/${SponsorBlockApi.voteOnSponsorTime}');
+      final segments =
+          !post && path.endsWith('/${SponsorBlockApi.skipSegments}');
+      final native = _nativeRoute(path) && cancelToken == null;
+      final ipv6 = native && preferV6;
+      final name = vote ? '投票' : '获取片段';
+      Future<Response> request(bool retry) => client.request<dynamic>(
         path,
         queryParameters: queryParameters,
         data: data,
-        options: Options(method: post ? 'POST' : 'GET'),
+        options: Options(
+          method: post ? 'POST' : 'GET',
+          persistentConnection: !community && (vote || segments) ? false : null,
+          connectTimeout: retry ? const Duration(seconds: 20) : null,
+          receiveTimeout: vote || retry ? const Duration(seconds: 24) : null,
+        ),
         cancelToken: cancelToken,
       );
+      Future<Response> send(bool retry) async {
+        if (tvNetwork == null || !(segments || vote)) return request(retry);
+        final timer = Stopwatch()..start();
+        var phase = '建立连接';
+        void record(String state) {
+          if ((native && preferV6 != ipv6) ||
+              path !=
+                  _api(
+                    vote
+                        ? SponsorBlockApi.voteOnSponsorTime
+                        : SponsorBlockApi.skipSegments,
+                  )) {
+            return;
+          }
+          final line = 'Flutter · $state · ${timer.elapsedMilliseconds}ms';
+          _recent[name] = retry && _recent.containsKey(name)
+              ? '${_recent[name]}\n$line'
+              : '$name · $state · ${timer.elapsedMilliseconds}ms';
+        }
+
+        try {
+          final result = await TvCommunityTransport.observe(
+            () => request(retry),
+            (stage) => phase = stage,
+          );
+          record('HTTP ${result.statusCode}');
+          return result;
+        } on DioException catch (e) {
+          record(switch (e.type) {
+            DioExceptionType.connectionTimeout => '$phase 超时',
+            DioExceptionType.sendTimeout => '发送超时',
+            DioExceptionType.receiveTimeout => '响应超时',
+            DioExceptionType.cancel => '已取消',
+            _ => e.error is HandshakeException ? 'TLS 握手失败' : '请求失败',
+          });
+          rethrow;
+        }
+      }
+
+      final Response res;
+      if (native) {
+        final reply = await _androidRequest(
+          path,
+          query: queryParameters,
+          post: post,
+          data: data,
+          ipv6: ipv6,
+        );
+        final code = reply['status'] as int?;
+        if ((vote || segments) &&
+            ipv6 == preferV6 &&
+            path.startsWith('$blockServer/api/')) {
+          _recent[name] =
+              '$name · Android${code == null ? '' : ' HTTP $code'}\n${reply['trace']}';
+        }
+        if (code != null) {
+          res = Response<dynamic>(
+            requestOptions: RequestOptions(path: path),
+            statusCode: code,
+            data: reply['body'],
+          );
+        } else if (reply['unsent'] == true || !post) {
+          // One fallback only. Never replay a possibly delivered POST.
+          res = await send(true);
+        } else {
+          res = Response<dynamic>(
+            requestOptions: RequestOptions(path: path),
+            statusCode: -1,
+            data: {'message': '未收到服务器确认，请先核对结果，避免重复提交'},
+          );
+        }
+      } else {
+        res = vote || segments
+            ? await sendWithRecovery(send, vote: vote, cancelToken: cancelToken)
+            : await send(false);
+      }
+      if (post &&
+          res.statusCode == 200 &&
+          !path.endsWith('/${SponsorBlockApi.viewedVideoSponsorTime}')) {
+        _pending.clear();
+      }
       if (res.data case final String text) {
         final trimmed = text.trim();
         if (trimmed.startsWith('[') || trimmed.startsWith('{')) {
@@ -112,14 +329,16 @@ abstract final class SponsorBlock {
         statusCode: -1,
         requestOptions: e.requestOptions,
         data: {
-          'message': post
-              ? '连接异常，请先刷新确认操作结果'
-              : e.type == DioExceptionType.badCertificate ||
-                    e.error is HandshakeException
+          'message':
+              e.type == DioExceptionType.badCertificate ||
+                  e.error is HandshakeException
               ? '安全连接失败，请检查系统时间和服务器证书'
-              : e.type == DioExceptionType.connectionTimeout ||
-                    e.type == DioExceptionType.receiveTimeout
-              ? '空降助手服务器连接超时，请稍后重试'
+              : e.type == DioExceptionType.connectionTimeout
+              ? '空降助手连接超时，请打开「连接诊断」'
+              : post
+              ? '未收到服务器确认，请先核对结果，避免重复提交'
+              : e.type == DioExceptionType.receiveTimeout
+              ? '空降助手响应超时，请稍后重试'
               : '无法连接空降助手服务器',
         },
       );
@@ -144,11 +363,36 @@ abstract final class SponsorBlock {
 
   static String _api(String url) => '$blockServer/api/$url';
 
+  // Only coalesce concurrent, uncancellable reads of the same part.
+  // A later manual refresh must always reach the server.
+  static final _pending =
+      <
+        (String, String, int, bool),
+        Future<LoadingState<List<SegmentItemModel>>>
+      >{};
   static Future<LoadingState<List<SegmentItemModel>>> getSkipSegments({
     required String bvid,
     required int cid,
     CancelToken? cancelToken,
-  }) async {
+  }) {
+    if (cancelToken != null || tvNetwork == null) {
+      return _fetchSegments(bvid, cid, cancelToken);
+    }
+    final key = (blockServer, bvid, cid, preferV6);
+    return _pending.putIfAbsent(key, () {
+      late final Future<LoadingState<List<SegmentItemModel>>> request;
+      request = _fetchSegments(bvid, cid, null).whenComplete(() {
+        if (identical(_pending[key], request)) _pending.remove(key);
+      });
+      return request;
+    });
+  }
+
+  static Future<LoadingState<List<SegmentItemModel>>> _fetchSegments(
+    String bvid,
+    int cid,
+    CancelToken? cancelToken,
+  ) async {
     final res = await _request(
       _api(SponsorBlockApi.skipSegments),
       cancelToken: cancelToken,

@@ -18,9 +18,11 @@ void main() {
   late HttpServer server;
   late int status;
   late Object reply;
+  var dropFirst = false;
   final calls = <({String method, Uri uri, Object? body, String? cookie})>[];
 
   setUpAll(() async {
+    SponsorBlock.tvNetwork = (ipv4Only: false, proxy: null);
     scratch = await Directory.systemTemp.createTemp('tv-community-');
     appSupportDirPath = tmpDirPath = scratch.path;
     downloadPath = defDownloadPath;
@@ -40,6 +42,10 @@ void main() {
         body: raw.isEmpty ? null : jsonDecode(raw),
         cookie: r.headers.value('cookie'),
       ));
+      if (dropFirst && calls.length == 1) {
+        (await r.response.detachSocket(writeHeaders: false)).destroy();
+        return;
+      }
       r.response.statusCode = status;
       if (status == 307) {
         r.response.headers.set('location', '$origin/unexpected');
@@ -50,10 +56,12 @@ void main() {
   });
   setUp(() {
     calls.clear();
+    dropFirst = false;
     status = 200;
     reply = [];
   });
   tearDownAll(() async {
+    SponsorBlock.tvNetwork = null;
     await server.close(force: true);
     await Hive.close();
     await scratch.delete(recursive: true);
@@ -270,6 +278,22 @@ void main() {
       });
     },
   );
+  test('lost response retries a segment read on a new connection', () async {
+    dropFirst = true;
+    reply = [row];
+    final result = await SponsorBlock.getSkipSegments(bvid: bv, cid: cid);
+    expect(result.data.single.uuid, 'alpha');
+    expect(calls.map((c) => c.method), ['GET', 'GET']);
+    expect(calls.first.uri, calls.last.uri);
+  });
+
+  test('lost acknowledgement never resends a vote', () async {
+    dropFirst = true;
+    final result = await SponsorBlock.voteOnSponsorTime(uuid: 'v1', type: 1);
+    expect(result.isSuccess, isFalse);
+    expect(calls.single.method, 'POST');
+  });
+
   test('a vote uses only the separate community id', () async {
     reply = 'OK';
     expect(
@@ -284,4 +308,23 @@ void main() {
     expect(calls.single.cookie, isNull);
     expect(calls.single.method, 'POST');
   });
+
+  test(
+    'diagnosis reports recent results without replay or identifiers',
+    () async {
+      reply = [row];
+      await SponsorBlock.getSkipSegments(bvid: bv, cid: cid);
+      await SponsorBlock.voteOnSponsorTime(uuid: 'private-vote', type: 1);
+      final text = await SponsorBlock.diagnose();
+      expect(text, contains('获取片段 · HTTP 200'));
+      expect(text, contains('投票 · HTTP 200'));
+      expect(text, contains('IPv4   HTTP 200'));
+      expect(text, isNot(contains('private-vote')));
+      expect(text, isNot(contains('local-test')));
+      expect(text, isNot(contains(bv)));
+      expect(calls.map((e) => e.method), ['GET', 'POST', 'GET']);
+      expect(calls.last.uri.path, '/api/status/uptime');
+      expect(calls.last.uri.query, isEmpty);
+    },
+  );
 }

@@ -96,6 +96,7 @@ Map<String, Object> tvLayoutData(Map source) {
     'tv.apiApp',
     'tv.full',
     'tv.ipv4',
+    'tv.communityPreferV6',
     'tv.failover',
     'tv.smartCdn',
     'tv.audioFallback',

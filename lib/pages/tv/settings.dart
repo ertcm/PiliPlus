@@ -774,6 +774,14 @@ extension _Settings on _TvHomeState {
             if (mounted) _refreshOptions();
           },
         ),
+        if (canChooseBlockRoute)
+          (
+            label: '空降助手网络线路',
+            value: blockRouteLabel,
+            action: () async {
+              if (await chooseBlockRoute(context) && mounted) _refreshOptions();
+            },
+          ),
         (
           label: '用户 ID',
           value: '修改或随机生成',
@@ -968,6 +976,8 @@ extension _Settings on _TvHomeState {
     '发评反诈' => '发送后约 8 秒检查评论是否可见。也可以在「评论记录」里选择「检查评论」。',
     '记录评论' => '在本机记录新发表的评论。更改后立即生效。关闭会隐藏已有记录，重新开启后可以查看。',
     '服务器地址' => Pref.blockServer,
+    '空降助手网络线路' =>
+      '默认跟随网络设置。选择优先 IPv6 后，仅空降助手可同时尝试 IPv6 和 IPv4，不改变视频、直播及其他接口的网络设置。立即生效。',
     '跳过次数统计跟踪' => '开启后会向所选服务器报告片段跳过次数。',
     '您的信息' => '按空降助手用户 ID 统计贡献，与哔哩哔哩账号独立。',
     '最短片段时长' => '忽略短于此时长的片段。',

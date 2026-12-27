@@ -1,6 +1,7 @@
 import 'package:PiliPlus/http/constants.dart';
 import 'package:PiliPlus/http/sponsor_block.dart';
 import 'package:PiliPlus/pages/tv/local_network.dart';
+import 'package:PiliPlus/pages/tv/comment_editor.dart' show TvCommentReader;
 import 'package:PiliPlus/pages/tv/segment_logic.dart';
 import 'package:PiliPlus/pages/tv/text_input.dart';
 import 'package:PiliPlus/pages/tv/widgets.dart';
@@ -115,13 +116,77 @@ Future<void> showBlockStats(BuildContext context) async {
   );
 }
 
+bool get canChooseBlockRoute => SponsorBlock.supportsRouteChoice;
+
+String get blockRouteLabel => SponsorBlock.preferV6
+    ? '优先 IPv6 · IPv4 备用'
+    : SponsorBlock.tvNetwork?.ipv4Only == true
+    ? '跟随设置 · 仅 IPv4'
+    : '跟随设置 · 自动';
+
+Future<bool> chooseBlockRoute(BuildContext context) async {
+  if (!canChooseBlockRoute) return false;
+  final selected = await chooseTv(
+    context,
+    '仅更改空降助手的网络线路',
+    [
+      SponsorBlock.tvNetwork?.ipv4Only == true
+          ? '跟随网络设置（仅 IPv4）'
+          : '跟随网络设置（自动）',
+      '优先 IPv6，IPv4 备用（不影响视频播放）',
+    ],
+    initial: SponsorBlock.preferV6 ? 1 : 0,
+  );
+  if (selected == null || !context.mounted || !canChooseBlockRoute) {
+    return false;
+  }
+  final value = selected == 1;
+  if (value == SponsorBlock.preferV6) return false;
+  await GStorage.setting.put(SponsorBlock.preferV6Key, value);
+  SponsorBlock.setPreferV6(value);
+  SmartDialog.showToast('空降助手 · $blockRouteLabel');
+  return true;
+}
+
+Future<void> showBlockDiagnostics(BuildContext context) async {
+  final host = Uri.tryParse(Pref.blockServer)?.host;
+  if (host == null ||
+      !await tvAllowLocalEndpoint(context, host) ||
+      !context.mounted) {
+    return;
+  }
+  final recent = SponsorBlock.recentResults;
+  final report = SponsorBlock.diagnose();
+  await showDialog<int>(
+    context: context,
+    builder: (_) => FutureBuilder<String>(
+      future: report,
+      builder: (_, snapshot) => TvCommentReader(
+        title: '空降助手 · 连接诊断 · 2.4.1',
+        content: snapshot.hasError
+            ? '无法检测，请检查服务器地址'
+            : snapshot.data ??
+                  [
+                    if (recent.isNotEmpty) recent,
+                    '正在检查域名解析、网络连接、安全握手和服务器响应…\n\n最多约 40 秒，可按返回键退出。',
+                  ].join('\n\n'),
+        note:
+            '${canChooseBlockRoute ? '$blockRouteLabel\n' : ''}仅查询服务状态，不提交投票或用户 ID',
+        actions: const ['返回'],
+      ),
+    ),
+  );
+}
+
 Future<void> editBlockServer(BuildContext context) async {
   final i = await chooseTv(context, '服务器地址', [
     '服务器状态',
     '服务器地址',
     '重置 · ${HttpString.sponsorBlockBaseUrl}',
+    '连接诊断',
   ]);
   if (i == null || !context.mounted) return;
+  if (i == 3) return showBlockDiagnostics(context);
   if (i == 0) {
     final host = Uri.tryParse(Pref.blockServer)?.host;
     if (host != null &&

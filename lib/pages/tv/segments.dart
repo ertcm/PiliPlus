@@ -216,7 +216,12 @@ class _TvSegmentsState extends State<TvSegments> {
       if (key == TvKey.back || key == TvKey.ok) cancelPreview = true;
       return;
     }
-    if (busy) return;
+    if (busy) {
+      if (key == TvKey.back && source.loadingSegments && edit == null) {
+        Navigator.pop(context);
+      }
+      return;
+    }
     if (!same) {
       Navigator.pop(context);
       return;
@@ -434,7 +439,8 @@ class _TvSegmentsState extends State<TvSegments> {
       SmartDialog.showToast(
         source.segmentError ?? '已获取 ${source.activeSegments.length} 个片段',
       );
-      _select(0);
+      final refreshRow = _rows.indexWhere((row) => row.icon == Icons.refresh);
+      if (refreshRow >= 0) _select(refreshRow);
     }
   });
 
@@ -534,7 +540,7 @@ class _TvSegmentsState extends State<TvSegments> {
             ? 1
             : 0,
       );
-      SmartDialog.showToast(res.isSuccess ? '投票已提交' : '操作未确认 · $res');
+      if (same) SmartDialog.showToast(res.isSuccess ? '投票已提交' : '操作未确认 · $res');
     });
   }
 
@@ -633,6 +639,16 @@ class _TvSegmentsState extends State<TvSegments> {
               : source.segmentError ??
                     (items.isEmpty ? '暂无标记' : '${items.length} 个标记'),
           _refresh,
+        ),
+        if (canChooseBlockRoute)
+          _line(Icons.alt_route, '网络线路', blockRouteLabel, () async {
+            if (await chooseBlockRoute(context) && same) await _refresh();
+          }),
+        _line(
+          Icons.network_check,
+          '连接诊断',
+          '2.4.1 · ${Uri.parse(Pref.blockServer).host}',
+          () => showBlockDiagnostics(context),
         ),
       ],
       for (final s in items)

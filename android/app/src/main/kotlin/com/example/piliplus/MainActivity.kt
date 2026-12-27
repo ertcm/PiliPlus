@@ -5,6 +5,9 @@ import android.os.Build
 import android.os.Bundle
 import android.view.WindowManager.LayoutParams
 import com.ryanheise.audioservice.AudioServiceActivity
+import io.flutter.plugin.common.BinaryMessenger
+import io.flutter.plugin.common.MethodChannel
+import io.flutter.plugin.common.StandardMethodCodec
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : AudioServiceActivity() {
@@ -18,6 +21,8 @@ class MainActivity : AudioServiceActivity() {
     private var updateChannel: io.flutter.plugin.common.MethodChannel? = null
     private var tvMedia: TvMedia? = null
     private var tvDanmaku: TvDanmaku? = null
+    private var communityChannel: MethodChannel? = null
+    private var community: TvCommunityHttp? = null
 
     override fun onPause() {
         tvDanmaku?.foreground(false)
@@ -32,6 +37,10 @@ class MainActivity : AudioServiceActivity() {
     private var lifecycleChannel: io.flutter.plugin.common.MethodChannel? = null
 
     override fun cleanUpFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
+        communityChannel?.setMethodCallHandler(null)
+        communityChannel = null
+        community?.close()
+        community = null
         tvDevice?.close()
         tvDevice = null
         updateChannel = null
@@ -45,6 +54,28 @@ class MainActivity : AudioServiceActivity() {
 
     override fun configureFlutterEngine(flutterEngine: io.flutter.embedding.engine.FlutterEngine) {
         super.configureFlutterEngine(flutterEngine)
+        val messenger = flutterEngine.dartExecutor.binaryMessenger
+        val api = TvCommunityHttp()
+        community = api
+        communityChannel = MethodChannel(messenger, "piliplus.tv/community",
+            StandardMethodCodec.INSTANCE, messenger.makeBackgroundTaskQueue(
+                BinaryMessenger.TaskQueueOptions().setIsSerial(false))).also { channel ->
+            channel.setMethodCallHandler { call, result ->
+                if (call.method != "request") return@setMethodCallHandler result.notImplemented()
+                try {
+                    result.success(api.execute(
+                        call.argument<String>("url").orEmpty(),
+                        call.argument<Boolean>("post") == true,
+                        call.argument<String>("body"),
+                        BuildConfig.VERSION_NAME,
+                        call.argument<Boolean>("probe") == true,
+                        call.argument<Boolean>("preferV6") == true))
+                } catch (_: Exception) {
+                    // No URL, credentials or exception string in platform logs.
+                    result.error("community", "请求未确认", null)
+                }
+            }
+        }
         tvMedia = TvMedia(applicationContext, flutterEngine)
         tvDanmaku = TvDanmaku(this, flutterEngine)
         lifecycleChannel = io.flutter.plugin.common.MethodChannel(
