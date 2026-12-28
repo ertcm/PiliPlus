@@ -18,8 +18,11 @@ final class Inbox {
 
     static final class Item {
         final long uid;
-        final String label,body;
-        String photo;
+        final String label;
+        String body;
+        String photo,recallKey,lastKey;
+        boolean pinned;
+        long ack;
         Item(long uid,String label,String body) { this.uid=uid; this.label=label; this.body=body; }
     }
 
@@ -90,7 +93,12 @@ final class Inbox {
                 String name=row.optString("name","").trim();
                 String label=(number(row,"top_ts")>0?"[置顶] ":"")+(unread>0?"["+unread+" 未读] ":"")+
                         (name.isEmpty()?"UID "+uid:name+" · "+uid);
-                items.add(new Item(uid,label,text(row.optJSONObject("last_msg"))));
+                Item conversation=new Item(uid,label,text(row.optJSONObject("last_msg")));
+                JSONObject last=row.optJSONObject("last_msg");
+                conversation.lastKey=last==null?"":last.optString("msg_key");
+                conversation.pinned=number(row,"top_ts")>0;
+                conversation.ack=unread>0?number(row,"max_seqno"):0;
+                items.add(conversation);
             } else {
                 long receiver=number(row,"receiver_id");
                 if(!((uid==peer && receiver==login.uid) || (uid==login.uid && receiver==peer))
@@ -102,6 +110,9 @@ final class Inbox {
                 boolean removed=withdrawn.contains(row.optString("msg_key"));
                 Item item=new Item(uid,(uid==login.uid?"我":"对方")+"    "+date,removed?"[消息已撤回]":text(row));
                 if(!removed) item.photo=photo(row);
+                String keyValue=row.optString("msg_key");
+                if(!removed && uid==login.uid && !hidden(row) && keyValue.matches("[1-9][0-9]{0,19}"))
+                    item.recallKey=keyValue;
                 items.add(item);
             }
         }
@@ -110,7 +121,8 @@ final class Inbox {
 
     static Request.Builder base(Account.Login login,String path) throws IOException {
         if(login==null || login.uid<=0) throw new Transport.Failure("请先扫码登录");
-        if(!path.equals(SESSIONS) && !path.equals(MESSAGES) &&
+        if(!path.equals(SESSIONS) && !path.equals(MESSAGES) && !path.equals("web_im/v1/web_im/send_msg") &&
+                !path.matches("session_svr/v1/session_svr/(set_top|remove_session|update_ack)") &&
                 !path.matches("link_setting/v1/link_setting/(get_msg_dnd|get_session_ss|set_msg_dnd|set_push_ss)"))
             throw new IOException();
         if(!login.session.matches(HttpUrl.get(ROOT+path))) throw new Transport.Failure("当前登录不支持私信");
@@ -173,5 +185,76 @@ final class Inbox {
         String raw=data.optString(push?"push_setting":"setting");
         if(!raw.equals("0") && !raw.equals("1")) throw new Transport.Failure("未取得聊天设置");
         return (int)value;
+    }
+
+    static void redact(Item conversation,Set<String> withdrawn) {
+        if(withdrawn.isEmpty()) return;
+        if(conversation.lastKey==null || conversation.lastKey.isEmpty()) conversation.body="[请刷新查看摘要]";
+        else if(withdrawn.contains(conversation.lastKey)) conversation.body="[消息已撤回]";
+    }
+
+    enum Action {
+        PIN("置顶私信","set_top"), UNPIN("取消置顶","set_top"),
+        REMOVE("删除会话","remove_session"), READ("标为已读","update_ack"), RECALL("撤回私信","send_msg");
+        final String label,path;
+        Action(String label,String method) {
+            this.label=label;
+            path=method.equals("send_msg")?"web_im/v1/web_im/send_msg":"session_svr/v1/session_svr/"+method;
+        }
+    }
+
+    List<Action> actions(Item item) {
+        List<Action> result=new ArrayList<>();
+        if(owner==null || !owner.writable() || item==null || !items.contains(item)) return result;
+        if(peer==0 && item.uid!=owner.uid && item.uid>0) {
+            result.add(item.pinned?Action.UNPIN:Action.PIN);
+            if(item.ack>0) result.add(Action.READ);
+            result.add(Action.REMOVE);
+        } else if(peer>0 && peer!=owner.uid && item.uid==owner.uid && item.recallKey!=null) {
+            result.add(Action.RECALL);
+        }
+        return result;
+    }
+
+    Map<String,String> fields(Item item,Action action) throws IOException {
+        if(!actions(item).contains(action)) throw new Transport.Failure("当前消息不支持该操作");
+        Map<String,String> fields=new TreeMap<>();
+        fields.put("build","0"); fields.put("mobi_app","web");
+        fields.put("csrf",owner.csrf); fields.put("csrf_token",owner.csrf);
+        if(action==Action.RECALL) {
+            fields.put("msg[sender_uid]",Long.toString(owner.uid));
+            fields.put("msg[receiver_id]",Long.toString(peer));
+            fields.put("msg[receiver_type]","1");
+            fields.put("msg[msg_type]","5");
+            fields.put("msg[msg_status]","0");
+            fields.put("msg[timestamp]",Long.toString(System.currentTimeMillis()/1000));
+            fields.put("msg[dev_id]",UUID.randomUUID().toString().toUpperCase(Locale.US));
+            fields.put("msg[new_face_version]","1");
+            fields.put("msg[content]",item.recallKey);
+            fields.put("from_firework","0");
+        } else {
+            fields.put("talker_id",Long.toString(item.uid));
+            fields.put("session_type","1");
+            if(action==Action.READ) fields.put("ack_seqno",Long.toString(item.ack));
+            if(action==Action.PIN || action==Action.UNPIN) fields.put("op_type",action==Action.PIN?"0":"1");
+        }
+        return fields;
+    }
+
+    Request mutation(Catalog c,Item item,Action action) throws Exception {
+        Map<String,String> params=fields(item,action);
+        Request.Builder request=base(owner,action.path);
+        if(action==Action.RECALL) {
+            Map<String,String> query=new TreeMap<>();
+            query.put("w_sender_uid",Long.toString(owner.uid));
+            query.put("w_receiver_id",Long.toString(peer));
+            query.put("w_dev_id",params.get("msg[dev_id]"));
+            request.url(ROOT+action.path+"?"+c.signedQuery(query));
+            FormBody.Builder body=new FormBody.Builder();
+            for(Map.Entry<String,String> field:params.entrySet()) body.add(field.getKey(),field.getValue());
+            return request.post(body.build()).build();
+        }
+        return request.post(RequestBody.create(MediaType.parse("application/x-www-form-urlencoded"),
+                c.signedQuery(params))).build();
     }
 }

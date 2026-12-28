@@ -42,14 +42,14 @@ final class InboxPanel {
     private void request(boolean write,Work work,Runnable back) {
         if(!valid()) return;
         Catalog c=task=new Catalog();
-        Runnable stop=()->{ cancel(); if(write) tv.note("请重新核对设置状态"); back.run(); };
+        Runnable stop=()->{ cancel(); if(write) tv.note("操作结果未确认，请刷新核对"); back.run(); };
         Dialog busy=tv.menu("私信",write?"正在保存…":"正在读取…",new String[]{"返回"},0,i->stop.run(),stop);
         workers.execute(()->{
             Runnable action;
             try { action=work.run(c); }
             catch(Exception | OutOfMemoryError failure) {
                 String reason=failure instanceof Transport.Failure?failure.getMessage():"私信暂时无法加载";
-                action=()->tv.menu("私信",write?"保存结果未确认，请重新查看设置":reason,
+                action=()->tv.menu("私信",write?"操作结果未确认，请刷新核对":reason,
                     new String[]{"返回"},0,i->back.run(),back);
             }
             Runnable done=action;
@@ -87,8 +87,8 @@ final class InboxPanel {
         int refresh=labels.size();
         labels.add("刷新");
         if(!list) labels.add("聊天设置");
-        secure(tv.menu(list?"私信":"私信 · UID "+page.peer,
-                page.items.isEmpty()?"本页暂无可显示的私信":"确定查看    返回上页    不主动发送已读回执",
+        Tv.MenuDialog panel=tv.menu(list?"私信":"私信 · UID "+page.peer,
+                page.items.isEmpty()?"本页暂无可显示的私信":"确定查看    长按管理    不主动发送已读回执",
                 labels.toArray(new String[0]),focus,i->{
                     if(!valid()) return;
                     Runnable here=()->show(page,i,back);
@@ -97,14 +97,51 @@ final class InboxPanel {
                     else if(i==more) load(page.peer,page.next,returnPage(page.peer,page.before,back));
                     else {
                         Inbox.Item item=page.items.get(i);
-                        if(list) { withdrawn=Collections.synchronizedSet(new HashSet<String>()); load(item.uid,0,here); }
+                        if(list) {
+                            Set<String> keys=Collections.synchronizedSet(new HashSet<String>());
+                            withdrawn=keys;
+                            load(item.uid,0,()->{
+                                Inbox.redact(item,keys);
+                                here.run();
+                            });
+                        }
                         else if(item.photo!=null) {
                             here.run();
                             tv.privatePhoto(item.photo);
                         }
                         else secure(tv.reader(item.label,item.body,null,null,here));
                     }
-                },back));
+                },back);
+        secure(panel);
+        panel.list.setOnItemLongClickListener((parent,view,index,id)->{
+            if(index<0 || index>=page.items.size() || !valid() || !panel.isShowing()) return false;
+            Inbox.Item item=page.items.get(index);
+            List<Inbox.Action> actions=page.actions(item);
+            if(actions.isEmpty()) { tv.note("当前消息没有可用操作"); return true; }
+            panel.dismiss();
+            Runnable here=()->show(page,index,back);
+            String[] options=new String[actions.size()];
+            for(int k=0;k<options.length;k++) options[k]=actions.get(k).label;
+            long peer=list?item.uid:page.peer;
+            secure(tv.menu("管理私信","UID "+peer,options,0,k->{
+                Inbox.Action action=actions.get(k);
+                String subtitle="UID "+peer;
+                if(action==Inbox.Action.REMOVE) subtitle+="    删除该会话后无法撤销";
+                if(action==Inbox.Action.RECALL) subtitle+="    "+item.label+"    "+item.body;
+                secure(tv.menu(action.label,subtitle,new String[]{"取消","确认"+action.label},0,confirm->{
+                    if(confirm==0) { here.run(); return; }
+                    request(true,c->{
+                        Inbox.call(c,owner,page.mutation(c,item,action));
+                        return ()->{
+                            if(action==Inbox.Action.RECALL) withdrawn.add(item.recallKey);
+                            tv.note(action.label+"已提交");
+                            load(page.peer,page.before,back);
+                        };
+                    },here);
+                },here));
+            },here));
+            return true;
+        });
     }
 
     private void settings(long peer,Runnable back) {

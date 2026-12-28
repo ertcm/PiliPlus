@@ -76,4 +76,65 @@ public class InboxTest {
         assertThrows(IOException.class,()->Inbox.state(data,true,777));
         assertEquals(0,Inbox.state(data,false,777));
     }
+
+    @org.junit.Test public void sessionActions() throws Exception {
+        org.json.JSONObject row=new org.json.JSONObject().put("talker_id",777).put("session_type",1)
+            .put("unread_count",2).put("max_seqno","1234567890123456");
+        org.json.JSONObject data=new org.json.JSONObject().put("session_list",new org.json.JSONArray().put(row));
+        Inbox page=new Inbox(login(),0,0,data);
+        Inbox.Item item=page.items.get(0);
+        assertEquals("0",page.fields(item,Inbox.Action.PIN).get("op_type"));
+        assertEquals("1234567890123456",page.fields(item,Inbox.Action.READ).get("ack_seqno"));
+        assertEquals("777",page.fields(item,Inbox.Action.REMOVE).get("talker_id"));
+        assertFalse(page.fields(item,Inbox.Action.REMOVE).containsKey("op_type"));
+        assertThrows(IOException.class,()->page.fields(item,Inbox.Action.UNPIN));
+        row.put("top_ts","1234567890123456").put("unread_count",0);
+        Inbox pinned=new Inbox(login(),0,0,data);
+        assertEquals("1",pinned.fields(pinned.items.get(0),Inbox.Action.UNPIN).get("op_type"));
+        assertFalse(pinned.actions(pinned.items.get(0)).contains(Inbox.Action.READ));
+        assertThrows(IOException.class,()->pinned.fields(item,Inbox.Action.REMOVE));
+    }
+
+    @org.junit.Test public void recallOnlyMine() throws Exception {
+        org.json.JSONArray rows=new org.json.JSONArray();
+        for(int i=0;i<4;i++) rows.put(new org.json.JSONObject().put("msg_seqno",20-i)
+            .put("msg_key",i==3?"invalid":"9223372036854775810").put("msg_status",i==2?1:0)
+            .put("sender_uid",i==1?777:12345).put("receiver_id",i==1?12345:777).put("msg_type",1));
+        Inbox page=new Inbox(login(),777,0,new org.json.JSONObject().put("messages",rows));
+        java.util.Map<String,String> values=page.fields(page.items.get(0),Inbox.Action.RECALL);
+        assertEquals("9223372036854775810",values.get("msg[content]"));
+        assertEquals("5",values.get("msg[msg_type]"));
+        assertEquals("777",values.get("msg[receiver_id]"));
+        assertEquals("12345",values.get("msg[sender_uid]"));
+        for(int i=1;i<4;i++) assertTrue(page.actions(page.items.get(i)).isEmpty());
+        assertThrows(IOException.class,()->page.fields(page.items.get(0),Inbox.Action.REMOVE));
+    }
+
+    @org.junit.Test public void redactLastOnly() {
+        Inbox.Item item=new Inbox.Item(777,"对方","摘要");
+        item.lastKey="101";
+        Inbox.redact(item,java.util.Collections.singleton("100"));
+        assertEquals("摘要",item.body);
+        Inbox.redact(item,java.util.Collections.singleton("101"));
+        assertEquals("[消息已撤回]",item.body);
+    }
+
+    @org.junit.Test public void signedMutation() throws Exception {
+        Catalog catalog=new Catalog();
+        java.lang.reflect.Field key=Catalog.class.getDeclaredField("requestKey");
+        key.setAccessible(true);
+        key.set(catalog,"abcdefghijklmnopqrstuvwxyz123456");
+        org.json.JSONObject row=new org.json.JSONObject().put("talker_id",777).put("session_type",1);
+        Inbox page=new Inbox(login(),0,0,new org.json.JSONObject().put("session_list",new org.json.JSONArray().put(row)));
+        Request req=page.mutation(catalog,page.items.get(0),Inbox.Action.REMOVE);
+        assertEquals("POST",req.method());
+        assertEquals("/session_svr/v1/session_svr/remove_session",req.url().encodedPath());
+        assertNull(req.url().query());
+        okio.Buffer buffer=new okio.Buffer();
+        req.body().writeTo(buffer);
+        String form=buffer.readUtf8();
+        assertTrue(form.contains("talker_id=777"));
+        assertTrue(form.contains("w_rid="));
+        assertTrue(form.contains("csrf="+page.owner.csrf));
+    }
 }
