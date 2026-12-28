@@ -2956,9 +2956,14 @@ public final class HomeActivity extends Activity {
     private final SettingsTabs settingsTabs=new SettingsTabs();
 
     private InboxPanel inbox;
+    private ProfileEditor profile;
 
     private void manageAccount(Runnable back) {
-        account.open(back,()->avatar.pick(back),()->{
+        account.open(back,()->{
+            if(profile!=null) profile.close();
+            profile=new ProfileEditor(this,tv,workers,avatar,Account.currentLogin(),()->manageAccount(back));
+            profile.open();
+        },()->{
             if(inbox!=null) inbox.close();
             inbox=new InboxPanel(this,tv,workers,Account.currentLogin());
             inbox.load(0,0,()->{ inbox.close(); inbox=null; manageAccount(back); });
@@ -3471,6 +3476,7 @@ public final class HomeActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed = true;
         if(avatar!=null) avatar.close();
+        if(profile!=null) profile.close();
         if(inbox!=null) inbox.close();
         stopVisibilityChecks();
         if(subscription!=null) subscription.close();

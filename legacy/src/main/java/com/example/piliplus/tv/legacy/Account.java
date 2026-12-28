@@ -203,7 +203,7 @@ final class Account {
             int logout=options.length-1;
             if(avatar!=null) {
                 options=java.util.Arrays.copyOf(options,options.length+2);
-                options[logout]="编辑资料 · 修改头像";
+                options[logout]="编辑资料";
                 options[logout+1]="私信";
                 options[logout+2]="退出本机登录";
             }

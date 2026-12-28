@@ -20,7 +20,8 @@ final class TvLogin {
         for(Map.Entry<String,String> entry:fields.entrySet()) {
             if(query.length()>0) query.append('&');
             query.append(entry.getKey()).append('=').append(URLEncoder.encode(entry.getValue(),"UTF-8")
-                .replace("*","%2A").replace("%7E","~"));
+                .replace("+","%20").replace("%7E","~").replace("%21","!").replace("%27","'")
+                .replace("%28","(").replace("%29",")"));
         }
         byte[] digest=MessageDigest.getInstance("MD5").digest((query.toString()+"b5475a8825547a4fc26c7d518eaaa02e").getBytes("UTF-8"));
         query.append("&sign=");
