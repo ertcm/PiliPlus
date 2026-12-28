@@ -107,6 +107,8 @@ void main() {
 
   test('expanded control bar preserves saved IDs and shortcuts', () {
     expect(tvControlOrder(null).last, 10);
+    expect(tvControlOrder(null).take(4), [0, 12, 13, 1]);
+    expect(tvControlOrder([13, 0, 12, 10]), [13, 0, 12, 10]);
     expect(tvControlOrder(null), contains(11));
     expect(tvControlOrder([4, 10, 0]), [4, 10, 0]);
     expect(tvControlOrder([11, 2]), [11, 2, 0, 10]);

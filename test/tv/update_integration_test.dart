@@ -52,6 +52,7 @@ void main() {
 
   for (final state in [
     'verified',
+    'public',
     'wrong digest',
     'wrong code',
     'invalid package',
@@ -71,6 +72,7 @@ void main() {
               'sha256': state == 'wrong digest' ? 'b' * 64 : release.sha,
               'code': state == 'wrong code' ? 17 : 16,
               'version': release.name,
+              if (state == 'public') 'path': '/sdcard/Download/PiliPlus-TV.apk',
             };
           case 'updateState':
             return <String, dynamic>{};
@@ -97,9 +99,12 @@ void main() {
       expect(calls, contains('checkPackage'));
       expect(calls, isNot(contains('updateStart')));
       expect(calls, isNot(contains('installPackage')));
-      if (state == 'verified') {
+      if (state == 'verified' || state == 'public') {
         expect(find.text('安装（选择安装器）'), findsOneWidget);
-        expect(find.textContaining('tv-updates/next.apk'), findsOneWidget);
+        final path = state == 'public'
+            ? '/sdcard/Download/PiliPlus-TV.apk'
+            : 'tv-updates/next.apk';
+        expect(find.textContaining(path), findsOneWidget);
         await tester.sendKeyEvent(LogicalKeyboardKey.enter);
         await tester.pumpAndSettle();
         expect(calls, contains('installPackage'));

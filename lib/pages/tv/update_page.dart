@@ -292,7 +292,12 @@ class _TvUpdatePageState extends State<TvUpdatePage> {
                     ],
                   ],
                   if (apk case final file?) ...[
-                    const Text('安装包路径（应用缓存）', style: TextStyle(color: soft)),
+                    Text(
+                      file.path.contains('/Download/')
+                          ? '安装包已保存，可从文件管理器打开'
+                          : '安装包在应用缓存，可从「检查更新」导出至 Download',
+                      style: TextStyle(color: soft),
+                    ),
                     const SizedBox(height: 8),
                     Text(file.path, style: const TextStyle(height: 1.45)),
                   ],

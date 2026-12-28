@@ -636,12 +636,43 @@ class TvPlayerState extends State<TvPlayer> {
     _show(control: selected);
   }
 
+  bool get _hasEpisodeControls {
+    final ctr = intro;
+    if (streaming || ctr == null) return false;
+    if (queue != null) return true;
+    if (ctr is LocalIntroController) return ctr.list.length > 1;
+    if (ctr is PgcIntroController) {
+      return ctr.pgcItem.episodeGroups.any((g) => g.items.length > 1);
+    }
+    if (_hasStory) return false;
+    final detail = ctr.videoDetail.value;
+    return detail.hasParts ||
+        (detail.ugcSeason?.sections
+                    ?.expand((s) => s.episodes ?? const <BaseEpisodeItem>[])
+                    .take(2)
+                    .length ??
+                0) >
+            1;
+  }
+
   Map<int, _Action> get _buttons => {
     0: (
       title: playing ? '暂停' : '播放',
       icon: playing ? Icons.pause_rounded : Icons.play_arrow_rounded,
       run: _play,
     ),
+    if (_hasEpisodeControls) ...{
+      12: (
+        title: '上一集',
+        icon: Icons.skip_previous_rounded,
+        run: () => _switchEpisode(false),
+      ),
+      13: (
+        title: '下一集',
+        icon: Icons.skip_next_rounded,
+        run: () => _switchEpisode(true),
+      ),
+    },
     if (!streaming)
       1: (
         title: queue == null ? '选集' : '播放列表',

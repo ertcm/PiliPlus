@@ -11,10 +11,12 @@ import io.flutter.plugin.common.StandardMethodCodec
 
 @androidx.annotation.OptIn(androidx.media3.common.util.UnstableApi::class)
 class MainActivity : AudioServiceActivity() {
-    // This firmware crashed in libgui BLASTBufferQueue on rapid re-entry.
-    // Keep Flutter off a second SurfaceView on the affected platform only.
+    // Keep the video on a direct texture. On PLZ110, compositing Flutter
+    // through another TextureView hit HWUI ClipStack during replay/seek.
+    // Use one Flutter surface there and keep the older BLAST workaround
+    // for the other affected devices.
     override fun getRenderMode(): io.flutter.embedding.android.RenderMode =
-        if (tvTextureWorkaround) io.flutter.embedding.android.RenderMode.texture
+        if (tvTextureWorkaround && Build.MODEL != "PLZ110") io.flutter.embedding.android.RenderMode.texture
         else super.getRenderMode()
 
     private var tvDevice: TvDevice? = null

@@ -97,6 +97,8 @@ const tvButtons = [
   '醒目留言',
   '更多设置',
   '视频详情页',
+  '上一集',
+  '下一集',
 ];
 const tvShortcuts = [
   '默认',

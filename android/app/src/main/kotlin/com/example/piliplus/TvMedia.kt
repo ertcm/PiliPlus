@@ -145,8 +145,11 @@ internal class TvMedia(private val context: Context, engine: FlutterEngine) :
                             result.success(null)
                             return@setMethodCallHandler
                         }
+                        // On the guarded Android 16 vendor stack a source change
+                        // can crash CCodec while flushing the previous audio track.
+                        // Finish releasing both renderers before preparing a new item.
                         val reuse = old?.takeIf {
-                            id == session && !live && playbackConfig == config &&
+                            !guardAvc && id == session && !live && playbackConfig == config &&
                                 it.playerError == null &&
                                 (it.playbackState == Player.STATE_READY || it.playbackState == Player.STATE_ENDED)
                         }

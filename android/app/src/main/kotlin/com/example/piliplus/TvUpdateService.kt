@@ -147,7 +147,8 @@ class TvUpdateService : Service() {
             }
             if (stopping) throw InterruptedException()
             check(partial.renameTo(target)) { "无法保存安装包" }
-            details + mapOf("phase" to "done", "path" to target.path, "message" to "更新已下载，点击安装")
+            val path = runCatching { exportTvApk(this, target) }.getOrDefault(target.path)
+            details + mapOf("phase" to "done", "path" to path, "message" to "更新已下载，点击安装")
         } catch (e: Exception) {
             if (stopping || e is InterruptedException) mapOf("phase" to "paused", "message" to "已暂停，进度已保存")
             else {

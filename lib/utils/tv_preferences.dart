@@ -55,8 +55,8 @@ List<int> tvVisibleOrder(
 // Details as 11 without shifting existing shortcuts and custom layouts.
 const tvRequiredControls = [0, 10];
 List<int> tvControlOrder(Object? value) => value is List && value.isNotEmpty
-    ? tvVisibleOrder(value, 12, tvRequiredControls)
-    : [0, 1, 2, 3, 4, 5, 11, 6, 7, 8, 9, 10];
+    ? tvVisibleOrder(value, 14, tvRequiredControls)
+    : [0, 12, 13, 1, 2, 3, 4, 5, 11, 6, 7, 8, 9, 10];
 
 /// A portable layout intentionally contains no account, server or history data.
 Map<String, Object> tvLayoutData(Map source) {
@@ -186,7 +186,7 @@ Map<String, Object> tvLayoutData(Map source) {
         when v >= 0 &&
             v <
                 (key == 'tv.down'
-                    ? 12
+                    ? 14
                     : key == 'tv.start'
                     ? 9
                     : 17)) {

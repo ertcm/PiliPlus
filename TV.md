@@ -2,7 +2,7 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
-**[2.4.1 完整版下载与说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.1)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.1/PiliPlus-TV-2.4.1.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
+**[2.4.2 完整版下载与说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
 
 电视版从 `2.3.0` 起使用三段版本号。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
 
@@ -207,6 +207,9 @@ ExoPlayer 播放点播视频遇到解码失败时，会尝试从当前进度重�
 - 「系统与更新 → 检查更新」可选择本地 APK，也可设置 HTTPS 电视版更新清单。默认读取 [android-tv 分支的更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。旧版首次升级可从 [电视版 Release](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-10) 下载 APK，或在旧版更新地址中填写该清单链接。自定义源可通过「更新地址 → 恢复默认地址」切回。本仓库的二维码、浏览器入口和复制链接位于「系统与更新 → 项目地址」。应用在安装前校验包名、版本、最低系统要求和签名，网络下载另外核对 SHA-256，校验通过后由 Android 确认安装。
 - 完整版默认通过 GitHub 更新。国内网络可在「设置 → 系统与更新 → 检查更新 → 更新地址 → 自定义地址」填入 `https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json`，然后在「下载源」选择「自动切换」。此时优先从 Gitee 下载，失败后尝试 GitHub 的同一份 APK。安装仍会核对包名、版本、签名和 SHA-256。兼容版请从 [Gitee 发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) 手动下载以 `-Legacy.apk` 结尾的安装包。
 - 「检查更新 → 下载源」可指定清单原始地址、GitHub Releases 或自己的 HTTPS 镜像目录。镜像目录需提供同名同内容的 APK。Gitee 若没有返回断点数据，下载器会自动从头重下。
+- 合集、分 P、番剧及播放列表支持在播放控制栏直接选择「上一集」「下一集」。在「设置 → 播放器设置」或播放中的「更多设置」切换「播完自动下一集」，开启对应顺序播放，关闭对应播完暂停。自定义过控制栏的用户可在「控制栏按钮」中添加这两个按钮。
+
+从 2.4.2 完整版发起在线更新，校验通过后会自动保存到公共 Download 目录。若安装器提示解析失败，可从文件管理器打开 APK。旧版升级到 2.4.2 时如遇此问题，请从发行页手动下载覆盖安装。 Android 7–9 需允许存储权限。公共目录不可写时仍保留缓存，可通过「检查更新」导出。
 - 更新页显示下载来源、进度、速度和预计剩余时间。下载中按返回或选「后台下载」可继续使用应用。允许通知后可从通知栏查看进度和完成提示，也可回到「检查更新」。选择「暂停并保留进度」后可在「检查更新」中续传或删除任务。网络故障会自动重试三次。服务器不支持断点续传或缓存被清理后会重新下载。校验通过后会显示安装包路径并在前台尝试打开系统安装器。可用「安装（选择安装器）」手动选择，或稍后通过「检查已下载的安装包」重试。自动检查不会静默安装。
 - 更新清单示例见 [tv.json](docs/tv/tv.example.json)。自行部署时将示例另存为 tv.json，和同目录的 APK 放在自己的 HTTPS 站点，更新地址填写清单的完整链接。发布时使用实际安装包的版本、大小和 SHA-256，并保持签名一致。
 

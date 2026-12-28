@@ -572,6 +572,17 @@ extension _Settings on _TvHomeState {
 
   List<_Option> get _playerOptions => [
     _flag('自动续播', 'tv.resume', true),
+    (
+      label: '播完自动下一集',
+      value: Pref.playRepeat.advancesEpisode ? '开' : '关',
+      action: () async {
+        final mode = Pref.playRepeat.advancesEpisode
+            ? PlayRepeat.pause
+            : PlayRepeat.listOrder;
+        await GStorage.video.put(VideoBoxKey.playRepeat, mode.index);
+        if (mounted) _refreshOptions();
+      },
+    ),
     _flag('播放设置应用到全局', 'tv.global'),
     _choice(
       '播放顺序',
@@ -938,6 +949,7 @@ extension _Settings on _TvHomeState {
     'UP 关注卡片' => '进度条显示时按上键选择关注按钮，再按上打开更多设置。左键可进入主页。自定义快捷键优先。',
     '在线人数常驻' => '屏幕左下角用小字显示实时观看人数，控制栏收起后保留。直播显示高能观众或房间观看数据。',
     '常驻时钟' => '播放时在屏幕右上角用小字显示系统时间。',
+    '播完自动下一集' => '开启切换为顺序播放，合集、分P及番剧播完后继续下一集，末集停止。关闭切换为播完暂停。也可在播放顺序里选择循环或自动连播。',
     '触屏手势' => '中间双击暂停，左右双击跳转。横滑定位，两侧竖滑调整亮度和音量。长按临时加速，双指缩放。',
     '播放设置应用到全局' => '保存播放时调整的画质、音质、倍速、字幕、弹幕、画面比例、播放顺序和进度条等，作为下次播放的默认值。',
     '长按快进模式' => '递增加速每秒提高一档，长视频可达到更高倍率。松开后跳转，重新按下从首档开始。按视频总时长可指定遍历时间。',

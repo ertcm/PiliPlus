@@ -48,6 +48,15 @@ extension _PlayerSettings on TvPlayerState {
       if (!streaming) ...[
         TvPlaybackItem('倍速', _speed, value: '${player.playbackSpeed} ×'),
         TvPlaybackItem('播放顺序', _repeat, value: player.playRepeat.label),
+        TvPlaybackItem(
+          '播完自动下一集',
+          () => player.setPlayRepeat(
+            player.playRepeat.advancesEpisode
+                ? PlayRepeat.pause
+                : PlayRepeat.listOrder,
+          ),
+          value: flag(player.playRepeat.advancesEpisode),
+        ),
         TvPlaybackItem.group('字幕设置', _captionItems(), value: _captionLabel),
       ],
       TvPlaybackItem(

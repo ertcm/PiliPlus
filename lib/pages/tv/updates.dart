@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:PiliPlus/pages/tv/local_network.dart';
 import 'package:PiliPlus/pages/tv/update_page.dart';
 import 'package:PiliPlus/utils/permission_handler.dart';
+import 'package:PiliPlus/utils/device_utils.dart';
 
 import 'package:PiliPlus/pages/tv/social.dart' show tvQrDialog;
 import 'package:url_launcher/url_launcher.dart';
@@ -235,7 +236,11 @@ Future<TvVerifiedApk> _online({
   if (!attach) {
     if (release == null) throw const FormatException('请重新检查更新');
     try {
-      await Permission.notification.request();
+      if (Platform.isAndroid && DeviceUtils.sdkInt < 29) {
+        await Permission.storage.request();
+      } else {
+        await Permission.notification.request();
+      }
     } catch (_) {}
     if (cancelled()) throw const FormatException('已取消');
     await task.parent.create(recursive: true);
@@ -337,11 +342,12 @@ Future<void> tvUpdate(
       if (offset > 0)
         5: '继续下载    ${saved!.name} · ${(offset / 1048576).toStringAsFixed(1)} MB 已保存',
       if (hasFile) 3: '检查已下载的安装包',
+      if (hasFile) 9: '导出 APK 到 Download（安装器解析失败时）',
       6: '下载源    ${tvDownloadModes[_mode]}',
       1: '选择本地 APK',
       2: '更新地址',
       if (offset > 0) 7: '删除未完成的下载',
-      if (hasFile) 4: '删除已下载的安装包',
+      if (hasFile) 4: '删除安装包缓存（保留 Download 副本）',
     };
     final int i;
     if (active) {
@@ -358,6 +364,19 @@ Future<void> tvUpdate(
       );
       if (!ctx.mounted || choice == null) return;
       i = options.keys.elementAt(choice);
+    }
+    if (i == 9) {
+      if (DeviceUtils.sdkInt < 29 &&
+          !(await Permission.storage.request()).isGranted) {
+        SmartDialog.showToast('导出到下载目录需要存储权限');
+        return;
+      }
+      SmartDialog.showToast('正在校验并导出安装包');
+      final path = await _device.invokeMethod<String>('exportPackage');
+      if (ctx.mounted && path != null) {
+        await readOnTv(ctx, '安装包已导出', path, note: '请从文件管理器打开此文件安装。');
+      }
+      return;
     }
     if (i == 6) {
       await _changeSource(ctx);
@@ -460,7 +479,7 @@ Future<void> tvUpdate(
         if (info.matchesPackage(details)) {
           ready = (
             version: details!['version'] as String,
-            path: finalFile.path,
+            path: details['path'] as String? ?? finalFile.path,
             sha: info.sha,
           );
         }
@@ -599,7 +618,9 @@ Future<TvVerifiedApk> _localPackage(
     if (staged != null) await staged.rename(target.path);
     return (
       version: details['version'] as String,
-      path: target.path,
+      path: staged == null
+          ? details['path'] as String? ?? target.path
+          : target.path,
       sha: details['sha256'] as String,
     );
   } finally {

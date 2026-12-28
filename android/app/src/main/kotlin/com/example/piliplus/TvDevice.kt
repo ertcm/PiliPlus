@@ -138,13 +138,25 @@ internal class TvDevice(private val activity: Activity) {
                         }
                     }
                 }
+                "exportPackage" -> worker.execute {
+                    val file = File(activity.cacheDir, "tv-updates/next.apk")
+                    val exported = runCatching { exportTvApk(activity, file) }
+                    activity.runOnUiThread {
+                        exported.fold(result::success) {
+                            result.error("EXPORT", it.message ?: "无法导出安装包", null)
+                        }
+                    }
+                }
                 "checkPackage", "installPackage" -> worker.execute {
                     val staged = call.method == "checkPackage" && call.argument<Boolean>("staged") == true
                     val file = File(activity.cacheDir, if (staged) "tv-updates/incoming.apk" else "tv-updates/next.apk")
                     val data = runCatching { inspectTvApk(activity, file) }
+                    val published = if (staged) null else data.getOrNull()?.let {
+                        publicTvApk(activity, it["sha256"] as String)
+                    }
                     activity.runOnUiThread {
                         data.fold({ details ->
-                            if (call.method == "checkPackage") result.success(details)
+                            if (call.method == "checkPackage") result.success(details + ("path" to (published?.first ?: file.path)))
                             else if (details["sha256"] != call.argument<String>("sha256")) {
                                 result.error("CHANGED","安装包已更改，请重新检查",null)
                             } else {
@@ -157,7 +169,7 @@ internal class TvDevice(private val activity: Activity) {
                                             ("package:" + activity.packageName).toUri()))
                                         result.success("请在系统授权后返回，再次选择安装")
                                     } else {
-                                        val uri = FileProvider.getUriForFile(activity, activity.packageName+".tvupdates",file)
+                                        val uri = published?.second ?: FileProvider.getUriForFile(activity, activity.packageName+".tvupdates",file)
                                         val install = Intent(Intent.ACTION_VIEW)
                                             .setDataAndType(uri,"application/vnd.android.package-archive")
                                             .apply { clipData = ClipData.newRawUri("PiliPlus TV", uri) }

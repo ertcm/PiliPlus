@@ -10,5 +10,7 @@ enum PlayRepeat implements EnumWithLabel {
 
   @override
   final String label;
+  bool get advancesEpisode =>
+      this == listOrder || this == listCycle || this == autoPlayRelated;
   const PlayRepeat(this.label);
 }
