@@ -383,7 +383,11 @@ final class Tv {
         return i>=0 && i<page.posts.size()?page.posts.get(i):null;
     }
 
-    void gallery(ReplyPage.Post post) {
+    void gallery(ReplyPage.Post post) { gallery(post.images,false); }
+
+    void privatePhoto(String url) { gallery(java.util.Collections.singletonList(url),true); }
+
+    private void gallery(java.util.List<String> images,boolean secure) {
         Dialog box=new Dialog(host);
         box.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=line(true);
@@ -395,7 +399,8 @@ final class Tv {
         hint.setGravity(Gravity.CENTER);
         panel.addView(hint,FILL,px(46));
         box.setContentView(panel);
-        ReplyMedia.Gallery viewer=new ReplyMedia.Gallery(image,hint,post.images);
+        if(secure) box.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        ReplyMedia.Gallery viewer=new ReplyMedia.Gallery(image,hint,images);
         box.setOnKeyListener((d,key,event)->{
             if(!arrow(key) && !ok(key)) return false;
             if(event.getAction()==KeyEvent.ACTION_DOWN) {

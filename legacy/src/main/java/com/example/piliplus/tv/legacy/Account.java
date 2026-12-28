@@ -188,8 +188,8 @@ final class Account {
         return new QRCodeWriter().encode(link,BarcodeFormat.QR_CODE,size,size);
     }
 
-    void open(Runnable back) { open(back,null); }
-    void open(Runnable back,Runnable avatar) {
+    void open(Runnable back) { open(back,null,null); }
+    void open(Runnable back,Runnable avatar,Runnable inbox) {
         if(restoring || changing) { tv.note("正在处理账号，请稍后重试"); back.run(); return; }
         Cookie active=current();
         if (active!=null) {
@@ -198,16 +198,18 @@ final class Account {
                     new String[]{"返回","退出本机登录"};
             int logout=options.length-1;
             if(avatar!=null) {
-                options=java.util.Arrays.copyOf(options,options.length+1);
+                options=java.util.Arrays.copyOf(options,options.length+2);
                 options[logout]="编辑资料 · 修改头像";
-                options[logout+1]="退出本机登录";
+                options[logout+1]="私信";
+                options[logout+2]="退出本机登录";
             }
             tv.menu("账号",remembered ? "已加密保存。取消记住后本次仍可使用。" :
                     canSave ? "仅本次登录。共用电视建议保持此设置。" : "仅本次登录。退出后保留本机历史和收藏。",
                 options,0,i->{
                     if(i==0) back.run();
                     else if(avatar!=null && i==logout) avatar.run();
-                    else if(i==(avatar==null?logout:logout+1)) persist(false,true,back);
+                    else if(inbox!=null && i==logout+1) inbox.run();
+                    else if(i==(avatar==null?logout:logout+2)) persist(false,true,back);
                     else persist(!remembered,false,back);
                 },back);
             return;

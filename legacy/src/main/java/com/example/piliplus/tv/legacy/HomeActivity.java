@@ -2942,6 +2942,16 @@ public final class HomeActivity extends Activity {
 
     private final SettingsTabs settingsTabs=new SettingsTabs();
 
+    private InboxPanel inbox;
+
+    private void manageAccount(Runnable back) {
+        account.open(back,()->avatar.pick(back),()->{
+            if(inbox!=null) inbox.close();
+            inbox=new InboxPanel(this,tv,workers,Account.currentLogin());
+            inbox.load(0,0,()->{ inbox.close(); inbox=null; manageAccount(back); });
+        });
+    }
+
     private void settings(int selected) {
         settingsTabs.restore(selected);
         String[] items = {
@@ -3021,7 +3031,7 @@ public final class HomeActivity extends Activity {
                 case 16: cacheMenu(0,back); break;
                 case 17: logs(0,back); break;
                 case 18: network(0,back); break;
-                case 19: account.open(back,()->avatar.pick(back)); break;
+                case 19: manageAccount(back); break;
                 case 20: groups(0,back); break;
                 case 21: people(People.Kind.FOLLOW,back); break;
                 case 22: people(People.Kind.FANS,back); break;
@@ -3448,6 +3458,7 @@ public final class HomeActivity extends Activity {
     @Override protected void onDestroy() {
         destroyed = true;
         if(avatar!=null) avatar.close();
+        if(inbox!=null) inbox.close();
         stopVisibilityChecks();
         if(subscription!=null) subscription.close();
         updater.close();
