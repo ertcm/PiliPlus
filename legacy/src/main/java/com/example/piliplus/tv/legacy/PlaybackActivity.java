@@ -206,7 +206,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                         if(source!=request || !foreground || !hasSurface) return;
                         savedPart=saved;
                         quality=saved.quality;
-                        originalStream=playingStream=new Catalog.Stream(Collections.emptyList(),quality,saved.bytes);
+                        originalStream=playingStream=new Catalog.Stream(Collections.emptyList(),quality,saved.bytes,0,0,null,saved.level);
                         if(!soft || allocateReader()) prepare();
                     });
                     return;
@@ -352,6 +352,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
     private void begin(int length) {
         ui.removeCallbacks(deadline);
         ready = true;
+        configureLoudness();
         appliedRate=100;
         hud.comments.rate(100,position);
         hud.comments.setVisibility(View.VISIBLE);
@@ -616,9 +617,25 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         }
     }
 
+    private float sourceGain=1;
+    private void configureLoudness() {
+        if(!ready) return;
+        int mode=prefs.option("loudMode",0);
+        int target=Loudness.TARGETS[prefs.option("loudTarget",1)];
+        int limit=Loudness.LIMITS[prefs.option("loudLimit",2)];
+        Loudness level=playingStream==null?null:playingStream.level;
+        sourceGain=1;
+        if(software!=null) {
+            float cap=(float)Math.pow(10,limit/20.0);
+            software.filter=mode==2?new Loudness.Filter(true,(float)(32768*Math.pow(10,target/20.0)),cap):
+                    mode==1 && level!=null?new Loudness.Filter(false,Loudness.gain(level,target,limit),cap):null;
+        } else if(mode!=0) sourceGain=Loudness.gain(level,target,0);
+        applyVolume();
+    }
+
     private void applyVolume() {
         if (!ready) return;
-        float gain = muted ? 0f : duck ? 0.25f : 1f;
+        float gain = muted ? 0f : sourceGain*(duck ? 0.25f : 1f);
         try {
             if (software != null) software.volume(gain);
             else player.setVolume(gain, gain);
@@ -1331,11 +1348,11 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                 "倍速    "+PlaybackRate.label(desiredRate),
                 "上一集", "下一集", "播完自动下一集    "+(advances()?"开":"关"),
                 "播放顺序    " + Preferences.ORDER[playOrder()],
-                "播放界面", "弹幕列表", "定时关闭    " + sleepLabel(), subtitles.caption(), "遥控器", "播放 CDN 与测速", "播放信息", "订阅合集 / 取消订阅", "AI 总结", "退出播放"
+                "播放界面", "弹幕列表", "定时关闭    " + sleepLabel(), subtitles.caption(), "遥控器", "播放 CDN 与测速", "播放信息", "音量均衡", "订阅合集 / 取消订阅", "AI 总结", "退出播放"
         };
         if(canCheckAlbum()) return options;
-        options[18]="退出播放";
-        return java.util.Arrays.copyOf(options,19);
+        options[19]="退出播放";
+        return java.util.Arrays.copyOf(options,20);
     }
 
     private String decoderCaption() {
@@ -1385,6 +1402,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                 case 11:
                     tv.playbackDisplay(prefs, () -> {
                         hud.configure(prefs);
+                        configureLoudness();
                         if (viewersEnabled != (prefs.option("viewerCount",0) == 1)) resetViewers();
                         updateHud();
                     },back,0);
@@ -1395,8 +1413,14 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                 case 15: tv.remote(prefs,0,back); break;
                 case 16: routes(back); break;
                 case 17: playbackInfo(back); break;
-                case 19: summary(back); break;
                 case 18:
+                    String status=playingStream==null || playingStream.level==null?"本集未提供响度数据":
+                            "本集响度 "+playingStream.level.integrated+" LUFS";
+                    tv.loudness(prefs,this::configureLoudness,back,0,status+
+                            (software==null?"    系统解码仅按片源衰减":"    兼容软解可动态均衡"));
+                    break;
+                case 20: summary(back); break;
+                case 19:
                     Account.Login who=Account.currentLogin();
                     if(!canCheckAlbum()) { finish(); break; }
                     else if(who==null) { tv.note("请先到设置扫码登录"); back.run(); }

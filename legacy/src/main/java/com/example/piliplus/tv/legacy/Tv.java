@@ -652,12 +652,37 @@ final class Tv {
         },back);
     }
 
+    void loudness(Preferences prefs,Runnable apply,Runnable back,int focus,String status) {
+        int mode=prefs.option("loudMode",0),target=prefs.option("loudTarget",1),limit=prefs.option("loudLimit",2);
+        String[] rows={"模式    "+Loudness.MODES[mode],"目标响度    "+Loudness.TARGETS[target]+" dB",
+                "软解最大增益    +"+Loudness.LIMITS[limit]+" dB"};
+        menu("音量均衡",status,rows,focus,i->{
+            Runnable here=()->loudness(prefs,apply,back,i,status);
+            String[] choices=Loudness.MODES;
+            if(i>0) {
+                int[] values=i==1?Loudness.TARGETS:Loudness.LIMITS;
+                choices=new String[values.length];
+                for(int j=0;j<values.length;j++) choices[j]=values[j]+" dB";
+            }
+            menu(i==0?"模式":i==1?"目标响度":"软解最大增益","系统解码仅降低过响音轨。动态均衡需兼容软解。",choices,
+                i==0?mode:i==1?target:limit,n->{
+                    prefs.set(i==0?"loudMode":i==1?"loudTarget":"loudLimit",n);
+                    if(apply!=null) apply.run();
+                    here.run();
+                },here);
+        },back);
+    }
+
     void playbackDisplay(Preferences prefs, Runnable apply, Runnable back, int selected) {
         String[] keys = {"thinProgress", "commentHeat", "systemClock", "viewerCount"};
-        String[] labels = {"进度条常驻", "弹幕热力峰图", "系统时间", "在线人数"};
+        String[] labels = {"进度条常驻", "弹幕热力峰图", "系统时间", "在线人数","音量均衡"};
         for (int i = 0; i < keys.length; i++)
             labels[i] += prefs.option(keys[i],0) == 1 ? "    已开启" : "    已关闭";
         menu("播放界面", "热力图根据已加载弹幕统计。在线人数每分钟更新一次。",labels,selected,i -> {
+            if(i==4) {
+                loudness(prefs,apply,()->playbackDisplay(prefs,apply,back,i),0,"片源均衡依赖响度数据，动态均衡使用兼容软解。");
+                return;
+            }
             prefs.set(keys[i],1-prefs.option(keys[i],0));
             if (apply != null) apply.run();
             playbackDisplay(prefs,apply,back,i);

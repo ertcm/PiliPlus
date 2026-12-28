@@ -283,11 +283,16 @@ final class Catalog {
         final long bytes;
         final int length, partMs;
         final Dash dash;
+        final Loudness level;
         Stream(List<HttpUrl> urls, int quality, long bytes) { this(urls,quality,bytes,0,0); }
         Stream(List<HttpUrl> urls, int quality, long bytes,int length,int partMs) {
             this(urls,quality,bytes,length,partMs,null);
         }
         Stream(List<HttpUrl> urls,int quality,long bytes,int length,int partMs,Dash dash) {
+            this(urls,quality,bytes,length,partMs,dash,null);
+        }
+        Stream(List<HttpUrl> urls,int quality,long bytes,int length,int partMs,Dash dash,Loudness level) {
+            this.level=level;
             this.dash=dash;
             this.partMs = partMs;
             this.length = length;
@@ -341,7 +346,19 @@ final class Catalog {
             add(urls, backups.optString(i));
         if (urls.isEmpty()) throw new MissingMp4("找不到可用的安全播放地址");
         return new Stream(new ArrayList<>(urls), reply.optInt("quality", quality), file.optLong("size"),
-                file.optInt("length"),reply.optInt("timelength"));
+                file.optInt("length"),reply.optInt("timelength"),null,Loudness.parse(reply.optJSONObject("volume")));
+    }
+
+    Loudness loudness(Video v,int quality) throws IOException,JSONException {
+        if(v.cid<=0 || !Video.validId(v.bvid)) throw new IOException();
+        Map<String,String> params=new HashMap<>();
+        params.put("bvid",v.bvid);
+        params.put("cid",String.valueOf(v.cid));
+        params.put("fnval","4048");
+        params.put("qn",String.valueOf(quality));
+        params.put("fourk","1");
+        params.put("fnver","0");
+        return Loudness.parse(signed("player/wbi/playurl",params).optJSONObject("volume"));
     }
 
     Stream playback(Video v,int quality) throws IOException,JSONException {

@@ -182,6 +182,8 @@ final class SoftwarePlayer {
         }
     }
 
+    volatile Loudness.Filter filter;
+
     void volume(float level) {
         synchronized (lock) {
             gain = level;
@@ -285,6 +287,8 @@ final class SoftwarePlayer {
             clock.start(ms, SystemClock.uptimeMillis());
             output = track;
         }
+        Loudness.Filter leveling=filter;
+        if(leveling!=null) leveling.process(pcm,bytes);
         int done = 0;
         while (done < bytes && !stopped) {
             int n = output.write(pcm, done, bytes - done);

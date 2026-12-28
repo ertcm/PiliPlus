@@ -7,6 +7,7 @@ import org.json.JSONObject;
 /** Private per-part directory, visible only after both metadata and payload are complete. */
 final class Offline {
     final Video video;
+    final Loudness level;
     final File file;
     final int quality;
     final long bytes, commentBytes,subtitleBytes,total;
@@ -17,6 +18,7 @@ final class Offline {
 
     private Offline(Video v,File file,int quality,long bytes,long total) {
         this.total=total;
+        level=Loudness.read(file.getParentFile());
         subtitleBytes=new File(file.getParentFile(),OfflineSubtitles.NAME).length();
         video=v; this.file=file; commentBytes=OfflineComments.size(file.getParentFile()); this.quality=quality; this.bytes=bytes;
     }
@@ -61,6 +63,9 @@ final class Offline {
     static boolean remove(File dir) {
         File media=new File(dir,"media.mp4");
         if(media.exists() && !media.delete()) return false;
+        new File(dir,Loudness.NAME).delete();
+        new File(dir,Loudness.NAME+".tmp").delete();
+        new File(dir,Loudness.NAME+".bak").delete();
         OfflineComments.clear(dir);
         OfflineSubtitles.clear(dir);
         File meta=new File(dir,"info.json");

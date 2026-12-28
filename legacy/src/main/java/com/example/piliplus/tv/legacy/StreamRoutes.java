@@ -17,7 +17,7 @@ final class StreamRoutes {
         if (index <= 0 || index >= stream.urls.size()) return stream;
         List<HttpUrl> urls = new ArrayList<>(stream.urls);
         urls.add(0,urls.remove(index));
-        return new Catalog.Stream(urls,stream.quality,stream.bytes,stream.length,stream.partMs,stream.dash);
+        return new Catalog.Stream(urls,stream.quality,stream.bytes,stream.length,stream.partMs,stream.dash,stream.level);
     }
 
     static boolean shortened(int cardSeconds, Catalog.Stream stream, int decodedMs) {

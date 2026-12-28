@@ -85,7 +85,10 @@ final class Preferences {
     static final String[] UP_DOWN = {"播放菜单","选集","上一集 / 下一集","显示播放控件"};
     int option(String key, int fallback) {
         int value = db.getInt(scoped(key), fallback);
-        int count = "proxyMode".equals(key) ? ProxySettings.MODES.length :
+        int count = "loudMode".equals(key)?Loudness.MODES.length:
+                "loudTarget".equals(key)?Loudness.TARGETS.length:
+                "loudLimit".equals(key)?Loudness.LIMITS.length:
+                "proxyMode".equals(key) ? ProxySettings.MODES.length :
                 "cacheCapacity".equals(key) ? LibraryCache.CAPACITIES.length :
                 "route".equals(key) ? StreamRoutes.OPTIONS.length :
                 "readBuffer".equals(key) ? BUFFER.length :

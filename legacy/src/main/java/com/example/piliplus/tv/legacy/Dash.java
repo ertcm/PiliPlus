@@ -104,6 +104,6 @@ final class Dash {
                 || (fallback!=null && duration<=fallback.length)) throw new IOException();
         Input au=new Input(request.net,sound,true);
         Dash pair=new Dash(vi.stream,au.stream,new DashMux(vi.index,au.index),fallback);
-        return new Catalog.Stream(vi.stream.urls,vi.stream.quality,pair.mux.length,duration,duration,pair);
+        return new Catalog.Stream(vi.stream.urls,vi.stream.quality,pair.mux.length,duration,duration,pair,Loudness.parse(reply.optJSONObject("volume")));
     }
 }
