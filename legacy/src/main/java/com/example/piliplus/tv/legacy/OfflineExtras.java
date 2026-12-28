@@ -1,0 +1,113 @@
+package com.example.piliplus.tv.legacy;
+
+import java.io.*;
+import java.util.*;
+import org.json.*;
+
+final class OfflineExtras {
+    static final String MARKS="segments.json", ALBUM="album.json";
+
+    static synchronized void clear(File dir) {
+        for(String name:new String[]{MARKS,ALBUM}) for(String suffix:new String[]{"",".tmp",".bak"})
+            new File(dir,name+suffix).delete();
+    }
+
+    private static synchronized void write(Offline item,String name,JSONObject data) throws Exception {
+        File dir=item.file.getParentFile();
+        if(item.partial() || !item.file.isFile() || item.file.length()!=item.bytes) throw new IOException();
+        byte[] bytes=data.put("key",item.video.key()).toString().getBytes("UTF-8");
+        if(bytes.length>512*1024) throw new IOException();
+        File dst=new File(dir,name),tmp=new File(dir,name+".tmp"),bak=new File(dir,name+".bak");
+        try {
+            try(FileOutputStream out=new FileOutputStream(tmp)) { out.write(bytes); }
+            if(!tmp.renameTo(dst)) {
+                if(!dst.isFile() || (bak.exists() && !bak.delete()) || !dst.renameTo(bak)) throw new IOException();
+                if(!tmp.renameTo(dst)) { bak.renameTo(dst); throw new IOException(); }
+            }
+            if(bak.exists()) bak.delete();
+        } finally { if(tmp.exists()) tmp.delete(); }
+    }
+
+    private static synchronized JSONObject read(File dir,Video v,String name) throws Exception {
+        File file=new File(dir,name);
+        if(!file.exists()) file=new File(dir,name+".bak");
+        if(!file.isFile()) return null;
+        try(InputStream in=new FileInputStream(file)) {
+            JSONObject data=new JSONObject(new String(Transport.bounded(in,512*1024),"UTF-8"));
+            if(!v.key().equals(data.getString("key"))) throw new IOException();
+            return data;
+        }
+    }
+
+    static void saveMarks(Offline item,List<SponsorBlock.Segment> marks) throws Exception {
+        JSONArray list=new JSONArray();
+        for(SponsorBlock.Segment s:marks)
+            list.put(new JSONObject().put("cid",item.video.cid).put("category",SponsorBlock.KEYS[s.category])
+                .put("actionType",s.action).put("UUID",s.id)
+                .put("segment",new JSONArray().put(s.start/1000.0).put(s.end/1000.0)));
+        write(item,MARKS,new JSONObject().put("marks",list));
+    }
+
+    static List<SponsorBlock.Segment> marks(File dir,Video v) throws IOException {
+        try {
+            JSONObject data=read(dir,v,MARKS);
+            return data==null?Collections.emptyList():SponsorBlock.parse(data.getJSONArray("marks"),v.cid);
+        } catch(Exception invalid) { throw new Transport.Failure("离线片段损坏，请更新片段"); }
+    }
+
+    static List<SponsorBlock.Segment> refresh(Catalog task,Offline item) throws Exception {
+        List<SponsorBlock.Segment> result=task.segments(item.video);
+        if(task.net.closed()) throw new IOException();
+        saveMarks(item,result);
+        return result;
+    }
+
+    static final class Album {
+        final long id;
+        final String title;
+        final int order;
+        Album(long id,String title,int order) { this.id=id; this.title=title; this.order=order; }
+    }
+
+    static void saveAlbum(Offline item,Catalog.Detail detail) throws Exception {
+        int order=0;
+        Set<String> seen=new HashSet<>();
+        for(Video part:detail.episodes) {
+            if(part.bvid.equals(item.video.bvid)) { order=seen.size()+1; break; }
+            seen.add(part.bvid);
+        }
+        if(detail.albumId<=0 || order==0) throw new Transport.Failure("未获取到合集信息，保留原有数据");
+        write(item,ALBUM,new JSONObject().put("id",detail.albumId).put("order",order)
+                .put("title",detail.albumTitle));
+    }
+
+    static Album album(File dir,Video v) {
+        try {
+            JSONObject data=read(dir,v,ALBUM);
+            if(data==null || data.getLong("id")<=0 || data.getInt("order")<=0) return null;
+            return new Album(data.getLong("id"),data.optString("title"),data.getInt("order"));
+        } catch(Exception invalid) { return null; }
+    }
+
+    static List<Video> queue(List<Offline> all,Video current) {
+        Map<String,Album> groups=new HashMap<>();
+        for(Offline item:all) if(!item.partial() && item.album!=null) groups.put(item.video.bvid,item.album);
+        Album group=groups.get(current.bvid);
+        List<Video> result=new ArrayList<>();
+        for(Offline item:all) {
+            if(item.partial()) continue;
+            Album other=groups.get(item.video.bvid);
+            if(item.video.bvid.equals(current.bvid) || (group!=null && other!=null && group.id==other.id))
+                result.add(item.video);
+        }
+        Collections.sort(result,(a,b)->{
+            if(group!=null) {
+                int diff=groups.get(a.bvid).order-groups.get(b.bvid).order;
+                if(diff!=0) return diff;
+            }
+            int diff=a.bvid.compareTo(b.bvid);
+            return diff!=0?diff:a.page-b.page;
+        });
+        return result;
+    }
+}

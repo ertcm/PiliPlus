@@ -1090,22 +1090,22 @@ public final class HomeActivity extends Activity {
             panel.dismiss();
             Runnable cancel=()->selectOffline(batch,0,back);
             if(batch.saved==null) {
-                runOffline(chosen,CacheAction.SAVE,back);
+                runOffline(chosen,CacheAction.SAVE,back,batch.source);
                 return;
             }
             String summary=chosen.size()+" 条    "+batch.bytes()/1024+" KB";
             List<Video> complete=batch.chosen(false), partial=batch.chosen(true);
-            String[] actions=partial.isEmpty() ? new String[]{"更新弹幕","删除缓存","更新字幕","更新音量均衡","返回"} :
-                    new String[]{"继续下载    "+partial.size()+" 条","删除缓存","更新已完成视频弹幕    "+complete.size()+" 条","更新已完成视频字幕    "+complete.size()+" 条","更新音量均衡","返回"};
+            String[] actions=partial.isEmpty() ? new String[]{"更新弹幕","删除缓存","更新字幕","更新音量均衡","更新片段","更新合集信息","返回"} :
+                    new String[]{"继续下载    "+partial.size()+" 条","删除缓存","更新已完成视频弹幕    "+complete.size()+" 条","更新已完成视频字幕    "+complete.size()+" 条","更新音量均衡","更新片段","更新合集信息","返回"};
             tv.menu("管理所选缓存",summary,actions,0,action->{
                 if(action==0 && !partial.isEmpty()) runOffline(partial,CacheAction.SAVE,back);
                 else if(action==0 || (action==2 && !partial.isEmpty())) {
                     if(complete.isEmpty()) { tv.note("请先完成下载"); cancel.run(); }
                     else runOffline(complete,CacheAction.COMMENTS,back);
                 }
-                else if(action==actions.length-3 || action==actions.length-2) {
+                else if(action>=actions.length-5 && action<actions.length-1) {
                     if(complete.isEmpty()) { tv.note("请先完成下载"); cancel.run(); }
-                    else runOffline(complete,action==actions.length-2?CacheAction.LEVEL:CacheAction.SUBTITLES,back);
+                    else runOffline(complete,new CacheAction[]{CacheAction.SUBTITLES,CacheAction.LEVEL,CacheAction.MARKS,CacheAction.ALBUM}[action-actions.length+5],back);
                 }
                 else if(action==1) tv.menu("删除所选缓存？",summary+"    视频、弹幕和字幕将同时删除，无法撤销。",
                         new String[]{"取消","确认删除"},0,sure->{
@@ -1116,13 +1116,18 @@ public final class HomeActivity extends Activity {
         });
     }
 
-    private enum CacheAction { SAVE, COMMENTS, SUBTITLES, LEVEL, DELETE }
+    private enum CacheAction { SAVE, COMMENTS, SUBTITLES, LEVEL, MARKS, ALBUM, DELETE }
 
     private void runOffline(List<Video> videos,CacheAction action,Runnable back) {
+        runOffline(videos,action,back,null);
+    }
+
+    private void runOffline(List<Video> videos,CacheAction action,Runnable back,Catalog.Detail source) {
         Catalog task=details=new Catalog();
         java.util.concurrent.atomic.AtomicReference<MediaReader> activeReader=
                 downloading=new java.util.concurrent.atomic.AtomicReference<>();
         String title=action==CacheAction.SAVE ? "离线缓存" : action==CacheAction.DELETE ? "删除缓存" :
+                action==CacheAction.MARKS?"更新片段":action==CacheAction.ALBUM?"更新合集信息":
                 action==CacheAction.LEVEL?"更新音量均衡":action==CacheAction.SUBTITLES ? "更新字幕" : "更新弹幕";
         String[] rows={action==CacheAction.DELETE ? "停止后续删除" : "取消任务"};
         Runnable cancel=()->{ cancelDetail(); back.run(); };
@@ -1131,13 +1136,23 @@ public final class HomeActivity extends Activity {
         int quality=prefs.qn();
         boolean light=prefs.light();
         workers.execute(()->{
-            int[] missing={0,0};
+            int[] missing={0,0,0,0};
+            Catalog.Detail[] lastAlbum={source};
             OfflineBatch.Result result=OfflineBatch.execute(videos,task.net,(v,index)->{
                 String label=(index+1)+" / "+videos.size()+"    "+v.label();
                 runOnUiThread(()->{ if(details==task) panel.update(label,rows,null); });
                 java.io.File folder=Offline.folder(offlineRoot(),v);
                 if(action==CacheAction.DELETE) {
                     if(!Offline.remove(folder) || !Offline.remove(Offline.partialDir(folder))) throw new Transport.Failure("未能删除缓存");
+                    return;
+                }
+                if(action==CacheAction.MARKS) {
+                    OfflineExtras.refresh(task,Offline.read(folder));
+                    return;
+                }
+                if(action==CacheAction.ALBUM) {
+                    if(lastAlbum[0]==null || !lastAlbum[0].video.bvid.equals(v.bvid)) lastAlbum[0]=task.details(v);
+                    if(!task.net.closed()) OfflineExtras.saveAlbum(Offline.read(folder),lastAlbum[0]);
                     return;
                 }
                 if(action==CacheAction.LEVEL) {
@@ -1180,6 +1195,8 @@ public final class HomeActivity extends Activity {
                 runOnUiThread(()->{
                     if(details==task) panel.update(label+"\n视频已保存，正在缓存弹幕…",rows,null);
                 });
+                if(source!=null && source.albumId>0) try { OfflineExtras.saveAlbum(saved,source); }
+                catch(Exception ignored) { missing[3]++; }
                 if(stream.level!=null) try { Loudness.save(folder,stream.level); } catch(java.io.IOException ignored) { }
                 try { OfflineComments.refresh(saved,task.net,light); }
                 catch(Exception | OutOfMemoryError ignored) { missing[0]++; }
@@ -1189,6 +1206,13 @@ public final class HomeActivity extends Activity {
                 });
                 try { OfflineSubtitles.refresh(saved,task); }
                 catch(Exception | OutOfMemoryError ignored) { missing[1]++; }
+                if(prefs.sponsor() && !task.net.closed()) {
+                    runOnUiThread(()->{
+                        if(details==task) panel.update(label+"\n正在缓存空降片段…",rows,null);
+                    });
+                    try { OfflineExtras.refresh(task,saved); }
+                    catch(Exception ignored) { missing[2]++; }
+                }
             });
             runOnUiThread(()->{
                 if(details!=task || destroyed) return;
@@ -1196,7 +1220,9 @@ public final class HomeActivity extends Activity {
                 Runnable done=action==CacheAction.SAVE && result.success>0 ? ()->offlineList(back) : back;
                 String summary="成功 "+result.success+" 条，失败 "+result.failed+" 条"+
                         (missing[0]>0 ? "，"+missing[0]+" 条弹幕未更新" : "")+
-                        (missing[1]>0 ? "，"+missing[1]+" 项字幕未更新" : "");
+                        (missing[1]>0 ? "，"+missing[1]+" 项字幕未更新" : "")+
+                        (missing[2]>0 ? "，"+missing[2]+" 项空降片段未更新" : "")+
+                        (missing[3]>0 ? "，"+missing[3]+" 项合集信息未保存" : "");
                 if(result.failed>0) {
                     int left=videos.size()-result.failed-result.success;
                     tv.menu(title,summary+(left>0 ? "，未处理 "+left+" 条" : "")+"\n"+result.error,
@@ -1241,7 +1267,8 @@ public final class HomeActivity extends Activity {
                     return;
                 }
                 tv.menu(rows[n],item.bytes/1024+" KB    "+(item.commentBytes>0 ? "含离线弹幕" : "未缓存弹幕")+
-                        (item.subtitleBytes>0 ? "    含离线字幕" : ""),new String[]{"播放","更新弹幕","更新字幕","更新音量均衡","删除缓存"},0,i->{
+                        (item.subtitleBytes>0 ? "    含离线字幕" : "")+
+                        (item.album==null?"":"    合集 · "+item.album.title),new String[]{"播放","更新弹幕","更新字幕","更新音量均衡","更新片段","更新合集信息","删除缓存"},0,i->{
                     if(i==0) {
                         Video v=item.video;
                         resumeAfterPlayback=again;
@@ -1262,8 +1289,9 @@ public final class HomeActivity extends Activity {
                             tv.note(count>0 ? "已保存 "+count+" 条字幕轨道" : "未获取到字幕，保留已有缓存");
                             again.run();
                         },again);
-                    } else if(i==3) {
-                        runOffline(java.util.Collections.singletonList(item.video),CacheAction.LEVEL,again);
+                    } else if(i>=3 && i<=5) {
+                        runOffline(java.util.Collections.singletonList(item.video),
+                                i==3?CacheAction.LEVEL:i==4?CacheAction.MARKS:CacheAction.ALBUM,again);
                     } else tv.menu("删除缓存？",rows[n],new String[]{"取消","删除"},0,k->{
                         if(k==0) { again.run(); return; }
                         workers.execute(()->{
@@ -1347,14 +1375,19 @@ public final class HomeActivity extends Activity {
                 else if(pos==interact && pos!=cacheAction) videoActions(info,back);
                 else if(pos==laterAction && pos!=cacheAction) later(item,back);
                 else if(pos==cacheAction) {
-                    String[] choices=new String[info.pages.size()+2];
-                    choices[choices.length-1]="批量缓存";
+                    boolean album=info.albumId>0 && info.episodes.size()>info.pages.size();
+                    String[] choices=new String[info.pages.size()+(album?3:2)];
+                    choices[info.pages.size()+1]="批量缓存分 P";
+                    if(album) choices[choices.length-1]="批量缓存合集（其他投稿仅首 P）";
                     choices[0]="查看已缓存视频";
                     for(int n=0;n<info.pages.size();n++) choices[n+1]=info.pages.get(n).label();
                     tv.menu("离线缓存","选择要缓存的分 P，使用当前默认画质。",choices,last+1,n->{
                         if(n==0) offlineList(back);
-                        else if(n==choices.length-1) selectOffline(new OfflineBatch(info.pages,null),2,back);
-                        else runOffline(java.util.Collections.singletonList(info.pages.get(n-1)),CacheAction.SAVE,back);
+                        else if(n>info.pages.size()) {
+                            OfflineBatch batch=new OfflineBatch(n==info.pages.size()+1?info.pages:info.episodes,null);
+                            batch.source=info;
+                            selectOffline(batch,2,back);
+                        } else runOffline(java.util.Collections.singletonList(info.pages.get(n-1)),CacheAction.SAVE,back,info);
                     },back);
                 } else if (pos == star + 1) browse("视频 TAG", c -> c.tags(part), tags -> {
                     tv.menu("视频 TAG", "选择标签搜索相关视频", tags.toArray(new String[0]), 0,

@@ -167,6 +167,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         if (player != null || software != null || source != null || failed || ended) return;
         loadStream(false);
         if(offline) {
+            if(skipTask==null && block==null) loadBlocks();
             if(commentsTask==null && (commentsCid!=video.cid || commentsFailed)) loadComments();
             return;
         }
@@ -673,7 +674,9 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         return keptBlocks ? status + " · 更新失败，已保留" : status;
     }
 
-    private void loadBlocks() {
+    private void loadBlocks() { loadBlocks(false); }
+
+    private void loadBlocks(boolean refresh) {
         if (skipTask != null) skipTask.net.cancel();
         skipTask = null;
         keptBlocks = false;
@@ -693,7 +696,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         // Reopening a video can otherwise miss an early mark while the old
         // device reconnects. Always revalidate, even after an in-memory hit.
         if (prefs.paused()) SponsorBlock.recent.clear();
-        else if (block == null) {
+        else if (!offline && block == null) {
             List<SponsorBlock.Segment> previous = SponsorBlock.recent.get(video.key(), SystemClock.elapsedRealtime());
             if (previous != null) {
                 block = new SponsorBlock(previous, prefs.modes(), prefs.minimumMs());
@@ -706,12 +709,16 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         Video part = video;
         workers.execute(() -> {
             try {
-                List<SponsorBlock.Segment> result = fetch.segments(part);
+                List<SponsorBlock.Segment> result;
+                if(offline) {
+                    java.io.File folder=Offline.folder(new java.io.File(getFilesDir(),"offline"),part);
+                    result=refresh?OfflineExtras.refresh(fetch,Offline.read(folder)):OfflineExtras.marks(folder,part);
+                } else result=fetch.segments(part);
                 ui.post(() -> {
                     if (skipTask != fetch) return;
                     skipTask = null;
                     blocksLoadedAt = SystemClock.elapsedRealtime();
-                    if (!prefs.paused() && prefs.sponsor())
+                    if ((!offline || refresh) && !prefs.paused() && prefs.sponsor())
                         SponsorBlock.recent.remember(part.key(), result, SystemClock.elapsedRealtime());
                     if (block == null) {
                         block = new SponsorBlock(result, prefs.modes(), prefs.minimumMs());
@@ -1444,7 +1451,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         }
         if(owner<0) return null;
         if (editor == null && ready && duration > 0 && prefs.sponsor()) {
-            editor = new SegmentEditor(this, tv, prefs, workers, video, duration, this::loadBlocks,
+            editor = new SegmentEditor(this, tv, prefs, workers, video, duration, ()->loadBlocks(true),
                     this::startPreview,owner);
         }
         return editor;
@@ -1456,7 +1463,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         List<SponsorBlock.Segment> choices = new ArrayList<>();
         labels.add("空降设置");
         boolean enabled = prefs.sponsor();
-        if (enabled) labels.add("重新查询片段");
+        if (enabled) labels.add(offline?"联网更新片段":"重新查询片段");
         SegmentEditor drafts = enabled && ready ? editor() : null;
         if (drafts != null) {
             labels.add(drafts.marker(at));
@@ -1481,7 +1488,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         Tv.Choice action = i -> {
             Runnable back = () -> segmentMenu(at, i);
             if (i == 0) tv.sponsorMenu(prefs, this::applyBlockRules, back);
-            else if (i == 1) loadBlocks();
+            else if (i == 1) loadBlocks(true);
             else if (drafts != null && i == 2) drafts.mark(at);
             else if (drafts != null && i == 3) drafts.list(at, back);
             else if (drafts != null && i == 4 && firstMark == 5) drafts.sync(back);
@@ -1623,9 +1630,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
             try {
                 Catalog.Detail info;
                 if(offline) {
-                    List<Video> saved=new ArrayList<>();
-                    for(Offline entry:Offline.list(new java.io.File(getFilesDir(),"offline")))
-                        if(!entry.partial() && entry.video.bvid.equals(v.bvid)) saved.add(entry.video);
+                    List<Video> saved=OfflineExtras.queue(Offline.list(new java.io.File(getFilesDir(),"offline")),v);
                     info=new Catalog.Detail(v,saved,saved,"",0);
                 } else info = cached != null ? cached : request.details(v);
                 if(queue!=null) {
@@ -1668,7 +1673,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                 int active = Episodes.index(info.episodes,v);
                 int target = Episodes.target(active,info.episodes.size(),delta,loop);
                 Video candidate = target < 0 ? null : info.episodes.get(target);
-                Catalog.Detail previous = candidate != null && Episodes.previousPartNeeded(v,candidate,delta)
+                Catalog.Detail previous = !offline && candidate != null && Episodes.previousPartNeeded(v,candidate,delta)
                         ? request.details(candidate) : null;
                 ui.post(() -> {
                     if (partsTask != request) return;
@@ -1687,10 +1692,15 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                         return;
                     }
                     String[] list = new String[info.episodes.size()];
-                    for (int i = 0; i < list.length; i++) list[i] = info.episodes.get(i).label();
+                    if(list.length==0) { tv.note("没有可播放的分集"); return; }
+                    for (int i = 0; i < list.length; i++) {
+                        Video row=info.episodes.get(i);
+                        list[i]=offline && !row.part.isEmpty() && !row.part.equals(row.title)
+                                ? row.title+"    "+row.label() : row.label();
+                    }
                     tv.menu("选集", v.title, list, Math.max(active, 0), index -> {
                         Video next = info.episodes.get(index);
-                        if (next.cid == video.cid) return;
+                        if (next.key().equals(video.key())) return;
                         switchTo(next);
                     }, () -> menu(0));
                 });

@@ -19,6 +19,43 @@ public class OfflineTest {
         return Offline.save(folder.getRoot(),video(page),stream(80000),(pos,data,offset,n)->n,
                 bytes->assertTrue(bytes<=70000));
     }
+    @Test public void marksStayWithTheirPartAndSurviveFailedWrite() throws Exception {
+        Offline item=store(1);
+        File dir=item.file.getParentFile();
+        OfflineExtras.saveMarks(item,Collections.singletonList(new SponsorBlock.Segment(1234,6789,0,"mute","abc")));
+        assertTrue(new File(dir,"segments.json.tmp").mkdir());
+        assertThrows(IOException.class,()->OfflineExtras.saveMarks(item,Collections.emptyList()));
+        SponsorBlock.Segment mark=OfflineExtras.marks(dir,item.video).get(0);
+        assertEquals(1234,mark.start);
+        assertEquals(6789,mark.end);
+        assertEquals("mute",mark.action);
+        assertEquals("abc",mark.id);
+        assertThrows(IOException.class,()->OfflineExtras.marks(dir,video(2)));
+        OfflineExtras.saveMarks(item,Collections.emptyList());
+        assertTrue(OfflineExtras.marks(dir,item.video).isEmpty());
+        assertTrue(Offline.remove(dir));
+    }
+
+    @Test public void cachedAlbumOrdersBySubmissionThenPart() throws Exception {
+        Offline first=store(1),second=store(2);
+        Video other=new Video("BV1234567891",9,101,"前一集","作者","",0,80,1,"",0);
+        Offline previous=Offline.save(folder.getRoot(),other,stream(80000),(p,b,o,n)->n,bytes->{});
+        Catalog.Detail album=new Catalog.Detail(first.video,Collections.singletonList(first.video),
+                java.util.Arrays.asList(other,first.video,second.video),"",1);
+        album.albumId=77;
+        album.albumTitle="测试合集";
+        OfflineExtras.saveAlbum(first,album);
+        OfflineExtras.saveAlbum(previous,album);
+        java.util.List<Video> queue=OfflineExtras.queue(Offline.list(folder.getRoot()),second.video);
+        assertEquals(3,queue.size());
+        assertEquals(other.key(),queue.get(0).key());
+        assertEquals(first.video.key(),queue.get(1).key());
+        assertEquals(second.video.key(),queue.get(2).key());
+        album.albumId=78;
+        OfflineExtras.saveAlbum(previous,album);
+        assertEquals(2,OfflineExtras.queue(Offline.list(folder.getRoot()),first.video).size());
+    }
+
     @Test public void cacheJoinedTracksAndReadBack() throws Exception {
         DashMux mux=new DashMux(DashTest.track(false,2000),DashTest.track(true,2000));
         DashMux.Source a=DashTest.source(true),v=DashTest.source(false);

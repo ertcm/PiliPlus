@@ -5,6 +5,7 @@ import java.util.List;
 
 final class OfflineBatch {
     final LocalLibrary selection;
+    Catalog.Detail source;
     final List<Offline> saved;
 
     OfflineBatch(List<Video> pages,List<Offline> saved) {
