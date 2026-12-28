@@ -1195,7 +1195,11 @@ public final class HomeActivity extends Activity {
             Catalog.Detail[] lastAlbum={source};
             OfflineBatch.Result result=OfflineBatch.execute(videos,task.net,(v,index)->{
                 String label=(index+1)+" / "+videos.size()+"    "+v.label();
-                runOnUiThread(()->{ if(details==task) panel.update(label,rows,null); });
+                runOnUiThread(()->{
+                    if(details!=task) return;
+                    if(action==CacheAction.SAVE) panel.progress(0);
+                    panel.update(label,rows,null);
+                });
                 java.io.File folder=Offline.folder(offlineRoot(),v);
                 if(action==CacheAction.DELETE) {
                     if(!Offline.remove(folder) || !Offline.remove(Offline.partialDir(folder))) throw new Transport.Failure("未能删除缓存");
@@ -1242,7 +1246,9 @@ public final class HomeActivity extends Activity {
                         if(percent==last[0]) return;
                         last[0]=percent;
                         runOnUiThread(()->{
-                            if(details==task) panel.update(label+"\n"+percent+"%    "+
+                            if(details!=task) return;
+                            panel.progress(percent);
+                            panel.update(label+"\n"+percent+"%    "+
                                     count/1024+" / "+stream.bytes/1024+" KB",rows,null);
                         });
                     });

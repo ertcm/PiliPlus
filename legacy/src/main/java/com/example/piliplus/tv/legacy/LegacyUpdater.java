@@ -44,7 +44,9 @@ final class LegacyUpdater {
         Transport net = active = new Transport();
         workers.execute(() -> {
             try {
-                LegacyRelease release = LegacyRelease.latest(net);
+                ReleaseCheck check=ReleaseCheck.inspect(net);
+                LegacyRelease release=check.best();
+                if(release==null) return;
                 host.runOnUiThread(() -> {
                     if (active != net || host.isFinishing()) return;
                     if (release.code > BuildConfig.VERSION_CODE) {
@@ -67,24 +69,35 @@ final class LegacyUpdater {
                 new String[]{"取消"}, 0, i -> stop.run(), stop);
         workers.execute(() -> {
             try {
-                LegacyRelease release = LegacyRelease.latest(net);
+                ReleaseCheck check=ReleaseCheck.inspect(net);
                 host.runOnUiThread(() -> {
                     if (net != active || !dialog.isShowing()) return;
                     dialog.dismiss();
-                    if (release.code <= BuildConfig.VERSION_CODE) {
-                        tv.menu("已是最新版本", "当前兼容版 " + BuildConfig.VERSION_NAME +
-                                "    可用版本 " + release.name, new String[]{"返回"},0,i -> back.run(),back);
-                    } else {
-                        tv.menu("兼容版 " + release.name, release.size/1024 + " KB    " + release.notes,
-                                new String[]{"下载更新", "返回"}, 0, i -> {
-                            if (i == 0) request(release,back); else back.run();
-                        }, back);
-                    }
+                    if(check.best()==null)
+                        new LocalLog(host).record(LocalLog.Area.UPDATE,new Transport.Failure(check.title(BuildConfig.VERSION_CODE)));
+                    offer(check,back,0);
                 });
             } catch (IOException e) {
                 failure(net, dialog, "两个更新源均未返回有效的兼容版清单", () -> check(back), back);
             }
         });
+    }
+
+    private void offer(ReleaseCheck check,Runnable back,int focus) {
+        LegacyRelease release=check.best();
+        boolean newer=release!=null && release.code>BuildConfig.VERSION_CODE;
+        String caption=check.title(BuildConfig.VERSION_CODE);
+        String info="本机 "+BuildConfig.VERSION_NAME+(newer?"    下载 "+release.size/1024+" KB":"")+
+                "\n"+check.summary();
+        String[] options=newer?
+                new String[]{"下载更新","查看完整更新说明","重新检查","返回"}:
+                new String[]{release!=null?"查看更新源和版本说明":"查看检查详情","重新检查","返回"};
+        tv.menu(caption,info,options,focus,i->{
+            if(newer && i==0) request(release,back);
+            else if(i==options.length-1) back.run();
+            else if(i==options.length-2) check(back);
+            else tv.reader(caption+"    上下滚动",check.details(),null,null,()->offer(check,back,i));
+        },back);
     }
 
     private void failure(Transport net, Tv.MenuDialog dialog, String text, Runnable retry, Runnable back) {
@@ -125,6 +138,7 @@ final class LegacyUpdater {
         notice.show(release.name,-1);
         String[] cancel = {"暂停下载"};
         Tv.MenuDialog dialog = tv.menu("下载兼容版 " + release.name, "正在连接…", cancel,0,i -> stop.run(),stop);
+        dialog.progress(0);
         workers.execute(() -> {
             try {
                 String location;
@@ -137,12 +151,11 @@ final class LegacyUpdater {
                             int percent = (int)(100L*count/release.size);
                             if (last[0] == percent) return;
                             last[0] = percent;
-                            String bar = "━━━━━━━━━━━━━━━━━━━━".substring(0, percent/5)
-                                    + "────────────────────".substring(percent/5);
                             host.runOnUiThread(() -> {
                                 if (active != net) return;
                                 notice.show(release.name,percent);
-                                dialog.update(bar + "  " + percent + "%\n"
+                                dialog.progress(percent);
+                                dialog.update((percent==100?"下载完成，正在校验…":percent+"%")+"\n"
                                         + count/1024 + " / " + release.size/1024 + " KB",cancel,null);
                             });
                         });
@@ -184,8 +197,14 @@ final class LegacyUpdater {
     }
 
     private void result(String path, Runnable back,LegacyRelease release) {
-        installer=tv.menu("已校验兼容版安装包",path,new String[]{"安装 · 选择安装器","返回"},0,i -> {
-            if (i == 1) back.run();
+        installer=tv.menu("已校验兼容版安装包",path,new String[]{"安装 · 选择安装器","安装帮助","返回"},0,i -> {
+            if (i == 2) back.run();
+            else if(i==1) tv.reader("安装帮助",path+"\n\n"+
+                    (Build.VERSION.SDK_INT<26
+                    ?"旧电视的系统安装器可能会拦截未知来源的安装。请核对应用和来源后按电视的安全提示操作，返回此页可重新选择安装器。"
+                    :"若系统提示没有安装权限，按提示进入此应用的安装授权页，返回后再次选择安装器。")+
+                    "\n\n若安装器仍然无法打开，可在文件管理器中打开上方列出的 APK。未导出到 Download 时，可检查可用存储空间和写入权限，然后重新检查更新。"+
+                    "\n\n文件校验值（SHA-256）\n"+release.hash,null,null,()->result(path,back,release));
             else { result(path,back,release); install(true,release); }
         },back);
     }
@@ -210,7 +229,9 @@ final class LegacyUpdater {
         }
         Intent intent = new Intent(Intent.ACTION_VIEW).setDataAndType(UpdateProvider.URI,UpdateProvider.MIME)
                 .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION);
-        if(Build.VERSION.SDK_INT<24 && needsFile(intent)) {
+        // ICS can claim content:// support but parse only the URI path as a File.
+        // Use only the verified, app-owned copy in a dedicated directory on pre-N.
+        if(Build.VERSION.SDK_INT<24) {
             Transport owner=active;
             Tv.MenuDialog panel=installer;
             workers.execute(()->{
@@ -234,12 +255,6 @@ final class LegacyUpdater {
             return;
         }
         launch(intent,choose);
-    }
-
-    // Called only before Android 7, well before package visibility filtering.
-    @android.annotation.SuppressLint("QueryPermissionsNeeded")
-    private boolean needsFile(Intent intent) {
-        return intent.resolveActivity(host.getPackageManager())==null;
     }
 
     private void launch(Intent intent,boolean choose) {

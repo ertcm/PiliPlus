@@ -185,6 +185,7 @@ final class Tv {
     static final class MenuDialog extends Dialog {
         final ListView list;
         private final TextView description;
+        private android.widget.ProgressBar meter;
         private String[] rows;
         private Choice choice;
         boolean stayOpen;
@@ -199,6 +200,28 @@ final class Tv {
             description = tv.label("", 20, tv.theme.muted, false);
             description.setMaxLines(3);
             description.setPadding(0, tv.px(7), 0, 0);
+        }
+
+        void progress(int percent) {
+            if(!isShowing()) return;
+            if(meter==null) {
+                meter=new android.widget.ProgressBar(tv.host,null,android.R.attr.progressBarStyleHorizontal);
+                meter.setIndeterminate(false);
+                meter.setMax(100);
+                android.graphics.drawable.ClipDrawable fill=new android.graphics.drawable.ClipDrawable(
+                        tv.shape(tv.theme.accent,6),Gravity.START,android.graphics.drawable.ClipDrawable.HORIZONTAL);
+                android.graphics.drawable.LayerDrawable layers=new android.graphics.drawable.LayerDrawable(
+                        new android.graphics.drawable.Drawable[]{tv.shape(tv.theme.selector,6),fill});
+                layers.setId(0,android.R.id.background);
+                layers.setId(1,android.R.id.progress);
+                meter.setProgressDrawable(layers);
+                meter.setPadding(0,0,0,0);
+                LinearLayout parent=(LinearLayout)description.getParent();
+                LinearLayout.LayoutParams box=new LinearLayout.LayoutParams(FILL,tv.px(12));
+                box.topMargin=tv.px(12);
+                parent.addView(meter,parent.indexOfChild(list),box);
+            }
+            meter.setProgress(percent);
         }
 
         void richDescription(CharSequence text) { description.setText(text); }

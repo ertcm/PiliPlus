@@ -15,11 +15,19 @@ final class LegacyRelease {
     final String name, hash, notes, file;
     final int code, size, source;
 
+    private static int number(JSONObject json,String key) throws JSONException,IOException {
+        Object value=json.get(key);
+        if(!(value instanceof Integer || value instanceof Long)) throw new IOException("Expected integer");
+        long n=((Number)value).longValue();
+        if(n<=0 || n>Integer.MAX_VALUE) throw new IOException("Out of range");
+        return (int)n;
+    }
+
     LegacyRelease(JSONObject json, int index) throws JSONException, IOException {
         name = json.getString("versionName");
-        code = json.getInt("versionCode");
+        code = number(json,"versionCode");
         hash = json.getString("sha256");
-        size = json.getInt("size");
+        size = number(json,"size");
         source = index;
         notes = json.optString("notes", "");
         file = "PiliPlus-TV-" + name + "-Legacy.apk";
@@ -37,7 +45,12 @@ final class LegacyRelease {
                 "https://github.com/ertcm/PiliPlus") + "/releases/download/tv-v" + name + "/" + file;
     }
 
+    static boolean needsIsrg(HttpUrl u,int mirror,int sdk) {
+        return sdk<=25 && mirror==1 && allowed(u,mirror);
+    }
+
     static boolean allowed(HttpUrl u, int mirror) {
+        if(mirror!=0 && mirror!=1) return false;
         return u != null && u.isHttps() && u.port() == 443 && u.username().isEmpty() &&
                 u.password().isEmpty() && (mirror == 0 ?
                 Arrays.asList("gitee.com", "foruda.gitee.com").contains(u.host()) :
@@ -49,37 +62,32 @@ final class LegacyRelease {
 
     static void get(Transport net, int mirror, String raw, long offset, Reader reader) throws IOException {
         HttpUrl url = HttpUrl.parse(raw);
+        boolean useSystem=false;
         for (int n = 0; n < 5 && allowed(url, mirror); n++) {
             Request.Builder req = new Request.Builder().url(url).header("Accept-Encoding","identity");
             if (offset > 0) req.header("Range","bytes=" + offset + "-");
-            Call call = net.register(Transport.client(false).newCall(req.build()), offset < 0 ? 9 : 180);
+            boolean bundled=!useSystem && needsIsrg(url,mirror,android.os.Build.VERSION.SDK_INT);
+            Call call = net.register(Transport.client(bundled).newCall(req.build()), offset < 0 ? 9 : 180);
             try (Response r = call.execute()) {
                 if (r.isRedirect()) {
                     String next = r.header("Location");
                     url = next == null ? null : url.resolve(next);
+                    useSystem=false;
                     continue;
                 }
                 if (offset > 0 && r.code() == 416) throw new RangeRejected();
                 if (!r.isSuccessful()) throw Transport.httpFailure(r.code());
                 reader.read(r);
                 return;
+            } catch(javax.net.ssl.SSLHandshakeException e) {
+                // A GitHub endpoint can move to a different public CA. Retry the GET
+                // with the system trust store only if certificate validation failed.
+                if(!bundled || !(e.getCause() instanceof java.security.cert.CertificateException)) throw e;
+                useSystem=true;
+                n--;
             } finally { net.finished(call); }
         }
         throw new IOException("Unexpected redirect");
-    }
-
-    static LegacyRelease latest(Transport net) throws IOException {
-        LegacyRelease best = null;
-        for (int i = 0; i < FEEDS.length && !net.closed(); i++) {
-            try {
-                byte[][] bytes = new byte[1][];
-                get(net, i, FEEDS[i], -1, r -> bytes[0] = Transport.bounded(r.body().byteStream(), 32768));
-                LegacyRelease item = new LegacyRelease(new JSONObject(new String(bytes[0],"UTF-8")), i);
-                if (best == null || item.code > best.code) best = item;
-            } catch (IOException | JSONException ignored) { }
-        }
-        if (best == null) throw new IOException("No compatible feed");
-        return best;
     }
 
     interface Progress { void update(long bytes); }
@@ -126,6 +134,11 @@ final class LegacyRelease {
                 fetch.get(mirror, offset, r -> {
                     boolean resume = append(r.code(), r.header("Content-Range"), offset, size);
                     long count = resume ? offset : 0;
+                    if(r.body()==null) throw new IOException("Missing APK");
+                    long length=r.body().contentLength();
+                    String type=r.header("Content-Type","");
+                    if((length>=0 && length!=size-count) || type.toLowerCase(java.util.Locale.ROOT).startsWith("text/"))
+                        throw new IOException("Invalid APK response");
                     try (OutputStream out = new FileOutputStream(path,resume)) {
                         InputStream in = r.body().byteStream();
                         byte[] buf = new byte[32768];
@@ -138,6 +151,11 @@ final class LegacyRelease {
                     }
                 });
                 if (matches(path)) return path;
+                if(offset>0 && path.length()==size) {
+                    // A corrupt prefix must not poison both mirrors.
+                    fullRequest=true;
+                    i--;
+                }
             } catch (IOException e) {
                 if (net.closed()) throw e;
                 if (offset > 0 && e instanceof RangeRejected) {

@@ -73,6 +73,8 @@ final class Transport {
     static String explain(Throwable e) {
         if (e instanceof OutOfMemoryError) return "应用内存不足，请返回后重试";
         if (e instanceof Failure) return e.getMessage();
+        if (e instanceof java.net.UnknownHostException)
+            return "域名解析失败，请检查网络或 DNS";
         if (e instanceof SSLException || e instanceof GeneralSecurityException)
             return "安全连接失败，请检查电视日期和系统证书";
         if (e instanceof SocketTimeoutException || e instanceof InterruptedIOException)
@@ -113,8 +115,8 @@ final class Transport {
         }
     }
 
-    // Only used for selected community hosts on systems released before ISRG entered the
-    // Android CA store. Never install these roots into the device or other clients.
+    // Limited to approved community and GitHub update hosts on older Android.
+    // Never install these roots into the device or other clients.
     static KeyStore communityRoots() throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
         store.load(null, null);

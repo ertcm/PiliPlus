@@ -8,7 +8,7 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LegacyReleaseTest {
-    private JSONObject sample() throws Exception {
+    private JSONObject sample() throws org.json.JSONException {
         return new JSONObject().put("package",LegacyRelease.PACKAGE).put("versionName","2.4.2")
                 .put("versionCode",20400002).put("size",4096)
                 .put("sha256",String.join("",Collections.nCopies(64,"a")));
@@ -37,6 +37,20 @@ public class LegacyReleaseTest {
             data.setLength(4095);
             assertFalse(release.matches(file));
         } finally { file.delete(); }
+    }
+
+    @Test public void legacyUpdateTrustIsLimitedToHttpsGithubHosts() {
+        for(String host:new String[]{"github.com","raw.githubusercontent.com","objects.githubusercontent.com","release-assets.githubusercontent.com"}) {
+            HttpUrl url=HttpUrl.get("https://"+host+"/file");
+            assertTrue(LegacyRelease.needsIsrg(url,1,14));
+            assertTrue(LegacyRelease.needsIsrg(url,1,25));
+            assertFalse(LegacyRelease.needsIsrg(url,1,26));
+            assertFalse(LegacyRelease.needsIsrg(url,0,19));
+        }
+        assertFalse(LegacyRelease.needsIsrg(HttpUrl.get("https://gitee.com/"),0,14));
+        assertFalse(LegacyRelease.needsIsrg(HttpUrl.get("http://github.com/"),1,23));
+        assertFalse(LegacyRelease.needsIsrg(HttpUrl.get("https://github.com.example.org/"),1,23));
+        assertFalse(LegacyRelease.allowed(HttpUrl.get("https://github.com/"),2));
     }
 
     @Test public void constrainRedirects() {
@@ -123,7 +137,9 @@ public class LegacyReleaseTest {
                 okhttp3.Response.Builder b=new okhttp3.Response.Builder()
                         .request(new okhttp3.Request.Builder().url(release.url(mirror)).build())
                         .protocol(okhttp3.Protocol.HTTP_1_1).message("ok").code(offset==0?200:206)
-                        .body(okhttp3.ResponseBody.create(null,java.util.Arrays.copyOfRange(bytes,(int)offset,offset==0?prefix:bytes.length)));
+                        // The first connection stops before its declared Content-Length.
+                        .body(okhttp3.ResponseBody.create(null,bytes.length-offset,new okio.Buffer().write(
+                                bytes,(int)offset,offset==0?prefix:bytes.length-(int)offset)));
                 if(offset!=0) b.header("Content-Range","bytes "+offset+"-"+(bytes.length-1)+"/"+bytes.length);
                 try(okhttp3.Response r=b.build()) { reader.read(r); }
             });
@@ -132,6 +148,87 @@ public class LegacyReleaseTest {
             File copy=LegacyUpdater.exportLegacy(new File(cache,"Download"),apk,release);
             assertTrue(release.matches(copy));
         }
+    }
+
+    @Test public void distinguishMissingStaleAndCurrentFeeds() {
+        ReleaseCheck one=new ReleaseCheck(i->{
+            if(i==0) throw new IOException();
+            return sample();
+        });
+        assertEquals(1,one.best().source);
+        assertFalse(one.both());
+        assertFalse(one.title(20400002).contains("已是最新"));
+        assertTrue(one.title(20400001).contains("发现"));
+        ReleaseCheck unavailable=new ReleaseCheck(i->{ throw new IOException(); });
+        assertNull(unavailable.best());
+        assertFalse(unavailable.title(20400002).contains("已是最新"));
+        ReleaseCheck equal=new ReleaseCheck(i->sample().put("notes","可滚动的更新说明"));
+        assertEquals(0,equal.best().source);
+        assertTrue(equal.details().contains("可滚动的更新说明"));
+        assertTrue(equal.title(20400002).contains("已是最新"));
+        assertTrue(equal.title(20400003).contains("高于"));
+        ReleaseCheck stale=new ReleaseCheck(i->i==0?sample():sample().put("versionName","2.4.3").put("versionCode",20400003));
+        assertEquals(1,stale.best().source);
+        assertTrue(stale.summary().contains("2.4.2"));
+        assertTrue(stale.summary().contains("2.4.3"));
+    }
+
+    @Test public void diagnosticsDoNotExposeRawUrls() {
+        ReleaseCheck result=new ReleaseCheck(i->{
+            if(i==0) throw new java.net.UnknownHostException("private-url");
+            throw Transport.httpFailure(404);
+        });
+        assertTrue(result.summary().contains("DNS"));
+        assertTrue(result.summary().contains("404"));
+        assertFalse(result.summary().contains("private-url"));
+        assertNull(result.best());
+    }
+
+    @Test public void conflictingMirrorsCannotPromptDownload() {
+        ReleaseCheck conflict=new ReleaseCheck(i->i==0?sample():sample().put("size",4097));
+        assertTrue(conflict.conflict);
+        assertNull(conflict.best());
+        assertTrue(conflict.title(20400001).contains("不一致"));
+        ReleaseCheck different=new ReleaseCheck(i->i==1?sample():sample().put("sha256",
+                String.join("",Collections.nCopies(64,"b"))));
+        assertTrue(different.conflict);
+        assertNull(different.best());
+    }
+
+    @Test public void strictIntegerFieldsAreNotTruncated() {
+        for(Object bad:new Object[]{4096.1,"4096",4294971392L,JSONObject.NULL})
+            assertThrows(IOException.class,()->new LegacyRelease(sample().put("size",bad),0));
+        assertThrows(IOException.class,()->new LegacyRelease(sample().put("versionCode",20400002.5),0));
+    }
+
+    @Test public void failedMirrorAndCorruptResumeCanRecover() throws Exception {
+        LegacyRelease release=new LegacyRelease(sample().put("sha256",
+                "ad7facb2586fc6e966c004d7d1d16b024f5805ff7cb47c7a85dabd8b48892ca7"),0);
+        File dir=folder.newFolder();
+        try(FileOutputStream out=new FileOutputStream(new File(dir,release.hash+".part"))) { out.write(42); }
+        java.util.List<Long> offsets=new java.util.ArrayList<>();
+        File apk=release.download(dir,n->{},()->false,(mirror,offset,reader)->{
+            offsets.add(offset);
+            if(mirror==0) throw new IOException();
+            try(okhttp3.Response r=response((int)offset)) { reader.read(r); }
+        });
+        assertEquals(java.util.Arrays.asList(1L,1L,0L),offsets);
+        assertTrue(release.matches(apk));
+    }
+
+    @Test public void rejectLoginPagesAndWrongLengthsBeforeTruncating() throws Exception {
+        LegacyRelease release=new LegacyRelease(sample(),0);
+        File dir=folder.newFolder();
+        File part=new File(dir,release.hash+".part");
+        try(FileOutputStream out=new FileOutputStream(part)) { out.write(42); }
+        assertThrows(IOException.class,()->release.download(dir,n->{},()->false,(mirror,offset,reader)->{
+            okhttp3.Response.Builder builder=response(0).newBuilder();
+            if(mirror==0) builder.header("Content-Type","Text/HTML; charset=utf-8");
+            else builder.body(okhttp3.ResponseBody.create(null,new byte[20]));
+            try(okhttp3.Response bad=builder.build()) { reader.read(bad); }
+        }));
+        assertEquals(1,part.length());
+        try(FileInputStream in=new FileInputStream(part)) { assertEquals(42,in.read()); }
     }
 
     @Test public void resumeOnlyAtExpectedByte() throws Exception {
