@@ -1,0 +1,4 @@
+<resources>
+    <string name="login_tv">TV 扫码登录 · 仅本次运行有效</string>
+    <string name="login_web">网页扫码登录 · 仅本次运行有效</string>
+</resources>

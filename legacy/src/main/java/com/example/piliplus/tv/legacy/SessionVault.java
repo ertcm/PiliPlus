@@ -53,6 +53,7 @@ final class SessionVault {
         if(iv.length!=12) throw new IOException();
         String extra=login.writable() && login.until!=Long.MAX_VALUE ?
                 "\n"+login.csrf+"\n"+login.uid+"\n"+login.until : "";
+        if(!extra.isEmpty() && !login.access.isEmpty()) extra+="\n"+login.access;
         byte[] data=cipher.doFinal((cookie.expiresAt()+"\n"+cookie.value()+extra).getBytes("UTF-8"));
         byte[] result=Arrays.copyOf(iv,iv.length+data.length);
         System.arraycopy(data,0,result,iv.length,data.length);
@@ -64,7 +65,7 @@ final class SessionVault {
     }
 
     static Account.Login unpack(SecretKey key,byte[] data,long now) throws Exception {
-        if(key==null || data.length<29 || data.length>2200) throw new IOException();
+        if(key==null || data.length<29 || data.length>2500) throw new IOException();
         Cipher cipher=Cipher.getInstance("AES/GCM/NoPadding");
         cipher.init(Cipher.DECRYPT_MODE,key,new GCMParameterSpec(128,data,0,12));
         String plain=new String(cipher.doFinal(data,12,data.length-12),"UTF-8");
@@ -77,8 +78,10 @@ final class SessionVault {
         Cookie cookie=new Cookie.Builder().name("SESSDATA").value(value).expiresAt(until)
                 .domain("bilibili.com").path("/").secure().httpOnly().build();
         if(fields.length==1) return new Account.Login(cookie,"",0,0);
-        if(fields.length!=4 || !fields[1].matches("[a-fA-F0-9]{32}")) throw new IOException();
-        return new Account.Login(cookie,fields[1],Long.parseLong(fields[2]),Long.parseLong(fields[3]));
+        if((fields.length!=4 && fields.length!=5) || !fields[1].matches("[a-fA-F0-9]{32}")) throw new IOException();
+        String access=fields.length==5?fields[4]:"";
+        if(fields.length==5 && !access.matches("[a-zA-Z0-9_-]{16,256}")) throw new IOException();
+        return new Account.Login(cookie,fields[1],Long.parseLong(fields[2]),Long.parseLong(fields[3]),access);
     }
 
     Account.Login read() throws Exception {

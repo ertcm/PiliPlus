@@ -21,9 +21,13 @@ final class Account {
     private static final String ROOT="https://passport.bilibili.com/x/passport-login/web/qrcode/";
     static final class Login {
         final Cookie session;
-        final String csrf;
+        final String csrf,access;
         final long uid, until;
         Login(Cookie session,String csrf,long uid,long until) {
+            this(session,csrf,uid,until,"");
+        }
+        Login(Cookie session,String csrf,long uid,long until,String access) {
+            this.access=access;
             this.session=session;
             this.csrf=csrf;
             this.uid=uid;
@@ -214,6 +218,14 @@ final class Account {
                 },back);
             return;
         }
+        tv.menu("扫码登录","使用哔哩哔哩手机客户端扫码，确认前请核对设备。",
+                new String[]{"TV 扫码登录","网页扫码登录"},0,i->openQr(back,i==0),back);
+    }
+
+    private boolean tvMode;
+
+    private void openQr(Runnable back,boolean mode) {
+        tvMode=mode;
         Dialog box=new Dialog(host);
         dialog=box;
         box.requestWindowFeature(android.view.Window.FEATURE_NO_TITLE);
@@ -275,21 +287,26 @@ final class Account {
     private void request(Transport task,String key,int failures) {
         if(net!=task) return;
         if(key!=null && SystemClock.elapsedRealtime()>=expires) { fail("二维码已过期，请刷新"); return; }
+        boolean mode=tvMode;
         workers.execute(()->{
             try {
                 HttpUrl url=key==null ? HttpUrl.get(ROOT+"generate") :
                         HttpUrl.get(ROOT+"poll").newBuilder().addQueryParameter("qrcode_key",key).build();
-                Call call=task.start(new Request.Builder().url(url).header("User-Agent","Mozilla/5.0")
+                Call call=task.start(mode?TvLogin.request(key):new Request.Builder().url(url).header("User-Agent","Mozilla/5.0")
                         .header("Cache-Control","no-store").build(),10);
                 try(Response response=call.execute()) {
                     if(!response.isSuccessful() || response.body()==null) throw new IOException();
                     JSONObject root=new JSONObject(new String(Transport.bounded(response.body().byteStream(),65536),"UTF-8"));
-                    if(root.getInt("code")!=0) throw new IOException();
-                    JSONObject data=root.getJSONObject("data");
+                    int result=root.getInt("code");
+                    if(result!=0 && (key==null || !mode)) throw new IOException();
+                    JSONObject data=result==0?root.getJSONObject("data"):null;
                     if(key==null) {
-                        String token=data.getString("qrcode_key");
+                        String token=data.getString(mode?"auth_code":"qrcode_key");
                         if(token.isEmpty() || token.length()>256) throw new IOException();
-                        BitMatrix bits=qr(data.getString("url"),Math.min(640,host.getResources().getDisplayMetrics().heightPixels/2));
+                        String link=data.getString("url");
+                        int size=Math.min(640,host.getResources().getDisplayMetrics().heightPixels/2);
+                        if(mode) TvLogin.check(link,token);
+                        BitMatrix bits=mode?new QRCodeWriter().encode(link,BarcodeFormat.QR_CODE,size,size):qr(link,size);
                         int n=bits.getWidth();
                         Bitmap bitmap=Bitmap.createBitmap(n,n,Bitmap.Config.RGB_565);
                         int[] row=new int[n];
@@ -300,17 +317,17 @@ final class Account {
                         ui.post(()->{
                             if(net!=task) return;
                             image.setImageBitmap(bitmap);
-                            status.setText("用哔哩哔哩扫码登录 · 仅本次运行有效");
+                            status.setText(mode?R.string.login_tv:R.string.login_web);
                             expires=SystemClock.elapsedRealtime()+180000;
                             ui.postDelayed(()->request(task,token,0),2000);
                         });
                     } else {
-                        int code=data.getInt("code");
-                        Login value=code==0 ? parseLogin(response.headers(),url) : null;
+                        int code=mode?result:data.getInt("code");
+                        Login value=code==0 ? (mode?TvLogin.parse(data,System.currentTimeMillis()):parseLogin(response.headers(),url)) : null;
                         ui.post(()->{
                             if(net!=task) return;
                             if(code==0) { remembered=false; session=value; tv.note("登录成功"); dialog.dismiss(); return; }
-                            if(code!=86090 && code!=86101) { fail("二维码失效，请刷新"); return; }
+                            if(code!=86090 && code!=(mode?86039:86101)) { fail("二维码失效，请刷新"); return; }
                             if(code==86090) status.setText("已扫码，请在手机上确认");
                             ui.postDelayed(()->request(task,key,0),2000);
                         });
