@@ -7,11 +7,13 @@ import java.util.Set;
 
 /** Retain both the loaded page and last remote selection for each section. */
 final class Shelf {
-    static final int POPULAR = 0, RANK = 1, SEARCH = 2, STARS = 3, HISTORY = 4, SETTINGS = 5;
-    static final String[] TITLES = {"热门", "排行榜", "搜索", "收藏", "观看记录", "设置"};
+    static final int RECOMMEND = 0, POPULAR = 1, RANK = 2, WEEKLY = 3, PRECIOUS = 4,
+            SEARCH = 5, STARS = 6, HISTORY = 7, PGC = 8, LIVE = 9, SETTINGS = 10;
+    static final String[] TITLES = {"推荐", "热门", "排行榜", "每周必看", "入站必刷", "搜索", "收藏", "观看记录", "番剧", "直播", "设置"};
     final List<Video> items = new ArrayList<>();
     final int type;
     int selected, fetched;
+    int week;
     String query = "", error;
     boolean loading, slow, end, cached;
     Catalog task;
@@ -19,7 +21,7 @@ final class Shelf {
 
     boolean local() { return type == STARS || type == HISTORY; }
     boolean searchEmpty() { return type == SEARCH && query.length() == 0; }
-    boolean needData() { return !local() && !searchEmpty() && fetched == 0 && !loading && error == null; }
+    boolean needData() { return type!=LIVE && type!=PGC && type!=SETTINGS && !local() && !searchEmpty() && fetched == 0 && !loading && error == null; }
 
     boolean markSlow(Catalog request) {
         if (!loading || task != request) return false;
@@ -47,7 +49,8 @@ final class Shelf {
         fetched = 1;
     }
 
-    boolean publicFeed() { return type == POPULAR || type == RANK; }
+    static boolean publicFeed(int type) { return type >= RECOMMEND && type <= PRECIOUS; }
+    boolean publicFeed() { return publicFeed(type); }
 
     void preview(List<Video> data) {
         if (!publicFeed() || fetched != 0 || data.isEmpty()) return;
@@ -65,7 +68,7 @@ final class Shelf {
         Set<String> ids = new HashSet<>();
         for (Video item : items) ids.add(item.bvid);
         for (Video item : data) if (ids.add(item.bvid)) items.add(item);
-        end = type == RANK || Video.validId(query) || items.size() == start || items.size() >= 480;
+        end = type == RANK || type == WEEKLY || type == PRECIOUS || Video.validId(query) || items.size() == start || items.size() >= 480;
         if (page > 1 && items.size() != start) selected = start;
         fetched = page;
         error = null;

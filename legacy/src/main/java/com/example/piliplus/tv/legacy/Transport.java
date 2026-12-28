@@ -39,9 +39,24 @@ import okhttp3.TlsVersion;
 /** Each screen or stream owns its calls. Cancel also interrupts a blocked read. */
 final class Transport {
     private static final String API = "https://api.bilibili.com/x/";
+    static final String DESKTOP = "Mozilla/5.0 (Macintosh; Intel Mac OS X 10_15_7) " +
+            "AppleWebKit/605.1.15 (KHTML, like Gecko) Version/15.2 Safari/605.1.15";
     private static final String UA = "Mozilla/5.0 (Linux; Android 7.0; Android TV) AppleWebKit/537.36 " +
             "(KHTML, like Gecko) Chrome/110.0.0.0 Safari/537.36";
     private static OkHttpClient client, community;
+    static volatile ProxySettings routing=new ProxySettings(0,"");
+
+    static synchronized void configure(ProxySettings next) {
+        if(next.mode==routing.mode && next.address.equals(routing.address)) return;
+        final OkHttpClient old=client,oldCommunity=community;
+        client=null;
+        community=null;
+        routing=next;
+        cleanup(()->{
+            if(old!=null) old.connectionPool().evictAll();
+            if(oldCommunity!=null) oldCommunity.connectionPool().evictAll();
+        });
+    }
     // TLS shutdown can write a close_notify record. This includes paths
     // entered through Call.cancel() and Response.close() on some versions
     // of Conscrypt. Never perform either operation on the activity thread.
@@ -49,6 +64,7 @@ final class Transport {
             r -> new Thread(r, "legacy-close"));
     private final Set<Call> calls = new HashSet<>();
     private volatile boolean cancelled;
+    static volatile boolean retryPublic = true;
 
     static class Failure extends IOException {
         Failure(String reason) { super(reason); }
@@ -65,7 +81,7 @@ final class Transport {
         return "数据格式异常，请稍后重试";
     }
 
-    private static synchronized OkHttpClient client(boolean supplemental) throws IOException {
+    static synchronized OkHttpClient client(boolean supplemental) throws IOException {
         if (supplemental && community != null) return community;
         if (!supplemental && client != null) return client;
         try {
@@ -80,6 +96,7 @@ final class Transport {
             SSLContext context = SSLContext.getInstance("TLS", Conscrypt.newProvider());
             context.init(null, new TrustManager[]{trust}, null);
             OkHttpClient built = new OkHttpClient.Builder()
+                .proxy(routing.proxy)
                 .sslSocketFactory(context.getSocketFactory(), trust)
                 .connectionSpecs(Collections.singletonList(new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
                     .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2).build()))
@@ -96,7 +113,7 @@ final class Transport {
         }
     }
 
-    // Only used for bsb.prts.cc on systems released before ISRG entered the
+    // Only used for selected community hosts on systems released before ISRG entered the
     // Android CA store. Never install these roots into the device or other clients.
     static KeyStore communityRoots() throws GeneralSecurityException, IOException {
         KeyStore store = KeyStore.getInstance(KeyStore.getDefaultType());
@@ -118,10 +135,13 @@ final class Transport {
         if (raw.startsWith("//")) raw = "https:" + raw;
         if (raw.startsWith("http://")) raw = "https://" + raw.substring(7);
         HttpUrl url = HttpUrl.parse(raw);
-        if (url != null && url.isHttps() && url.port() == 443 && url.username().isEmpty() &&
+        // The official player can return HTTPS media edges on 4483.
+        // Never allow that port for APIs, images or arbitrary hosts.
+        if (url != null && url.isHttps() && (url.port() == 443 ||
+                (url.port()==4483 && url.host().endsWith(".edge.mountaintoys.cn"))) && url.username().isEmpty() &&
                 url.password().isEmpty() && url.fragment() == null) {
             String host = url.host();
-            if (host.equals("api.bilibili.com") || host.equals("comment.bilibili.com") ||
+            if (host.equals("api.bilibili.com") || host.equals("api.live.bilibili.com") || host.equals("comment.bilibili.com") ||
                 host.endsWith(".hdslb.com") || host.endsWith(".bilivideo.com") ||
                 host.endsWith(".bilivideo.cn") || host.endsWith(".biliimg.com") ||
                 host.endsWith(".bilivideo.net") ||
@@ -133,8 +153,37 @@ final class Transport {
     static Request.Builder request(String raw) throws IOException {
         HttpUrl url = checked(raw);
         Request.Builder b = new Request.Builder().url(url);
+        // Media transfers are native OkHttp reads, not browser navigation.
+        if(mediaHost(url)) return b.header("Referer","https://www.bilibili.com/");
+        if(url.host().equals("api.live.bilibili.com"))
+            return b.header("User-Agent",DESKTOP).header("Referer","https://live.bilibili.com/")
+                    .header("Origin","https://live.bilibili.com");
+        Account.attach(b,url);
         if (url.host().equals("bsb.prts.cc")) {
             return b.header("Origin", "PiliPlus").header("X-Ext-Version", BuildConfig.VERSION_NAME);
+        }
+        if(url.host().equals("api.bilibili.com") && url.encodedPath().equals("/x/article/view"))
+            return b.header("User-Agent",DESKTOP).header("Origin","https://www.bilibili.com")
+                    .header("Referer","https://www.bilibili.com/read/cv"+url.queryParameter("id")+"/");
+        if(url.host().equals("api.bilibili.com") && url.encodedPath().startsWith("/x/polymer/web-dynamic/v1/")) {
+            String mid=url.queryParameter("host_mid");
+            return b.header("User-Agent",DESKTOP).header("Origin","https://space.bilibili.com")
+                    .header("Referer",mid==null?"https://www.bilibili.com/":"https://space.bilibili.com/"+mid+
+                            (url.encodedPath().contains("/opus/")?"/opus":"/dynamic"));
+        }
+        if (url.host().equals("api.bilibili.com") && (url.encodedPath().equals("/x/space/wbi/arc/search") ||
+                url.encodedPath().startsWith("/x/polymer/web-space/") ||
+                url.encodedPath().equals("/x/series/archives")))
+            return b.header("Origin","https://space.bilibili.com")
+                    .header("Referer","https://space.bilibili.com/" + url.queryParameter("mid"))
+                    .header("User-Agent",DESKTOP);
+        if (url.host().equals("api.bilibili.com") &&
+                url.encodedPath().startsWith("/x/web-interface/popular/series/")) {
+            String number = url.queryParameter("number");
+            return b.header("Origin","https://www.bilibili.com")
+                    .header("Referer","https://www.bilibili.com/v/popular/weekly" +
+                            (number == null ? "" : "?num=" + number))
+                    .header("User-Agent",DESKTOP);
         }
         return b.header("User-Agent", UA).header("Referer", "https://www.bilibili.com/");
     }
@@ -157,9 +206,47 @@ final class Transport {
 
     boolean closed() { return cancelled; }
 
+    static boolean mediaHost(HttpUrl url) {
+        String h=url.host();
+        return h.endsWith(".bilivideo.com") || h.endsWith(".bilivideo.cn") ||
+                h.endsWith(".bilivideo.net") || h.endsWith(".mountaintoys.cn");
+    }
+
+    static Request mediaRedirect(Request from,String location) throws IOException {
+        HttpUrl next=location==null?null:from.url().resolve(location);
+        if(next==null || !next.isHttps() || next.equals(from.url()) || !from.url().isHttps() ||
+                !mediaHost(from.url()) || !next.username().isEmpty() || !next.password().isEmpty() ||
+                next.fragment()!=null || next.toString().length()>16384)
+            throw new Failure("媒体线路跳转无效");
+        // These two delivery nodes are redirect destinations only. Never
+        // accept them as ordinary API, image, or initial playback URLs.
+        boolean delivery=from.url().host().endsWith(".bilivideo.com") && next.port()==443 &&
+                (next.host().equals("zz12.yirujs.com") || next.host().equals("zz13.yirujs.com"));
+        if(!delivery && !mediaHost(next)) throw new Failure("媒体线路跳转无效");
+        Request.Builder target=delivery?new Request.Builder().url(next)
+                .header("Referer","https://www.bilibili.com/"):request(next.toString());
+        target.header("Accept-Encoding","identity");
+        String range=from.header("Range");
+        if(range!=null) target.header("Range",range);
+        return target.build();
+    }
+
     Call start(Request request, int timeoutSeconds) throws IOException {
         boolean communityHost = request.url().host().equals("bsb.prts.cc");
         OkHttpClient base = client(communityHost && android.os.Build.VERSION.SDK_INT <= 25);
+        if(request.method().equals("GET") && mediaHost(request.url())) {
+            base=base.newBuilder().addInterceptor(chain->{
+                Request current=chain.request();
+                for(int hops=0;;hops++) {
+                    Response response=chain.proceed(current);
+                    if(!response.isRedirect()) return response;
+                    try {
+                        if(hops>=3) throw new Failure("媒体线路跳转次数过多");
+                        current=mediaRedirect(current,response.header("Location"));
+                    } finally { response.close(); }
+                }
+            }).build();
+        }
         if (!request.method().equals("GET")) {
             // POST cannot safely be sent twice, even on a 503 with Retry-After: 0.
             AtomicBoolean sent = new AtomicBoolean();
@@ -168,7 +255,10 @@ final class Transport {
                 return chain.proceed(chain.request());
             }).build();
         }
-        Call call = base.newCall(request);
+        return register(base.newCall(request), timeoutSeconds);
+    }
+
+    Call register(Call call, int timeoutSeconds) throws IOException {
         if (timeoutSeconds > 0) call.timeout().timeout(timeoutSeconds, TimeUnit.SECONDS);
         synchronized (this) {
             if (cancelled) throw new InterruptedIOException();
@@ -225,7 +315,7 @@ final class Transport {
         try {
             return read(url, limit, 8, allowMissing, parser);
         } catch (SocketException | InterruptedIOException | EOFException transientError) {
-            if (cancelled || Thread.currentThread().isInterrupted()) throw transientError;
+            if (!retryPublic || cancelled || Thread.currentThread().isInterrupted()) throw transientError;
             return read(fallback, limit, 10, allowMissing, parser);
         }
     }
@@ -255,7 +345,7 @@ final class Transport {
             try {
                 return new String(read(url, limit, feedTimeout(sdk, attempt), false), "UTF-8");
             } catch (SocketException | InterruptedIOException | EOFException error) {
-                if (feedTimeout(sdk, attempt + 1) == 0 || cancelled ||
+                if (!retryPublic || feedTimeout(sdk, attempt + 1) == 0 || cancelled ||
                         Thread.currentThread().isInterrupted()) throw error;
             }
         }

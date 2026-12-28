@@ -5,6 +5,26 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class SoftwarePlayerTest {
+    @Test public void scaledClockAndDanmaku() {
+        SoftwarePlayer.FrameClock c=new SoftwarePlayer.FrameClock();
+        for(int rate=50;rate<=200;rate+=5) {
+            c.rate(rate);
+            c.start(7200000,10000);
+            assertEquals(PlaybackRate.wall(7200000+rate*10,rate)-PlaybackRate.wall(7200000,rate),c.delay(7200000+rate*10,10000));
+            assertEquals(rate*10,PlaybackRate.elapsed(1000,rate));
+            assertTrue(c.present(7200000+rate*10,11000));
+        }
+    }
+
+    @Test public void rateBounds() {
+        assertEquals("1.05 ×",PlaybackRate.label(105));
+        assertEquals("0.5 ×",PlaybackRate.label(50));
+        assertEquals("2 ×",PlaybackRate.label(200));
+        assertEquals(100,PlaybackRate.valid(-1));
+        assertEquals(50,PlaybackRate.adjust(55,-25));
+        assertEquals(200,PlaybackRate.adjust(195,25));
+    }
+
     @Test public void sustainedLatenessCannotFreezePictureWithMovingComments() {
         for (int lag : new int[]{111, 125, 180, 260, 480, 749, 750, 751, 1900}) {
             SoftwarePlayer.FrameClock clock = new SoftwarePlayer.FrameClock();

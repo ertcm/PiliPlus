@@ -16,11 +16,16 @@ final class PublicFeedCache {
     private static final long LIFETIME = 24 * 60 * 60 * 1000L;
     private static final int BYTES = 128 * 1024;
     private final File file;
+    private final int generation = LibraryCache.generation();
     private final int limit;
 
     PublicFeedCache(File directory, int type) {
-        if (type != Shelf.POPULAR && type != Shelf.RANK) throw new IllegalArgumentException();
-        limit = type == Shelf.POPULAR ? 24 : 100;
+        if (!Shelf.publicFeed(type)) throw new IllegalArgumentException();
+        limit = type == Shelf.POPULAR || type == Shelf.RECOMMEND ? 24 : 100;
+        // Keep the original on-disk IDs when adding tabs before Popular.
+        if (type == Shelf.POPULAR) type = 0;
+        else if (type == Shelf.RANK) type = 1;
+        else if (type == Shelf.RECOMMEND) type = 2;
         file = directory == null ? null : new File(directory, "public-" + type + ".json");
     }
 
@@ -45,6 +50,15 @@ final class PublicFeedCache {
     }
 
     void write(List<Video> items) {
+        synchronized (LibraryCache.class) {
+            if (generation == LibraryCache.generation()) {
+                store(items);
+                LibraryCache.afterWrite(file);
+            }
+        }
+    }
+
+    private void store(List<Video> items) {
         if (file == null || items.isEmpty()) return;
         File pending = null;
         try {

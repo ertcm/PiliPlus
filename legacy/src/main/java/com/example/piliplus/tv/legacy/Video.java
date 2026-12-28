@@ -14,16 +14,18 @@ final class Video {
     private static final Pattern BV = Pattern.compile("BV[0-9A-Za-z]{10}");
     private static final Pattern EMPHASIS = Pattern.compile("(?i)</?em\\b[^>]*>");
     final String bvid, title, author, image, part;
-    final long aid, cid, published;
+    final long aid, cid, published, seasonId, episodeId;
     final int duration, page, position, watchUntil;
 
     Video(String bvid, long aid, long cid, String title, String author, String image,
           long published, int duration, int page, String part, int position) {
-        this(bvid, aid, cid, title, author, image, published, duration, page, part, position, 0);
+        this(bvid, aid, cid, title, author, image, published, duration, page, part, position, 0,0,0);
     }
 
     private Video(String bvid, long aid, long cid, String title, String author, String image,
-                  long published, int duration, int page, String part, int position, int watchUntil) {
+                  long published, int duration, int page, String part, int position, int watchUntil,long seasonId,long episodeId) {
+        this.seasonId=seasonId;
+        this.episodeId=episodeId;
         this.watchUntil = position > 0 && watchUntil > position ? watchUntil : 0;
         this.bvid = bvid;
         this.aid = aid;
@@ -64,8 +66,8 @@ final class Video {
                 title.length() == 0 ? bv : title,
                 clean(owner == null ? j.optString("author") : owner.optString("name")),
                 image.length() <= 2048 ? image : "", j.optLong("pubdate", j.optLong("created")),
-                seconds(j.optString("duration")), j.optInt("page", 1),
-                clean(j.optString("part")), Math.max(0, j.optInt("position")), j.optInt("watchUntil"));
+                seconds(j.optString("duration",j.optString("length"))), j.optInt("page", 1),
+                clean(j.optString("part")), Math.max(0, j.optInt("position")), j.optInt("watchUntil"),j.optLong("seasonId"),j.optLong("episodeId"));
     }
 
     static int seconds(String value) {
@@ -106,13 +108,13 @@ final class Video {
         return result;
     }
 
-    String label() { return part.isEmpty() ? title : "P" + page + "  " + part; }
+    String label() { return episodeId>0 ? part : part.isEmpty() ? title : "P" + page + "  " + part; }
     String key() { return bvid + "/" + cid; }
 
     Video progress(int ms) { return progress(ms, 0); }
 
     Video progress(int ms, int through) {
-        return new Video(bvid, aid, cid, title, author, image, published, duration, page, part, ms, through);
+        return new Video(bvid, aid, cid, title, author, image, published, duration, page, part, ms, through,seasonId,episodeId);
     }
 
     Video resumeFrom(Video previous) {
@@ -125,7 +127,7 @@ final class Video {
             return new JSONObject().put("bvid", bvid).put("aid", aid).put("cid", cid)
                     .put("title", title).put("author", author).put("pic", image)
                     .put("pubdate", published).put("duration", duration).put("page", page)
-                    .put("part", part).put("position", position).put("watchUntil", watchUntil);
+                    .put("seasonId",seasonId).put("episodeId",episodeId).put("part", part).put("position", position).put("watchUntil", watchUntil);
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
         }

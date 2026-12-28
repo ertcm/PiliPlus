@@ -1,0 +1,8 @@
+{
+  "package": "com.example.piliplus.tv.legacy",
+  "versionName": "2.4.0",
+  "versionCode": 20400000,
+  "size": 8993435,
+  "sha256": "62e7897c8c1f199b6ac10f2ec2bf7971a2b9755fa1f5253aa6327ed8d9f77fbc",
+  "notes": "Android 4.0 起可安装的独立兼容版"
+}

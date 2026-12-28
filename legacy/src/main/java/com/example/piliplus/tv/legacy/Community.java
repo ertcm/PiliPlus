@@ -10,7 +10,6 @@ import okhttp3.HttpUrl;
 import okhttp3.MediaType;
 import okhttp3.Request;
 import okhttp3.RequestBody;
-import okhttp3.Response;
 
 /** Explicit community writes only. No Bilibili account, redirects or replay. */
 final class Community {
@@ -55,6 +54,8 @@ final class Community {
 
     static String error(int code) {
         switch (code) {
+            case 301: case 302: case 303: case 307: case 308:
+                return "服务器要求跳转，未向镜像转发用户 ID，请先刷新片段核对结果";
             case 400: return "提交参数有误，请核对后重试";
             case 403: return "社区审核未通过";
             case 405: return "已投票或服务器不支持该操作";
@@ -64,25 +65,67 @@ final class Community {
         }
     }
 
+    static String youtube(String value) {
+        String raw=value.trim();
+        if(raw.matches("[a-zA-Z0-9_-]{11}")) return raw;
+        HttpUrl url=HttpUrl.parse(raw.contains("://")?raw:"https://"+raw);
+        if(url==null || !url.username().isEmpty() || !url.password().isEmpty()) return null;
+        String host=url.host(), id=null;
+        java.util.List<String> path=url.pathSegments();
+        if(host.equals("youtu.be")) id=path.get(0);
+        else if(host.equals("youtube.com") || host.equals("www.youtube.com") || host.equals("m.youtube.com")) {
+            if(path.get(0).equals("watch") && url.queryParameterValues("v").size()==1) id=url.queryParameter("v");
+            else if(path.size()==2 && path.get(0).matches("embed|shorts|live")) id=path.get(1);
+        }
+        return id!=null && id.matches("[a-zA-Z0-9_-]{11}")?id:null;
+    }
+
+    static String binding(int code,String body) throws Exception {
+        if(code==404) return "";
+        if(code==200) {
+            Object value=new JSONObject(body).opt("ytbID");
+            if(value instanceof String && value.toString().trim().matches("[a-zA-Z0-9_-]{11}"))
+                return value.toString().trim();
+        }
+        throw new IOException();
+    }
+
+    String lookup(Video video) throws Exception {
+        HttpUrl url=HttpUrl.get(API+"portVideo").newBuilder().addQueryParameter("videoID",video.bvid)
+                .addQueryParameter("cid",String.valueOf(video.cid)).build();
+        CommunityRoutes.Result r=CommunityRoutes.execute(net,Transport.request(url.toString()).build(),65536);
+        return binding(r.code,new String(r.body,"UTF-8"));
+    }
+
+    static Request bind(String bv,long cid,int ms,String id,String user) throws Exception {
+        if(!validUser(user) || !bv.matches("BV[A-Za-z0-9]{10}") || cid<=0 || ms<500 ||
+                !id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException();
+        JSONObject data=new JSONObject().put("bvID",bv).put("cid",String.valueOf(cid)).put("ytbID",id)
+                .put("userID",user).put("biliDuration",(ms+500L)/1000);
+        return Transport.request(API+"portVideo").post(RequestBody.create(JSON,data.toString())).build();
+    }
+
+    static boolean bound(String raw) {
+        try {
+            Object id=new JSONObject(raw).opt("UUID");
+            return id instanceof String && canVote((String)id);
+        } catch(JSONException ignored) { return false; }
+    }
+
     String send(Request request) {
+        boolean binding=request.url().encodedPath().equals("/api/portVideo");
         boolean submission = request.url().encodedPath().equals("/api/skipSegments");
         if (!"POST".equals(request.method()) || !request.url().host().equals("bsb.prts.cc") ||
                 !request.url().isHttps() || request.url().port() != 443 ||
-                (!submission && !request.url().encodedPath().equals("/api/voteOnSponsorTime")))
+                (!binding && !submission && !request.url().encodedPath().equals("/api/voteOnSponsorTime")))
             return "不支持的空降助手操作";
-        okhttp3.Call call = null;
         try {
-            call = net.start(request, 12);
-            try (Response response = call.execute()) {
-                if (response.code() != 200) return error(response.code());
-                if (!submission) return null;
-                if (response.body() != null && acknowledged(new String(
-                        Transport.bounded(response.body().byteStream(), 65536), "UTF-8"))) return null;
-            }
+            CommunityRoutes.Result response = CommunityRoutes.execute(net, request, 65536);
+            if (response.code != 200) return error(response.code);
+            if (binding) return bound(new String(response.body,"UTF-8")) ? null : UNCERTAIN;
+            if (!submission || acknowledged(new String(response.body, "UTF-8"))) return null;
         } catch (IOException ignored) {
             // A timeout can occur after the server committed the operation.
-        } finally {
-            if (call != null) net.finished(call);
         }
         return UNCERTAIN;
     }

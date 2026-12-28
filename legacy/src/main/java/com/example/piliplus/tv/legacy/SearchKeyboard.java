@@ -31,13 +31,35 @@ final class SearchKeyboard extends Dialog {
     private final Handler ui = new Handler(Looper.getMainLooper());
     private final Preferences prefs;
     private final Input submit, system;
+    private Input direct;
+    SearchKeyboard directVideo(Input action) { direct=action; paint(6,0); return this; }
     private final Executor worker;
     private final Runnable request = this::suggest;
     private Catalog pending;
+    private final boolean local, filter, cloud;
 
     SearchKeyboard(Activity host, Tv tv, Preferences prefs, String initial, Executor worker,
-                   Input submit, Input system) {
+                   Input submit, Input system, boolean local) {
+        this(host,tv,prefs,initial,worker,submit,system,local,false);
+    }
+
+    SearchKeyboard(Activity host, Tv tv, Preferences prefs, String initial, Executor worker,
+                   Input submit, Input system, boolean local, boolean filter) {
+        this(host,tv,prefs,initial,worker,submit,system,local,filter,false);
+    }
+
+    SearchKeyboard(Activity host, Tv tv, Preferences prefs, String initial, Executor worker,
+                   Input submit, Input system, boolean local, boolean filter, boolean cloud) {
+        this(host,tv,prefs,initial,worker,submit,system,local,filter,cloud,"搜索云端观看记录");
+    }
+
+    SearchKeyboard(Activity host,Tv tv,Preferences prefs,String initial,Executor worker,
+                   Input submit,Input system,boolean local,boolean filter,boolean cloud,String cloudTitle) {
         super(host);
+        this.cloud=cloud;
+        mention=cloud && cloudTitle.startsWith("@用户");
+        this.filter = filter;
+        this.local = local;
         this.tv = tv;
         this.prefs = prefs;
         this.submit = submit;
@@ -49,15 +71,16 @@ final class SearchKeyboard extends Dialog {
         getWindow().setWindowAnimations(0);
         LinearLayout panel = tv.line(true);
         panel.setPadding(tv.px(26), tv.px(19), tv.px(26), tv.px(16));
-        tv.paint(panel, PANEL, 20);
-        panel.addView(tv.label("搜索视频", 30, TEXT, true), FILL, tv.px(44));
-        display = tv.label("", 26, TEXT, true);
+        tv.paint(panel, tv.theme.panel, 20);
+        panel.addView(tv.label(cloud ? cloudTitle : filter ? "添加屏蔽词" : local ? "搜索本机记录" : "搜索视频", 30, tv.theme.text, true), FILL, tv.px(44));
+        display = tv.label("", 26, tv.theme.text, true);
         display.setPadding(tv.px(16), 0, tv.px(16), 0);
         display.setEllipsize(TextUtils.TruncateAt.START);
-        tv.paint(display, BG, 10);
+        tv.paint(display, tv.theme.bg, 10);
         display.setOnClickListener(v -> openIme());
+        display.setFocusable(false);
         panel.addView(display, FILL, tv.px(56));
-        hint = tv.label("", 20, MUTED, false);
+        hint = tv.label("", 20, tv.theme.muted, false);
         panel.addView(hint, FILL, tv.px(45));
         for (int row = 0; row < ROWS; row++) {
             LinearLayout strip = tv.line(false);
@@ -65,7 +88,7 @@ final class SearchKeyboard extends Dialog {
             for (int col = 0; col < COLUMNS; col++) {
                 int x = col, y = row;
                 boolean side = col == 6;
-                TextView key = cells[row][col] = tv.label("", side || row == 6 ? 22 : 26, TEXT, true);
+                TextView key = cells[row][col] = tv.label("", side || row == 6 ? 22 : 26, tv.theme.text, true);
                 key.setGravity(side ? Gravity.CENTER_VERTICAL : Gravity.CENTER);
                 if (side) key.setPadding(tv.px(16), 0, tv.px(14), 0);
                 key.setOnClickListener(v -> {
@@ -74,6 +97,7 @@ final class SearchKeyboard extends Dialog {
                     keys.y = y;
                     press();
                 });
+                key.setFocusable(false);
                 LinearLayout.LayoutParams size = side ? flex(false) :
                         new LinearLayout.LayoutParams(tv.px(95), FILL);
                 size.setMargins(tv.px(side ? 18 : 4), tv.px(4), tv.px(4), tv.px(4));
@@ -104,21 +128,49 @@ final class SearchKeyboard extends Dialog {
         cancelRequest();
         options.clear();
         boolean empty = keys.value().isEmpty();
-        boolean suggest = !prefs.paused() && keys.canSuggest();
-        if (empty && !prefs.paused()) {
+        boolean suggest = !local && !prefs.paused() && keys.canSuggest();
+        if (!local && empty) options.add("搜索发现  ·  热搜榜");
+        if (!local && empty && !prefs.paused()) {
             for (String item : prefs.searches()) {
                 if (options.size() == ROWS - 1) break;
                 options.add(item);
             }
         }
-        display.setText(empty ? "输入拼音、关键词或 BV 号" : keys.value());
-        display.setTextColor(empty ? MUTED : TEXT);
-        hint.setText(prefs.paused() ? "记录已暂停，联想已关闭     菜单键搜索" :
-                !options.isEmpty() ? "右侧为最近搜索     菜单键搜索" :
+        display.setText(empty ? (mention ? "输入用户昵称" : filter ? "输入屏蔽词" : local ? "标题、作者、分 P 或 BV 号" : "输入拼音、关键词或 BV 号") : keys.value());
+        display.setTextColor(empty ? tv.theme.muted : tv.theme.text);
+        hint.setText(cloud ? "确定后向哔哩哔哩查询，不保存本机搜索历史    菜单键搜索" : filter ? "不区分大小写，最多 40 字符    菜单键保存" : local ? "仅在本机查找，不记录关键词     菜单键搜索" : prefs.paused() ? "记录已暂停，联想已关闭     菜单键搜索" :
+                !options.isEmpty() ? "右侧为搜索发现与最近搜索     菜单键搜索" :
                 "左右选择字母     输入法可输入中文     菜单键搜索");
         if (suggest) ui.postDelayed(request, 400);
         keys.move(0, 0, options.size());
         render();
+    }
+
+    private void discover() {
+        cancelRequest();
+        Catalog task = pending = new Catalog();
+        Runnable stop = () -> { if (pending == task) cancelRequest(); };
+        Tv.MenuDialog panel = tv.menu("搜索发现", "正在获取热搜榜…", new String[]{"返回"},0,i -> stop.run(),stop);
+        worker.execute(() -> {
+            try {
+                List<String> words = task.trending();
+                if (words.isEmpty()) throw new Transport.Failure("暂无热搜");
+                String[] labels = new String[words.size()];
+                for (int i = 0; i < labels.length; i++) labels[i] = (i + 1) + "    " + words.get(i);
+                ui.post(() -> {
+                    if (!isShowing() || !panel.isShowing() || pending != task) return;
+                    panel.update("热搜榜    按确定搜索", labels, i -> send(words.get(i)));
+                    panel.focusFirst();
+                });
+            } catch (Exception e) {
+                ui.post(() -> {
+                    if (pending == task && panel.isShowing())
+                        panel.update(Transport.explain(e), new String[]{"重试","返回"}, i -> {
+                            if (i == 0) discover(); else stop.run();
+                        });
+                });
+            }
+        });
     }
 
     private void suggest() {
@@ -145,16 +197,18 @@ final class SearchKeyboard extends Dialog {
         TextView v = cells[y][x];
         boolean focused = keys.x == x && keys.y == y;
         boolean visible = x != 6 || y <= options.size();
-        v.setText(x != 6 ? keys.label(y * 6 + x) : y == 0 ? "搜索" :
+        v.setText(x != 6 ? keys.label(y * 6 + x) : y == 0 ? (filter ? "保存" : direct!=null?"分类搜索":"搜索") :
                 visible ? options.get(y - 1) : "");
-        v.setTextColor(focused ? DARK : x == 6 && y == 0 ? PEACH : TEXT);
-        tv.paint(v, focused ? PEACH : visible ? SURFACE : PANEL, 9);
+        v.setTextColor(focused ? tv.theme.onAccent : x == 6 && y == 0 ? tv.theme.accent : tv.theme.text);
+        tv.paint(v, focused ? tv.theme.accent : visible ? tv.theme.surface : tv.theme.panel, 9);
     }
 
     private void render() {
         for (int y = 0; y < ROWS; y++)
             for (int x = 0; x < COLUMNS; x++) paint(x, y);
     }
+
+    private boolean mention;
 
     private void openIme() {
         dismiss();
@@ -163,7 +217,7 @@ final class SearchKeyboard extends Dialog {
 
     private void send(String value) {
         if (value.trim().isEmpty()) {
-            tv.note("请输入关键词或 BV 号");
+            tv.note(filter ? "请输入屏蔽词" : "请输入关键词或 BV 号");
             return;
         }
         dismiss();
@@ -172,7 +226,8 @@ final class SearchKeyboard extends Dialog {
 
     private void press() {
         int index = keys.y * 6 + keys.x;
-        if (keys.x == 6) send(keys.y == 0 ? keys.value() : options.get(keys.y - 1));
+        if (!local && keys.x == 6 && keys.y == 1 && keys.value().isEmpty()) discover();
+        else if (keys.x == 6) send(keys.y == 0 ? keys.value() : options.get(keys.y - 1));
         else if (index == SYSTEM) openIme();
         else if (index == SHIFT) {
             keys.edit(SHIFT);
@@ -185,7 +240,7 @@ final class SearchKeyboard extends Dialog {
 
     @Override public boolean onKeyDown(int code, KeyEvent event) {
         if (back(code)) {
-            if (event.getRepeatCount() == 0) dismiss();
+            if (event.getRepeatCount() == 0) cancel();
         } else if (arrow(code)) {
             int x = keys.x, y = keys.y;
             keys.move(code == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : code == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 0,
@@ -194,7 +249,12 @@ final class SearchKeyboard extends Dialog {
             paint(x, y);
             paint(keys.x, keys.y);
         } else if (code == KeyEvent.KEYCODE_MENU || code == KeyEvent.KEYCODE_SEARCH) {
-            if (event.getRepeatCount() == 0) send(keys.value());
+            if (event.getRepeatCount() == 0) {
+                if(direct!=null && !keys.value().trim().isEmpty()) {
+                    dismiss();
+                    direct.accept(keys.value());
+                } else send(keys.value());
+            }
         } else if (ok(code)) {
             if (event.getRepeatCount() == 0) press();
         } else if (code == KeyEvent.KEYCODE_DEL) {

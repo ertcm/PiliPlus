@@ -43,6 +43,7 @@ final class VideoGrid extends LinearLayout {
                 line.addView(card.box, lp);
                 card.box.setOnClickListener(v -> open.pick(first + i));
                 card.box.setFocusable(false);
+                card.box.setFocusable(false);
             }
         }
     }
@@ -107,18 +108,18 @@ final class VideoGrid extends LinearLayout {
     private final class Card {
         final LinearLayout box = tv.line(true);
         final ImageView image = new ImageView(getContext());
-        final TextView title = tv.label("", 23, TEXT, true);
-        final TextView author = tv.label("", 18, MUTED, false);
-        final TextView published = tv.label("", 17, MUTED, false);
+        final TextView title = tv.label("", 23, tv.theme.text, true);
+        final TextView author = tv.label("", 18, tv.theme.muted, false);
+        final TextView published = tv.label("", 17, tv.theme.muted, false);
         final TextView time = tv.label("", 18, Color.WHITE, false);
-        final TextView rank = tv.label("", 21, DARK, true);
+        final TextView rank = tv.label("", 21, tv.theme.onAccent, true);
         Boolean focused;
 
         Card() {
             int edge = tv.px(4), inset = tv.px(10);
             box.setPadding(edge, edge, edge, edge);
             FrameLayout art = new FrameLayout(getContext());
-            art.setBackgroundColor(SURFACE);
+            art.setBackgroundColor(tv.theme.surface);
             TextView placeholder = tv.label("PiliPlus", 24, 0xff7f7269, true);
             placeholder.setGravity(Gravity.CENTER);
             art.addView(placeholder, FILL, FILL);
@@ -134,27 +135,27 @@ final class VideoGrid extends LinearLayout {
                     Gravity.START | Gravity.TOP);
             number.setMargins(inset, inset, 0, 0);
             rank.setGravity(Gravity.CENTER);
-            tv.paint(rank, PEACH, 6);
+            tv.paint(rank, tv.theme.accent, 6);
             art.addView(rank, number);
             box.addView(art, Tv.flex(true));
             title.setMaxLines(columns == 3 ? 1 : 2);
             title.setPadding(inset, tv.px(3), inset, 0);
-            box.addView(title, FILL, tv.px(columns == 3 ? 36 : 62));
+            box.addView(title, FILL, tv.px((columns == 3 ? 36 : 62)*tv.theme.font));
             LinearLayout byline = tv.line(false);
             byline.setPadding(inset, 0, inset, tv.px(4));
             author.setPadding(0, 0, tv.px(6), 0);
             byline.addView(author, Tv.flex(false));
             byline.addView(published, WRAP, FILL);
-            box.addView(byline, FILL, tv.px(33));
+            box.addView(byline, FILL, tv.px(33*tv.theme.font));
         }
 
         void highlight(boolean selected) {
             if (focused != null && focused == selected) return;
             focused = selected;
-            tv.paint(box, selected ? PEACH : PANEL, 10);
-            title.setTextColor(selected ? DARK : TEXT);
-            author.setTextColor(selected ? DARK : MUTED);
-            published.setTextColor(selected ? DARK : MUTED);
+            tv.paint(box, selected ? tv.theme.accent : tv.theme.panel, 10);
+            title.setTextColor(selected ? tv.theme.onAccent : tv.theme.text);
+            author.setTextColor(selected ? tv.theme.onAccent : tv.theme.muted);
+            published.setTextColor(selected ? tv.theme.onAccent : tv.theme.muted);
         }
     }
 }

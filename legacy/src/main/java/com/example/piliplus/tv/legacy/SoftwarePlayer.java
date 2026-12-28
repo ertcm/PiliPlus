@@ -20,6 +20,8 @@ final class SoftwarePlayer {
     static final String HELP = "有声音没画面时选画布，画面卡顿时试直出或系统解码。";
     private static final int DIRECT = 2, CANVAS = 3;
 
+    static int compatibleMode(int sdk) { return sdk>=15 && sdk<=18?CANVAS:DIRECT; }
+
     // Some ICS and Jelly Bean compositors lose CPU-written SurfaceView
     // buffers even while audio, controls and the playback clock advance.
     static boolean useCanvas(int mode, int sdk) {
@@ -33,6 +35,13 @@ final class SoftwarePlayer {
         private static final int LATE_MS = 110;
         private long origin = Long.MIN_VALUE;
         private int dropped;
+        private int rate=100;
+
+        void rate(int value) {
+            if(rate!=value) { rate=value; reset(); }
+        }
+
+        long wall(int pts) { return PlaybackRate.wall(pts,rate); }
 
         void reset() {
             origin = Long.MIN_VALUE;
@@ -40,14 +49,14 @@ final class SoftwarePlayer {
         }
 
         void start(int pts, long now) {
-            if (origin == Long.MIN_VALUE) origin = now - pts;
+            if (origin == Long.MIN_VALUE) origin = now - wall(pts);
         }
 
         long delay(int pts, long now) {
             start(pts, now);
-            long delay = origin + pts - now;
+            long delay = origin + wall(pts) - now;
             if (delay > 1500 || delay < -750) {
-                origin = now - pts;
+                origin = now - wall(pts);
                 dropped = 0;
                 return 0;
             }
@@ -56,9 +65,9 @@ final class SoftwarePlayer {
 
         boolean present(int pts, long now) {
             start(pts, now);
-            if (now - origin - pts > LATE_MS) {
+            if (now - origin - wall(pts) > LATE_MS) {
                 if (++dropped <= 2) return false;
-                origin = now - pts;
+                origin = now - wall(pts);
             }
             dropped = 0;
             return true;
@@ -157,6 +166,19 @@ final class SoftwarePlayer {
                 if (active) track.play(); else track.pause();
             }
             lock.notifyAll();
+        }
+    }
+
+    boolean rate(int value) {
+        synchronized(lock) {
+            if(stopped) return false;
+            if(track!=null) {
+                if(Build.VERSION.SDK_INT>=23) PlaybackRate.Modern.set(track,value);
+                else if(track.setPlaybackRate(441*value)!=AudioTrack.SUCCESS) return false;
+            }
+            clock.rate(value);
+            lock.notifyAll();
+            return true;
         }
     }
 

@@ -1,0 +1,5 @@
+<resources>
+    <string name="live_load_failure">%1$s\n按确定重试，菜单键切换画质</string>
+    <string name="live_routes_failure">直播线路已用尽 · %1$s\n按确定重试或菜单键切换画质</string>
+    <string name="live_connecting">正在连接直播线路 %1$d / %2$d</string>
+</resources>

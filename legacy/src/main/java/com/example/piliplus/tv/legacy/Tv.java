@@ -21,8 +21,7 @@ import android.widget.TextView;
 import android.widget.Toast;
 
 final class Tv {
-    static final int BG = 0xff141312, PANEL = 0xff25211f, SURFACE = 0xff322d29;
-    static final int TEXT = 0xfffff9f4, MUTED = 0xffc8bcb2, PEACH = 0xffffcca2, DARK = 0xff372519;
+    Appearance theme;
     static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private final Activity host;
     private final float scale;
@@ -31,10 +30,34 @@ final class Tv {
     private Runnable unregisterBack;
     private boolean closed;
 
-    Tv(Activity host) {
+    Tv(Activity host, Preferences prefs) {
         this.host = host;
+        applyTheme(prefs);
         DisplayMetrics d = host.getResources().getDisplayMetrics();
         scale = Math.min(d.widthPixels / 1280f, d.heightPixels / 720f);
+    }
+
+    void applyTheme(Preferences prefs) {
+        int mode = prefs.option("appearance",0);
+        int palette = prefs.option("accent",Appearance.BROWN);
+        int seed = palette < Appearance.SEEDS.length ? Appearance.SEEDS[palette] : prefs.customColor();
+        if (palette == Appearance.SYSTEM && android.os.Build.VERSION.SDK_INT >= 31)
+            seed = SystemPalette.accent(host);
+        int config = host.getResources().getConfiguration().uiMode;
+        boolean night = (config & android.content.res.Configuration.UI_MODE_NIGHT_MASK) ==
+                android.content.res.Configuration.UI_MODE_NIGHT_YES;
+        theme = new Appearance(mode,night,seed,prefs.option("fontScale",1));
+    }
+
+    private static class SystemPalette {
+        @android.annotation.TargetApi(31)
+        static int accent(Activity host) {
+            return host.getColor(android.R.color.system_accent1_500);
+        }
+    }
+
+    static boolean systemBack(int key) {
+        return android.os.Build.VERSION.SDK_INT >= 33 && key == KeyEvent.KEYCODE_BACK;
     }
 
     void bindBack(Runnable action) {
@@ -42,10 +65,17 @@ final class Tv {
             unregisterBack = BackGesture.register(host, action);
     }
 
-    void show(Dialog dialog) {
+    boolean showingDialog() {
+        for(Dialog dialog:windows) if(dialog.isShowing()) return true;
+        return false;
+    }
+
+    void show(Dialog dialog) { show(dialog,null); }
+
+    void show(Dialog dialog,Runnable cleanup) {
         if (closed || host.isFinishing()) return;
         windows.add(dialog);
-        dialog.setOnDismissListener(d -> windows.remove(dialog));
+        dialog.setOnDismissListener(d -> { windows.remove(dialog); if(cleanup!=null) cleanup.run(); });
         dialog.show();
     }
 
@@ -103,7 +133,7 @@ final class Tv {
     TextView label(String value, int size, int color, boolean bold) {
         TextView text = new TextView(host);
         text.setTextColor(color);
-        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size));
+        text.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(size * theme.font));
         text.setText(value);
         text.setMaxLines(1);
         text.setGravity(Gravity.CENTER_VERTICAL);
@@ -151,10 +181,11 @@ final class Tv {
     }
 
     static final class MenuDialog extends Dialog {
-        private final ListView list;
+        final ListView list;
         private final TextView description;
         private String[] rows;
         private Choice choice;
+        boolean stayOpen;
         private final Tv tv;
 
         MenuDialog(Tv tv, String[] options, Choice choice) {
@@ -163,15 +194,27 @@ final class Tv {
             rows = options;
             this.choice = choice;
             list = new ListView(tv.host);
-            description = tv.label("", 20, MUTED, false);
+            description = tv.label("", 20, tv.theme.muted, false);
             description.setMaxLines(3);
             description.setPadding(0, tv.px(7), 0, 0);
         }
+
+        void richDescription(CharSequence text) { description.setText(text); }
 
         private void describe(String subtitle) {
             boolean visible = subtitle != null && !subtitle.isEmpty();
             description.setVisibility(visible ? View.VISIBLE : View.GONE);
             if (visible && !subtitle.contentEquals(description.getText())) description.setText(subtitle);
+        }
+
+        void focusFirst() { focusAt(0); }
+
+        void focusAt(int index) {
+            list.post(() -> {
+                if (!isShowing()) return;
+                list.requestFocusFromTouch();
+                list.setSelection(index);
+            });
         }
 
         void update(String subtitle, String[] options, Choice handler) {
@@ -180,7 +223,7 @@ final class Tv {
             describe(subtitle);
             if (java.util.Arrays.equals(rows, options)) return;
             int old = list.getSelectedItemPosition();
-            int next = menuSelection(rows, old, options);
+            int next = stayOpen ? old : menuSelection(rows, old, options);
             View selected = list.getSelectedView();
             int y = selected == null ? 0 : Math.max(0, selected.getTop() - list.getPaddingTop());
             int visible = Math.min(6, rows.length);
@@ -202,6 +245,13 @@ final class Tv {
     }
 
     MenuDialog menu(String title, String subtitle, String[] options, int initial, Choice choice, Runnable back) {
+        return menu(title,subtitle,options,initial,choice,back,null,null);
+    }
+
+    MenuDialog menu(String title, String subtitle, String[] options, int initial, Choice choice, Runnable back,
+                    ReplyPage page,ReplyPage.Post root) {
+        boolean discussion=page!=null;
+        ReplyMedia media=discussion?new ReplyMedia():null;
         MenuDialog dialog = new MenuDialog(this, options, choice);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window = dialog.getWindow();
@@ -217,9 +267,9 @@ final class Tv {
         }
         LinearLayout panel = line(true);
         panel.setPadding(px(24), px(18), px(24), px(18));
-        paint(panel, PANEL, 20);
-        if (player) ((GradientDrawable) panel.getBackground()).setStroke(px(2), 0xff8b7361);
-        TextView header = label(title, 30, TEXT, true);
+        paint(panel, theme.panel, 20);
+        if (player) ((GradientDrawable) panel.getBackground()).setStroke(px(2), theme.accent);
+        TextView header = label(title, 30, theme.text, true);
         header.setMaxLines(2);
         panel.addView(header, FILL, WRAP);
         dialog.describe(subtitle);
@@ -229,37 +279,55 @@ final class Tv {
         list.setDivider(null);
         list.setVerticalScrollBarEnabled(options.length > 6);
         list.setScrollbarFadingEnabled(false);
-        list.setSelector(shape(0xff755039, 11));
+        list.setSelector(shape(theme.selector, 11));
         list.setPadding(0, px(14), 0, px(4));
         list.setAdapter(new BaseAdapter() {
             public int getCount() { return dialog.rows.length; }
             public Object getItem(int i) { return dialog.rows[i]; }
             public long getItemId(int i) { return i; }
             public View getView(int i, View view, ViewGroup parent) {
-                TextView text = view == null ? label("", 24, TEXT, false) : (TextView) view;
+                TextView text = view == null ? label("", 24, theme.text, false) : (TextView) view;
                 text.setText(dialog.rows[i]);
-                text.setHeight(px(56));
+                if(discussion) {
+                    media.bind(text,postAt(page,root,i));
+                    text.setMinHeight(px(84));
+                    text.setMaxLines(2);
+                    text.setEllipsize(android.text.TextUtils.TruncateAt.END);
+                } else text.setHeight(px(56));
                 text.setPadding(px(16), 0, px(16), 0);
                 return text;
             }
         });
         list.setOnItemClickListener((parent, view, position, id) -> {
             if (position < 0 || position >= dialog.rows.length) return;
-            dialog.dismiss();
+            if (!dialog.stayOpen) dialog.dismiss();
             dialog.choice.pick(position);
         });
-        panel.addView(list, FILL, px(18 + Math.min(6, options.length) * 56));
+        panel.addView(list, FILL, px(18 + Math.min(discussion?4:6, options.length) * (discussion?84:56)));
         dialog.setContentView(panel);
         onBack(dialog, back);
         dialog.setOnKeyListener((d, key, event) -> {
+            // Some TV remotes deliver FLAG_LONG_PRESS before ListView's own timer.
+            if(event.getAction()==KeyEvent.ACTION_DOWN && event.isLongPress() &&
+                    (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER ||
+                     key==KeyEvent.KEYCODE_BUTTON_A) && dialog.list.hasFocus()) {
+                android.widget.AdapterView.OnItemLongClickListener listener=dialog.list.getOnItemLongClickListener();
+                int selected=dialog.list.getSelectedItemPosition();
+                if(listener!=null && selected>=0 && listener.onItemLongClick(dialog.list,
+                        dialog.list.getSelectedView(),selected,dialog.list.getSelectedItemId())) return true;
+            }
+            if (dialog.stayOpen && key == KeyEvent.KEYCODE_MENU) {
+                if (event.getAction() == KeyEvent.ACTION_DOWN) dialog.focusFirst();
+                return true;
+            }
             if (key != KeyEvent.KEYCODE_BUTTON_B && key != KeyEvent.KEYCODE_ESCAPE) return false;
             if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) dialog.cancel();
             return true;
         });
-        show(dialog);
+        show(dialog,discussion?media::close:null);
+        if(root!=null) media.bind(dialog.description,root);
         window.setLayout(px(player ? 654 : 766), WRAP);
-        list.requestFocus();
-        list.setSelection(Math.max(0, Math.min(initial, options.length - 1)));
+        dialog.focusAt(Math.max(0, Math.min(initial, options.length - 1)));
         return dialog;
     }
 
@@ -270,7 +338,7 @@ final class Tv {
                 "Apache 2.0", "Conscrypt"};
         String[] files = {"", "Components.txt", "GPL-3.0.txt", "LGPL-2.1.txt", "Apache-2.0.txt", "Conscrypt.txt"};
         menu("PiliPlus TV 兼容版  " + BuildConfig.VERSION_NAME,
-                "面向旧版 Android 电视。独立存储，仅支持游客可访问的 MP4 视频。", names, selected, i -> {
+                "面向旧版 Android 电视。独立存储，支持扫码登录与单文件 MP4 播放。", names, selected, i -> {
             String text;
             if (i == 0) {
                 text = "左右切换栏目，下键浏览视频。长按确定可查看详情、播放或收藏。返回键回到顶栏，菜单键刷新当前栏目或管理本机记录。搜索支持拼音联想，也可使用输入法。\n\n" +
@@ -290,10 +358,10 @@ final class Tv {
             dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
             LinearLayout panel = line(true);
             panel.setPadding(px(28), px(22), px(28), px(22));
-            panel.setBackgroundColor(PANEL);
-            panel.addView(label(names[i] + "    ·    上下滚动，返回关闭", 24, PEACH, true), FILL, px(50));
+            panel.setBackgroundColor(theme.panel);
+            panel.addView(label(names[i] + "    ·    上下滚动，返回关闭", 24, theme.accent, true), FILL, px(50));
             android.widget.ScrollView scroll = new android.widget.ScrollView(host);
-            TextView body = label(text, 21, TEXT, false);
+            TextView body = label(text, 21, theme.text, false);
             body.setMaxLines(Integer.MAX_VALUE);
             body.setEllipsize(null);
             body.setGravity(Gravity.TOP);
@@ -305,6 +373,92 @@ final class Tv {
             dialog.getWindow().setLayout(px(918), WRAP);
             scroll.requestFocus();
         }, back);
+    }
+
+    private static ReplyPage.Post postAt(ReplyPage page,ReplyPage.Post root,int i) {
+        if(root!=null && i==0) return root;
+        if(root!=null) i--;
+        return i>=0 && i<page.posts.size()?page.posts.get(i):null;
+    }
+
+    void gallery(ReplyPage.Post post) {
+        Dialog box=new Dialog(host);
+        box.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=line(true);
+        panel.setBackgroundColor(Color.BLACK);
+        android.widget.ImageView image=new android.widget.ImageView(host);
+        image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
+        panel.addView(image,flex(true));
+        TextView hint=label("",20,Color.WHITE,false);
+        hint.setGravity(Gravity.CENTER);
+        panel.addView(hint,FILL,px(46));
+        box.setContentView(panel);
+        ReplyMedia.Gallery viewer=new ReplyMedia.Gallery(image,hint,post.images);
+        box.setOnKeyListener((d,key,event)->{
+            if(!arrow(key) && !ok(key)) return false;
+            if(event.getAction()==KeyEvent.ACTION_DOWN) {
+                int dx=key==KeyEvent.KEYCODE_DPAD_LEFT?1:key==KeyEvent.KEYCODE_DPAD_RIGHT?-1:0;
+                int dy=key==KeyEvent.KEYCODE_DPAD_UP?1:key==KeyEvent.KEYCODE_DPAD_DOWN?-1:0;
+                if(ok(key)) { if(event.getRepeatCount()==0) viewer.confirm(); }
+                else if(viewer.zoom) viewer.move(dx,dy);
+                else if(dx!=0 && event.getRepeatCount()==0) viewer.show(viewer.at-dx);
+            }
+            return true;
+        });
+        box.getWindow().setBackgroundDrawable(new ColorDrawable(Color.BLACK));
+        box.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+        box.getWindow().setDimAmount(1f);
+        box.getWindow().setFlags(android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN,
+                android.view.WindowManager.LayoutParams.FLAG_FULLSCREEN);
+        show(box,viewer::close);
+        box.getWindow().setLayout(FILL,FILL);
+        viewer.show(0);
+    }
+
+    void readPost(ReplyPage.Post post,Runnable back) {
+        reader(post.author+"    "+post.date+"    "+post.likes+" 赞",post.text,post,null,back);
+    }
+
+    Dialog reader(String title,String text,ReplyPage.Post post,Runnable chapters,Runnable back) {
+        Dialog dialog=new Dialog(host);
+        dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
+        LinearLayout panel=line(true);
+        panel.setPadding(px(28),px(22),px(28),px(22));
+        panel.setBackgroundColor(theme.panel);
+        panel.addView(label(title,22,theme.accent,true),FILL,px(50));
+        android.widget.ScrollView scroll=new android.widget.ScrollView(host);
+        TextView body=label(text,21,theme.text,false);
+        body.setMaxLines(Integer.MAX_VALUE);
+        body.setEllipsize(null);
+        body.setGravity(Gravity.TOP);
+        ReplyMedia media=new ReplyMedia();
+        scroll.addView(body,FILL,WRAP);
+        panel.addView(scroll,FILL,px(360));
+        if(chapters!=null) {
+            panel.addView(label("上下滚动    确定查看分段跳转",21,theme.accent,true),FILL,px(46));
+            dialog.setOnKeyListener((d,key,event)->{
+                if(!ok(key)) return false;
+                if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    dialog.dismiss();
+                    chapters.run();
+                }
+                return true;
+            });
+        } else if(post!=null && !post.images.isEmpty()) {
+            panel.addView(label("确定查看图片    共 "+post.images.size()+" 张",21,theme.accent,true),FILL,px(46));
+            dialog.setOnKeyListener((d,key,event)->{
+                if(!ok(key)) return false;
+                if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled()) gallery(post);
+                return true;
+            });
+        }
+        dialog.setContentView(panel);
+        onBack(dialog,back);
+        show(dialog,media::close);
+        if(post!=null) media.bind(body,post);
+        dialog.getWindow().setLayout(px(918),WRAP);
+        scroll.requestFocus();
+        return dialog;
     }
 
     private void userMenu(Preferences prefs, Runnable back) {
@@ -348,25 +502,26 @@ final class Tv {
         }, back);
     }
 
-    void commentsMenu(Preferences prefs, Runnable update, Runnable reload, Runnable back) {
-        commentsMenu(prefs, 0, update, reload, back);
+    void commentsMenu(Preferences prefs, Runnable update, Runnable reload, Runnable filter, Runnable back) {
+        commentsMenu(prefs, 0, update, reload, filter, back);
     }
 
-    private void commentsMenu(Preferences prefs, int selected, Runnable update, Runnable reload, Runnable back) {
+    private void commentsMenu(Preferences prefs, int selected, Runnable update, Runnable reload, Runnable filter, Runnable back) {
         CommentStyle.Option[] settings = CommentStyle.Option.values();
         boolean canReload = reload != null && prefs.danmaku();
-        String[] entries = new String[settings.length + (canReload ? 3 : 2)];
+        String[] entries = new String[settings.length + (canReload ? 4 : 3)];
         entries[0] = "弹幕    " + (prefs.danmaku() ? "已开启" : "已关闭");
         for (int i = 0; i < settings.length; i++) {
             CommentStyle.Option option = settings[i];
             entries[i + 1] = option.title + "    " + option.labels[prefs.commentOption(option)];
         }
-        entries[settings.length + 1] = "恢复默认样式";
+        entries[settings.length + 1] = "弹幕屏蔽";
+        entries[settings.length + 2] = "恢复默认样式";
         if (canReload) entries[entries.length - 1] = "重新加载弹幕";
         String hint = prefs.light() ? "精简模式默认最多 4 行。" : "标准模式默认最多 8 行。";
         menu("弹幕设置", hint + "显示范围和字号也会影响行数。播放中可按绿键开关弹幕。",
                 entries, selected, i -> {
-            Runnable again = () -> commentsMenu(prefs, i, update, reload, back);
+            Runnable again = () -> commentsMenu(prefs, i, update, reload, filter, back);
             if (i == 0) {
                 prefs.set("danmaku", prefs.danmaku() ? 0 : 1);
                 if (reload != null) reload.run();
@@ -381,6 +536,8 @@ final class Tv {
                     again.run();
                 }, again);
             } else if (i == settings.length + 1) {
+                filterMenu(prefs,filter,again,0);
+            } else if (i == settings.length + 2) {
                 menu("恢复默认弹幕样式？", "保留弹幕开关。", new String[]{"取消", "恢复默认"}, 0, answer -> {
                     if (answer == 1) {
                         prefs.resetCommentStyle();
@@ -395,18 +552,143 @@ final class Tv {
         }, back);
     }
 
+    private void filterMenu(Preferences prefs, Runnable apply, Runnable back, int selected) {
+        CommentFilter rules = prefs.filter();
+        String[] labels = new String[3 + rules.keywords.size()];
+        labels[0] = "屏蔽彩色弹幕    " + (rules.colors ? "开" : "关");
+        labels[1] = "合并重复弹幕    " + (rules.duplicates ? "开" : "关");
+        labels[2] = "添加屏蔽词    " + rules.keywords.size() + " / " + CommentFilter.LIMIT;
+        for (int n = 0; n < rules.keywords.size(); n++) labels[n+3] = "移除    " + rules.keywords.get(n);
+        menu("弹幕屏蔽","合并 10 秒内的相同内容。关键词按原文匹配，不区分大小写。",labels,selected,i -> {
+            Runnable again = () -> filterMenu(prefs,apply,back,i);
+            Runnable changed = () -> {
+                if (apply != null) apply.run();
+                again.run();
+            };
+            if (i < 2) {
+                String key = i == 0 ? "blockColors" : "blockRepeat";
+                prefs.set(key,1-prefs.option(key,0));
+                changed.run();
+            } else if (i == 2) {
+                SearchKeyboard.Input add = value -> {
+                    if (CommentFilter.add(rules.keywords,value)) {
+                        prefs.blockedWords(rules.keywords);
+                        changed.run();
+                    } else {
+                        note("关键词为空、过长、已存在或已达到数量上限");
+                        again.run();
+                    }
+                };
+                SearchKeyboard keyboard = new SearchKeyboard(host,this,prefs,"",Runnable::run,add,text -> {
+                    android.widget.EditText field = new android.widget.EditText(host);
+                    field.setSingleLine(true);
+                    field.setText(text);
+                    field.setSelection(text.length());
+                    field.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(40)});
+                    Dialog dialog = new android.app.AlertDialog.Builder(host).setTitle("添加屏蔽词")
+                            .setView(field).setPositiveButton("保存",(d,j) -> add.accept(field.getText().toString()))
+                            .setNegativeButton("取消",(d,j) -> again.run()).create();
+                    onBack(dialog,again);
+                    show(dialog);
+                },true,true);
+                onBack(keyboard,again);
+                show(keyboard);
+            } else {
+                menu("移除屏蔽词？", rules.keywords.get(i-3),new String[]{"取消","移除"},0,answer -> {
+                    if (answer == 1) {
+                        rules.keywords.remove(i-3);
+                        prefs.blockedWords(rules.keywords);
+                        changed.run();
+                    } else again.run();
+                },again);
+            }
+        },back);
+    }
+
+    void remote(Preferences prefs,int selected,Runnable back) {
+        String[] seek = {"5 秒","10 秒","15 秒","30 秒","60 秒"};
+        String[] hide = {"2 秒","4.2 秒","6 秒","10 秒","15 秒"};
+        String[] actions = {"左右快进步长    " + seek[prefs.option("seekSeconds",1)],
+                "长按快进逐级加速    " + (prefs.option("accelerate",1) == 1 ? "开" : "关"),
+                "播放时上下键    " + Preferences.UP_DOWN[prefs.option("upDown",0)],
+                "控件自动隐藏    " + hide[prefs.option("hideMs",1)],
+                "首页页签首尾循环    " + (prefs.option("wrapTabs",0) == 1 ? "开" : "关")};
+        menu("遥控器","播放时菜单键始终打开设置，绿键切换弹幕，红键标记空降片段。",actions,selected,i -> {
+            Runnable again = () -> remote(prefs,i,back);
+            if (i == 1 || i == 4) {
+                String key = i == 1 ? "accelerate" : "wrapTabs";
+                prefs.set(key,1-prefs.option(key,i == 1 ? 1 : 0));
+                again.run();
+                return;
+            }
+            String key = i == 0 ? "seekSeconds" : i == 2 ? "upDown" : "hideMs";
+            String[] options = i == 0 ? seek : i == 2 ? Preferences.UP_DOWN : hide;
+            menu(i == 0 ? "左右快进步长" : i == 2 ? "播放时上下键" : "控件自动隐藏",
+                    "",options,prefs.option(key,i == 2 ? 0 : 1),n -> {
+                prefs.set(key,n);
+                again.run();
+            },again);
+        },back);
+    }
+
+    void playbackDisplay(Preferences prefs, Runnable apply, Runnable back, int selected) {
+        String[] keys = {"thinProgress", "commentHeat", "systemClock", "viewerCount"};
+        String[] labels = {"进度条常驻", "弹幕热力峰图", "系统时间", "在线人数"};
+        for (int i = 0; i < keys.length; i++)
+            labels[i] += prefs.option(keys[i],0) == 1 ? "    已开启" : "    已关闭";
+        menu("播放界面", "热力图根据已加载弹幕统计。在线人数每分钟更新一次。",labels,selected,i -> {
+            prefs.set(keys[i],1-prefs.option(keys[i],0));
+            if (apply != null) apply.run();
+            playbackDisplay(prefs,apply,back,i);
+        },back);
+    }
+
+    private void diagnoseCommunity(Runnable back) {
+        Transport net = new Transport();
+        boolean proxy=Transport.routing.mode==2;
+        String[] rows = proxy?new String[]{"代理检测中…","目标地址由代理解析"}:new String[]{"IPv4 检测中…", "IPv6 检测中…"};
+        String hint = "仅查询固定测试视频，不发送用户 ID 或投票。HTTP 404 表示已连通但未找到片段。";
+        Runnable leave = () -> { net.cancel(); back.run(); };
+        String[] options={"返回","查看完整线路耗时"};
+        MenuDialog panel = menu("空降助手 · 连接诊断", hint + "\n" + rows[0] + "\n" + rows[1],
+                options,0,i->{},leave);
+        panel.description.setMaxLines(7);
+        panel.stayOpen=true;
+        panel.update(hint+"\n"+rows[0]+"\n"+rows[1],options,i->{
+            if(i==0) { panel.dismiss(); leave.run(); }
+            else reader("空降助手 · 线路耗时",rows[0]+"\n\n"+rows[1],null,null,null);
+        });
+        panel.setOnDismissListener(dialog -> {
+            windows.remove(panel);
+            net.cancel();
+        });
+        for (int i = 0; i < (proxy?1:2); i++) {
+            final int index = i;
+            new Thread(() -> {
+                String report = CommunityRoutes.probe(net, index == 1);
+                host.runOnUiThread(() -> {
+                    if (closed || !panel.isShowing()) return;
+                    rows[index] = report;
+                    panel.update(hint + "\n" + rows[0] + "\n" + rows[1],
+                            options,null);
+                });
+            }, "LegacyCommunityProbe").start();
+        }
+    }
+
     void sponsorMenu(Preferences prefs, Runnable changed, Runnable back) {
         sponsorMenu(prefs, 0, changed, back);
     }
 
     private void sponsorMenu(Preferences prefs, int selected, Runnable changed, Runnable back) {
         int[] modes = prefs.modes();
-        String[] options = new String[1 + (prefs.sponsor() ? modes.length + 3 : 0)];
+        String[] options = new String[1 + (prefs.sponsor() ? modes.length + 4 : 0)];
         options[0] = "空降助手    " + (prefs.sponsor() ? "已开启" : "已关闭");
         if (prefs.sponsor()) {
             options[1] = "最短片段时长    " + Preferences.MINIMUM[prefs.option("segmentLimit", 0)];
             options[2] = "用户 ID    修改或随机生成";
             options[3] = "统一设置处理方式";
+            options[options.length - 1] = "连接诊断    IPv4 / IPv6";
             for (int i = 0; i < modes.length; i++)
                 options[i + 4] = SponsorBlock.LABELS[i] + "    " +
                         ((i == 2 || i == 4) && modes[i] != SponsorBlock.OFF ? "仅显示" :
@@ -429,6 +711,8 @@ final class Tv {
                 }, again);
             } else if (pos == 2) {
                 userMenu(prefs, again);
+            } else if (pos == options.length - 1) {
+                diagnoseCommunity(again);
             } else if (pos == 6 || pos == 8) {
                 int index = pos - 4;
                 menu(SponsorBlock.LABELS[index], "此类标记不自动跳转。", new String[]{"仅显示", "禁用"},

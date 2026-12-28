@@ -13,20 +13,49 @@ import java.util.List;
 
 final class Preferences {
     static final String HISTORY = "history", STARS = "stars", SEARCHES = "searches";
+    static final String[] ORDER = {"播完暂停", "顺序播放", "单个循环", "列表循环"};
+    int order() { return option("order", 0); }
+    boolean advances() { return order() == 1 || order() == 3; }
+    String autoLabel() { return "播完自动下一集    " + (advances() ? "开" : "关"); }
     static final String[] QUALITY = {"自动", "360P", "720P"};
     static final String[] LOAD = {"自动", "精简", "标准"};
     static final String[] MINIMUM = {"不限", "0.5 秒", "1 秒", "2 秒", "3 秒", "5 秒", "10 秒"};
     private static final int[] MINIMUM_MS = {0, 500, 1000, 2000, 3000, 5000, 10000};
     private static final int[] QN = {0, 16, 64};
     private final SharedPreferences db, draftDb;
+    final LocalLog log;
     private final Records history = new Records(HISTORY, 100);
     private final Records stars = new Records(STARS, 500);
     final boolean slow;
     final int memory;
     final int sdk = Build.VERSION.SDK_INT;
 
+    private boolean live;
+    Preferences(Context context,boolean live) {
+        this(context);
+        this.live=live;
+    }
+
+    private String scoped(String key) {
+        if(live) {
+            if(key.equals("blockedWords") || key.equals("blockRepeat") || key.equals("blockColors") ||
+                    key.equals("danmaku")) return "live."+key;
+            for(CommentStyle.Option option:CommentStyle.Option.values())
+                if(option.key.equals(key)) return "live."+key;
+        }
+        return key;
+    }
+
     Preferences(Context context) {
+        log = new LocalLog(context);
         db = context.getSharedPreferences("legacy", Context.MODE_PRIVATE);
+        try {
+            Transport.configure(new ProxySettings(option("proxyMode",0),db.getString("proxyAddress","")));
+        } catch(IllegalArgumentException | ClassCastException invalid) {
+            Transport.configure(new ProxySettings(0,""));
+        }
+        LibraryCache.capacity=option("cacheCapacity",0);
+        Transport.retryPublic = option("retryPublic",1) == 1;
         draftDb = context.getSharedPreferences("segment-drafts", Context.MODE_PRIVATE);
         ActivityManager am = (ActivityManager) context.getSystemService(Context.ACTIVITY_SERVICE);
         // Some old builds report a larger memory class than Dalvik actually grants.
@@ -40,19 +69,65 @@ final class Preferences {
         static boolean isLowRam(ActivityManager am) { return am.isLowRamDevice(); }
     }
 
+    Navigation navigation() {
+        return new Navigation(db.getString("tabOrder",""),db.getInt("tabMask",0),
+                db.getInt("tabStart",Shelf.POPULAR));
+    }
+
+    void saveNavigation(Navigation nav) {
+        db.edit().putString("tabOrder",android.text.TextUtils.join(",",nav.order))
+                .putInt("tabMask",nav.mask()).putInt("tabStart",nav.start).apply();
+    }
+
+    static final String[] BUFFER = {"自动","192 KB","384 KB","768 KB","1024 KB"};
+    static final int[] SEEK_SECONDS = {5,10,15,30,60};
+    static final int[] HIDE_MS = {2000,4200,6000,10000,15000};
+    static final String[] UP_DOWN = {"播放菜单","选集","上一集 / 下一集","显示播放控件"};
     int option(String key, int fallback) {
-        int value = db.getInt(key, fallback);
-        int count = key.startsWith("segment.") ? SponsorBlock.MODES.length :
+        int value = db.getInt(scoped(key), fallback);
+        int count = "proxyMode".equals(key) ? ProxySettings.MODES.length :
+                "cacheCapacity".equals(key) ? LibraryCache.CAPACITIES.length :
+                "route".equals(key) ? StreamRoutes.OPTIONS.length :
+                "readBuffer".equals(key) ? BUFFER.length :
+                "diskCache".equals(key) ? LibraryCache.MODES.length :
+                "seekSeconds".equals(key) ? SEEK_SECONDS.length :
+                "hideMs".equals(key) ? HIDE_MS.length : "upDown".equals(key) ? UP_DOWN.length :
+                "appearance".equals(key) ? Appearance.MODES.length :
+                "fontScale".equals(key) ? Appearance.FONTS.length :
+                "accent".equals(key) ? Appearance.SYSTEM+1 :
+                "order".equals(key) ? ORDER.length : key.startsWith("segment.") ? SponsorBlock.MODES.length :
                 "quality".equals(key) ? QUALITY.length : "load".equals(key) ? LOAD.length :
                 "decoder".equals(key) ? SoftwarePlayer.MODES.length :
                 "segmentLimit".equals(key) ? MINIMUM_MS.length : 2;
         return value >= 0 && value < count ? value : fallback;
     }
+    int savedRate() { return PlaybackRate.valid(db.getInt("savedRate",100)); }
+    int customColor() { return db.getInt("customColor",Appearance.SEEDS[Appearance.BROWN]) | 0xff000000; }
+
+    UploadQueue queue() { return paused()?null:UploadQueue.decode(db.getString("uploadQueue",null)); }
+    void queue(UploadQueue value) {
+        if(value==null || paused()) db.edit().remove("uploadQueue").apply();
+        else db.edit().putString("uploadQueue",value.encode()).apply();
+    }
+
+    boolean syncEnabled(Account.Login login) {
+        return login!=null && login.uid>0 && login.writable() && db.getLong("syncProgressUid",0)==login.uid;
+    }
+    void syncOwner(long uid) {
+        db.edit().putLong("syncProgressUid",uid).apply();
+        ProgressSync.reset();
+    }
     boolean paused() { return option("pauseRecords", 0) != 0; }
+    void setProxy(ProxySettings route) {
+        db.edit().putInt("proxyMode",route.mode).putString("proxyAddress",route.address).apply();
+        Transport.configure(route);
+    }
+
     void set(String key, int value) {
         if (("sponsor".equals(key) && value == 0) || ("pauseRecords".equals(key) && value == 1))
             SponsorBlock.recent.clear();
-        db.edit().putInt(key, value).apply();
+        db.edit().putInt(scoped(key), value).apply();
+        if("pauseRecords".equals(key) && value==1) { queue(null); ProgressSync.reset(); }
     }
     boolean light() {
         int option = option("load", 0);
@@ -64,14 +139,28 @@ final class Preferences {
     }
     int minimumMs() { return MINIMUM_MS[option("segmentLimit", 0)]; }
     boolean sponsor() { return option("sponsor", 1) != 0; }
+    CommentFilter filter() {
+        List<String> words = new ArrayList<>();
+        try {
+            JSONArray list = new JSONArray(db.getString(scoped("blockedWords"),"[]"));
+            for (int i=0; i<list.length() && words.size()<CommentFilter.LIMIT; i++)
+                if (list.opt(i) instanceof String) CommentFilter.add(words,list.optString(i));
+        } catch (JSONException ignored) {}
+        return new CommentFilter(option("blockColors",0) == 1,option("blockRepeat",0) == 1,words);
+    }
+
+    void blockedWords(List<String> words) {
+        db.edit().putString(scoped("blockedWords"),new JSONArray(words).toString()).apply();
+    }
+
     boolean danmaku() { return option("danmaku", light() ? 0 : 1) != 0; }
     int commentOption(CommentStyle.Option option) {
-        return option.valid(db.getInt(option.key, option.initial));
+        return option.valid(db.getInt(scoped(option.key), option.initial));
     }
     CommentStyle commentStyle() { return new CommentStyle(light(), this::commentOption); }
     void resetCommentStyle() {
         SharedPreferences.Editor change = db.edit();
-        for (CommentStyle.Option option : CommentStyle.Option.values()) change.remove(option.key);
+        for (CommentStyle.Option option : CommentStyle.Option.values()) change.remove(scoped(option.key));
         change.apply();
     }
 
@@ -98,21 +187,26 @@ final class Preferences {
         db.edit().putString("communityUser", id).apply();
     }
 
-    List<SegmentDraft> drafts(Video video) {
-        return SegmentDraft.decode(draftDb.getString(video.key(), null));
+    List<SegmentDraft> drafts(DraftScope scope, Video video) {
+        return SegmentDraft.decode(draftDb.getString(scope.key(video.key()), null));
     }
 
-    boolean saveDrafts(Video video, List<SegmentDraft> drafts) {
+    boolean saveDrafts(DraftScope scope, Video video, List<SegmentDraft> drafts) {
+        String key=scope.key(video.key());
         if (drafts.isEmpty()) {
-            draftDb.edit().remove(video.key()).apply();
+            draftDb.edit().remove(key).apply();
         } else {
-            if (!draftDb.contains(video.key()) && draftDb.getAll().size() >= 100) return false;
-            draftDb.edit().putString(video.key(), SegmentDraft.encode(drafts)).apply();
+            if (!draftDb.contains(key) && scope.full(draftDb.getAll().keySet())) return false;
+            draftDb.edit().putString(key, SegmentDraft.encode(drafts)).apply();
         }
         return true;
     }
 
-    void clearDrafts() { draftDb.edit().clear().apply(); }
+    void clearDrafts(DraftScope scope) {
+        SharedPreferences.Editor edit=draftDb.edit();
+        for(String key:draftDb.getAll().keySet()) if(scope.owns(key)) edit.remove(key);
+        edit.apply();
+    }
 
     private JSONArray stored(String name) {
         try { return new JSONArray(db.getString(name, "[]")); }
@@ -168,9 +262,26 @@ final class Preferences {
                 items.add(0, v);
                 encoded.add(0, v.json().toString());
             }
+            persist();
+            return true;
+        }
+
+        private void persist() {
             snapshot = "[" + android.text.TextUtils.join(",", encoded) + "]";
             db.edit().putString(name, snapshot).apply();
-            return true;
+        }
+
+        int removeSelected(LocalLibrary selection) {
+            load();
+            int before = items.size();
+            for (int i = before - 1; i >= 0; i--) {
+                if (selection.checked.contains(selection.key(items.get(i)))) {
+                    items.remove(i);
+                    encoded.remove(i);
+                }
+            }
+            if (before != items.size()) persist();
+            return before - items.size();
         }
     }
 
@@ -191,11 +302,25 @@ final class Preferences {
 
     boolean save(String name, Video v, boolean remove) {
         if (HISTORY.equals(name) && paused() && !remove) return false;
-        if (HISTORY.equals(name) && remove) SponsorBlock.recent.clear();
+        if (HISTORY.equals(name) && remove) {
+            SponsorBlock.recent.clear();
+            UploadQueue saved=queue();
+            if(saved!=null && saved.current.key().equals(v.key())) queue(null);
+        }
         return records(name).change(v, remove);
     }
 
+    int removeSelected(LocalLibrary selection) {
+        if (!selection.stars) {
+            SponsorBlock.recent.clear();
+            UploadQueue saved=queue();
+            if(saved!=null && selection.checked.contains(saved.current.key())) queue(null);
+        }
+        return (selection.stars ? stars : history).removeSelected(selection);
+    }
+
     void clear(String name) {
+        if(HISTORY.equals(name)) queue(null);
         if (HISTORY.equals(name)) SponsorBlock.recent.clear();
         db.edit().remove(name).apply();
     }

@@ -19,13 +19,17 @@ final class SegmentEditor {
     private final Preview preview;
     private final List<SegmentDraft> drafts;
     private final int duration;
+    private final long owner;
+    private final DraftScope scope;
+
+    boolean current() { return !closed && owner==Account.localOwner(); }
     private Community pending;
     private SegmentDraft recording;
     private boolean closed;
     private Runnable listParent;
 
     SegmentEditor(Activity host, Tv tv, Preferences prefs, Executor worker, Video video, int duration,
-                  Runnable reload, Preview preview) {
+                  Runnable reload, Preview preview, long owner) {
         this.host = host;
         this.tv = tv;
         this.prefs = prefs;
@@ -34,7 +38,9 @@ final class SegmentEditor {
         this.duration = duration;
         this.reload = reload;
         this.preview = preview;
-        drafts = prefs.drafts(video);
+        this.owner=owner;
+        scope=new DraftScope(owner);
+        drafts = prefs.drafts(scope, video);
     }
 
     void close() {
@@ -45,7 +51,7 @@ final class SegmentEditor {
     }
 
     private boolean available() {
-        if (closed || !prefs.sponsor()) return false;
+        if (!current() || !prefs.sponsor()) return false;
         if (pending == null) return true;
         tv.note("正在提交，请稍候");
         return false;
@@ -59,7 +65,7 @@ final class SegmentEditor {
 
     // An unfinished draft from an earlier session must not disable skipping.
     boolean recording() {
-        return !closed && recording != null && recording == incomplete();
+        return current() && recording != null && recording == incomplete();
     }
 
     String marker(int at) {
@@ -75,7 +81,7 @@ final class SegmentEditor {
         }
         SegmentDraft draft = new SegmentDraft(at);
         drafts.add(draft);
-        if (prefs.saveDrafts(video, drafts)) {
+        if (prefs.saveDrafts(scope, video, drafts)) {
             recording = draft;
             return draft;
         }
@@ -95,7 +101,7 @@ final class SegmentEditor {
         } else {
             recording = null;
             draft.set(false, at, duration);
-            prefs.saveDrafts(video, drafts);
+            prefs.saveDrafts(scope, video, drafts);
             edit(draft, at, 0);
         }
     }
@@ -110,7 +116,7 @@ final class SegmentEditor {
         String[] items = new String[drafts.size() + 1];
         for (int i = 0; i < drafts.size(); i++) items[i] = drafts.get(i).label();
         items[drafts.size()] = "新增草稿    " + SegmentDraft.time(at);
-        tv.menu("片段草稿 · P" + video.page, "草稿自动保存在本机。选择后可调整时间、预览或提交。",
+        tv.menu("片段草稿 · P" + video.page, "草稿保存在本机"+(owner==0?"游客区":"当前账号下")+"。可调整时间、预览或提交。",
                 items, selected, i -> {
                     if (!available()) return;
                     SegmentDraft draft = i == drafts.size() ? create(at) : drafts.get(i);
@@ -187,7 +193,7 @@ final class SegmentEditor {
                     if (n == 1 && available()) {
                         int index = drafts.indexOf(draft);
                         drafts.remove(draft);
-                        prefs.saveDrafts(video, drafts);
+                        prefs.saveDrafts(scope, video, drafts);
                         list(at, Math.min(index, Math.max(0, drafts.size() - 1)));
                     } else back.run();
                 }, back);
@@ -196,9 +202,9 @@ final class SegmentEditor {
     }
 
     private void saveAndEdit(SegmentDraft draft, int at, int selected) {
-        if (closed) return;
+        if (!current()) return;
         if (recording == draft && draft != incomplete()) recording = null;
-        prefs.saveDrafts(video, drafts);
+        prefs.saveDrafts(scope, video, drafts);
         edit(draft, at, selected);
     }
 
@@ -226,6 +232,59 @@ final class SegmentEditor {
                 }, back);
     }
 
+    void sync(Runnable back) {
+        if(!available()) return;
+        android.widget.EditText input=new android.widget.EditText(host);
+        input.setSingleLine();
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI);
+        input.setHint("YouTube 视频 ID 或链接");
+        input.setFilters(new android.text.InputFilter[]{new android.text.InputFilter.LengthFilter(512)});
+        android.app.AlertDialog box=new android.app.AlertDialog.Builder(host).setTitle("搬运视频同步")
+                .setView(input).setNegativeButton("取消",(dialog,i)->back.run())
+                .setPositiveButton("查询绑定",(dialog,i)->{
+                    String id=Community.youtube(input.getText().toString());
+                    if(id==null) { tv.note("请检查 YouTube 视频 ID 或链接"); back.run(); }
+                    else transfer(id,false,back);
+                }).create();
+        box.setOnCancelListener(dialog->back.run());
+        tv.show(box);
+    }
+
+    private void transfer(String id,boolean post,Runnable back) {
+        if(!available()) return;
+        Community task=pending=new Community();
+        String user=post?prefs.communityUser():null;
+        tv.note(post?"正在提交绑定…":"正在查询本分 P 的绑定…");
+        worker.execute(()->{
+            String result;
+            try {
+                result=post?task.send(Community.bind(video.bvid,video.cid,duration,id,user)):task.lookup(video);
+            } catch(Exception ignored) {
+                result=post?"绑定未确认，请重新查询":null;
+            }
+            String value=result;
+            host.runOnUiThread(()->{
+                if(closed || pending!=task) return;
+                pending=null;
+                if(!current() || host.isFinishing() || !prefs.sponsor()) return;
+                if(post) {
+                    tv.note(value==null?"已绑定，正在刷新片段":value);
+                    if(value==null) reload.run();
+                } else if(!host.hasWindowFocus()) {
+                    tv.note("请回到播放界面重新查询绑定");
+                } else if(value==null || id.equals(value)) {
+                    tv.note(value==null?"无法核对绑定，未提交":"已绑定该视频");
+                    back.run();
+                } else {
+                    tv.menu("搬运视频同步 · P"+video.page,video.bvid+" · CID "+video.cid+
+                            (value.isEmpty()?"":"\n当前绑定 "+value)+"\n将向 bsb.prts.cc 提交 "+id+
+                            "、视频时长和空降助手用户 ID。",new String[]{"取消",value.isEmpty()?"确认绑定":"确认替换绑定"},
+                            0,i->{ if(i==1) transfer(id,true,back); else back.run(); },back);
+                }
+            });
+        });
+    }
+
     private void send(SegmentDraft draft, String id, int type) {
         if (!available()) return;
         String user = prefs.communityUser();
@@ -247,7 +306,7 @@ final class SegmentEditor {
                 if (error != null) { tv.note(error); return; }
                 if (draft == null) { tv.note("投票已提交"); return; }
                 drafts.remove(draft);
-                prefs.saveDrafts(video, drafts);
+                prefs.saveDrafts(scope, video, drafts);
                 tv.note("片段已提交，正在重新查询");
                 reload.run();
             });

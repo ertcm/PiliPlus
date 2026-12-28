@@ -35,6 +35,13 @@ final class Comments extends View {
     private List<Row> all = Collections.emptyList();
     private int next, media;
     private long clock;
+    private int rate=100;
+
+    void rate(int value,int position) {
+        rate=value;
+        media=position;
+        clock=SystemClock.uptimeMillis();
+    }
 
     static final class Row {
         final int start, color, mode;
@@ -148,11 +155,30 @@ final class Comments extends View {
         return result;
     }
 
+    List<Row> rows() { return all; }
+
     boolean hasRows() { return !all.isEmpty(); }
 
     void show(List<Row> items, int time) {
         all = items;
         seek(time);
+    }
+
+    void liveTick() {
+        if(running && active>0 && !frameScheduled) invalidate();
+    }
+
+    void liveRow(Row row) {
+        long now=SystemClock.uptimeMillis();
+        if(!running) {
+            clock=now;
+            media=0;
+            running=true;
+        }
+        all=Collections.singletonList(row);
+        next=1;
+        admit(new Row((int)(now-clock),row.color,row.mode,row.body),true);
+        invalidate();
     }
 
     void seek(int time) {
@@ -173,8 +199,9 @@ final class Comments extends View {
 
     void sync(int position, boolean play) {
         long now = SystemClock.uptimeMillis();
-        if (Math.abs(position - media - (running ? now - clock : 0)) > 1000) seek(position);
-        if (play != running || !play || Math.abs(position - media - (now - clock)) > 300) {
+        long elapsed=PlaybackRate.elapsed(now-clock,rate);
+        if (Math.abs(position - media - (running ? elapsed : 0)) > 1000) seek(position);
+        if (play != running || !play || Math.abs(position - media - elapsed) > 300) {
             clock = now;
             media = position;
         }
@@ -198,7 +225,7 @@ final class Comments extends View {
 
     @Override protected void onDraw(Canvas canvas) {
         if (all.isEmpty()) return;
-        int time = media + (running ? (int) (SystemClock.uptimeMillis() - clock) : 0);
+        int time = media + (running ? (int) PlaybackRate.elapsed(SystemClock.uptimeMillis() - clock,rate) : 0);
         boolean moving = false;
         for (int i = 0; i < lanes.length; i++) {
             Row r = lanes[i];

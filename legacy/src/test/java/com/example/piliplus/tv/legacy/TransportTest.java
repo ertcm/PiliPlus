@@ -68,6 +68,17 @@ public final class TransportTest {
                 .header("Content-Range", range).body(ResponseBody.create(null, new byte[length])).build();
     }
 
+    @Test public void downloadDistinguishesRangeRejectionFromAuthenticationFailure() throws Exception {
+        String tag="\"stable\"";
+        Response partial=video(206,"bytes 50-99/100","video/mp4",50).newBuilder().header("ETag",tag).build();
+        assertEquals(100,MediaReader.downloadLength(partial,50,tag));
+        assertThrows(Offline.Restart.class,()->MediaReader.downloadLength(partial,50,"\"different\""));
+        assertThrows(Offline.Restart.class,()->MediaReader.downloadLength(partial,49,tag));
+        assertThrows(Offline.Restart.class,()->MediaReader.downloadLength(video(416,"","text/html",1),50,tag));
+        assertThrows(Offline.Restart.class,()->MediaReader.downloadLength(video(200,"","video/mp4",100),50,tag));
+        assertThrows(Transport.Failure.class,()->MediaReader.downloadLength(video(403,"","text/html",1),50,tag));
+    }
+
     @Test public void mediaResponsesMustMatchRequestedOffsetAndSize() throws Exception {
         assertEquals(100, MediaBridge.sizeOf(video(200, "", "video/mp4", 100), 0));
         assertEquals(100, MediaBridge.sizeOf(video(206,"bytes 50-99/100","video/mp4",50),50));

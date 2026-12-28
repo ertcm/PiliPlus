@@ -15,9 +15,10 @@ final class PublicCoverCache {
     private static final int MAX_BYTES = 128 * 1024;
     private static final long DAY = 24L * 60 * 60 * 1000;
     private final File file;
+    private final int generation = LibraryCache.generation();
 
     static boolean accepts(int type, int index) {
-        return (type == Shelf.POPULAR || type == Shelf.RANK) && index >= 0 && index < 8;
+        return Shelf.publicFeed(type) && index >= 0 && index < 8;
     }
 
     PublicCoverCache(File root, int type, int index) {
@@ -50,6 +51,15 @@ final class PublicCoverCache {
     }
 
     void write(String url, int width, byte[] data) {
+        synchronized (LibraryCache.class) {
+            if (generation == LibraryCache.generation()) {
+                store(url,width,data);
+                LibraryCache.afterWrite(file);
+            }
+        }
+    }
+
+    private void store(String url, int width, byte[] data) {
         // DataOutput.writeUTF uses at most three bytes per UTF-16 code unit.
         if (file == null || url.isEmpty() || url.length() > 2048 ||
                 url.indexOf('?') >= 0 || url.indexOf('#') >= 0 ||

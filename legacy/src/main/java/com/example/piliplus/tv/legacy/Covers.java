@@ -16,9 +16,11 @@ final class Covers {
     private final LruCache<String, Bitmap> cache;
     private Transport requests = new Transport();
     private final int width;
+    private final boolean disk;
 
     Covers(Context host, Preferences prefs) {
         app = host.getApplicationContext();
+        disk = prefs.option("diskCache",2) == 2;
         int workers = prefs.light() ? 1 : 2;
         width = prefs.light() ? 240 : 384;
         int kb = Math.max(512, Math.min(prefs.light() ? 2048 : 5120, prefs.memory * 64));
@@ -60,7 +62,7 @@ final class Covers {
         else view.setImageBitmap(present);
         if (url.isEmpty() || present != null) return;
         final Transport fetch = requests;
-        if (!PublicCoverCache.accepts(type, index)) {
+        if (!disk || !PublicCoverCache.accepts(type, index)) {
             download(view, url, fetch, null);
             return;
         }

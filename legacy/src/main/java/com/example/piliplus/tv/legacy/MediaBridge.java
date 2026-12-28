@@ -35,13 +35,22 @@ final class MediaBridge implements Closeable {
     private final Set<Socket> active = new HashSet<>();
     private final ExecutorService workers = Executors.newFixedThreadPool(2);
     private final Catalog.Stream stream;
+    private final MediaReader joined;
+    private final DashMux.Source virtual;
     private final Transport net = new Transport();
     private volatile int mirror;
+    int currentRoute() { return mirror; }
     private volatile boolean closed;
     volatile String failure;
 
     MediaBridge(Catalog.Stream stream) throws IOException {
-        this.stream = stream;
+        this(stream,stream.dash==null ? null : new MediaReader(stream,1),null);
+    }
+
+    MediaBridge(Catalog.Stream stream,MediaReader joined,DashMux.Source local) throws IOException {
+        this.stream=stream;
+        this.joined=joined;
+        virtual=joined==null ? local : joined::read;
         server = new ServerSocket(0, 3, InetAddress.getByName("127.0.0.1"));
         new Thread(this::accept, "legacy-mp4").start();
     }
@@ -85,6 +94,7 @@ final class MediaBridge implements Closeable {
             if (closed) return;
             closed = true;
         }
+        if(joined!=null) joined.close();
         net.cancel();
         Transport.cleanup(() -> {
             try { server.close(); } catch (IOException ignored) {}
@@ -158,6 +168,20 @@ final class MediaBridge implements Closeable {
             reply(out, "416 Range Not Satisfiable", "Content-Length: 0\r\nContent-Range: bytes */" + stream.bytes + "\r\n");
             return;
         }
+        if(virtual!=null) {
+            serveJoined(read,out,stream.bytes,(p,b,o,n)->{
+                try {
+                    int count=virtual.read(p,b,o,n);
+                    if(joined!=null) mirror=joined.currentRoute();
+                    failure=null;
+                    return count;
+                } catch(IOException ex) {
+                    failure=Transport.explain(ex);
+                    throw ex;
+                }
+            });
+            return;
+        }
         boolean sent = false;
         long cursor = read.start, end = read.end, total = -1;
         int initial = mirror;
@@ -209,7 +233,25 @@ final class MediaBridge implements Closeable {
         if (!sent && !closed) reply(out, "502 Bad Gateway", "Content-Length: 0\r\n");
     }
 
+    static void serveJoined(Read read,OutputStream out,long total,DashMux.Source source) throws IOException {
+        long end=read.end<0 ? total-1 : Math.min(read.end,total-1);
+        long cursor=read.start;
+        reply(out,read.partial?"206 Partial Content":"200 OK",
+                "Content-Type: video/mp4\r\nContent-Length: "+(end-cursor+1)+"\r\n"+
+                (read.partial?"Content-Range: bytes "+cursor+"-"+end+"/"+total+"\r\n":""));
+        if(read.head) return;
+        byte[] block=new byte[32768];
+        while(cursor<=end) {
+            int wanted=(int)Math.min(block.length,end-cursor+1);
+            int n=source.read(cursor,block,0,wanted);
+            if(n<=0 || n>wanted) throw new IOException("Incomplete DASH media");
+            out.write(block,0,n);
+            cursor+=n;
+        }
+    }
+
     static long sizeOf(Response response, long offset) throws IOException {
+        if(response.code()==403) throw new Transport.Failure("媒体线路拒绝读取（HTTP 403），请检查观看权限或重新获取线路");
         if (response.body() == null || !response.isSuccessful()) throw Transport.httpFailure(response.code());
         String mime = response.header("Content-Type", "").toLowerCase(Locale.US);
         if (mime.startsWith("text/") || mime.contains("json")) throw new IOException("Invalid media");

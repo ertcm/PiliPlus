@@ -25,3 +25,7 @@ Used only for the community service on older Android versions.
 
 空降助手社区服务
 https://bsb.prts.cc
+
+ZXing Core 3.3.0 (QR code generation)
+Copyright ZXing authors. Apache License 2.0 (Apache-2.0.txt)
+https://github.com/zxing/zxing
