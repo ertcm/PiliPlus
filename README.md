@@ -13,7 +13,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 |  | 完整版 | 兼容版（Legacy） |
 | --- | --- | --- |
-| Gitee 国内下载 | **[下载完整版 APK（2.4.0）](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** |
+| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.1/PiliPlus-TV-2.4.1.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** |
 | GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.1/PiliPlus-TV-2.4.1.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/313b5925de9f253cda6b7c34b6492cb6396ab42c/PiliPlus-TV-2.4.1.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/55294116a0430f99110d9a2811df2b6164843af2/PiliPlus-TV-2.4.0-Legacy.apk) |
 | 适用系统 | Android 7.0 起，API 24+ | 最低 Android 4.0，API 14。推荐给 Android 4.0–6.0.1 的老电视和盒子 |
 | 处理器 | ARMv7、ARM64、x86_64 | ARMv7、ARM64、x86、x86_64 |
@@ -29,7 +29,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 ### 国内下载与更新
 
-[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [国内 SHA-256 校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.0/SHA256SUMS.txt)
+[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [国内 SHA-256 校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.1/SHA256SUMS.txt)
 
 GitHub 连接较慢时，完整版用户可直接切换到国内更新源。
 
