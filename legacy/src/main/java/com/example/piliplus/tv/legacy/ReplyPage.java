@@ -17,6 +17,7 @@ final class ReplyPage {
         final String author, text, date;
         final int count, likes;
         final List<String> images=new ArrayList<>();
+        final List<String> livePhotos=new ArrayList<>();
         final HashMap<String,String> emoji=new HashMap<>();
         static String image(String raw) {
             if(raw.length()>2048) return null;

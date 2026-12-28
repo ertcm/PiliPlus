@@ -24,6 +24,7 @@ final class Tv {
     Appearance theme;
     static final int FILL = ViewGroup.LayoutParams.MATCH_PARENT, WRAP = ViewGroup.LayoutParams.WRAP_CONTENT;
     private final Activity host;
+    private final Preferences preferences;
     private final float scale;
     private Toast toast;
     private final java.util.Set<Dialog> windows = new java.util.HashSet<>();
@@ -32,6 +33,7 @@ final class Tv {
 
     Tv(Activity host, Preferences prefs) {
         this.host = host;
+        preferences=prefs;
         applyTheme(prefs);
         DisplayMetrics d = host.getResources().getDisplayMetrics();
         scale = Math.min(d.widthPixels / 1280f, d.heightPixels / 720f);
@@ -441,6 +443,20 @@ final class Tv {
                 if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled()) {
                     dialog.dismiss();
                     chapters.run();
+                }
+                return true;
+            });
+        } else if(post!=null && !post.livePhotos.isEmpty() && preferences.option("livePhoto",1)==1) {
+            String info=(post.images.isEmpty()?"":"图片 "+post.images.size()+" 张    ")+"Live Photo "+post.livePhotos.size()+" 张";
+            panel.addView(label("确定查看    "+info,21,theme.accent,true),FILL,px(46));
+            dialog.setOnKeyListener((d,key,event)->{
+                if(!ok(key)) return false;
+                if(event.getAction()==KeyEvent.ACTION_UP && !event.isCanceled()) {
+                    if(post.images.isEmpty()) new LivePhoto(host,this,post.livePhotos).open();
+                    else menu("查看媒体",info,new String[]{"查看图片","Live Photo"},0,i->{
+                        if(i==0) gallery(post);
+                        else new LivePhoto(host,this,post.livePhotos).open();
+                    });
                 }
                 return true;
             });

@@ -3306,6 +3306,7 @@ public final class HomeActivity extends Activity {
         labels.add("主题色    " + name);
         labels.add("自定义颜色");
         labels.add("字体缩放    " + Appearance.FONTS[font]);
+        labels.add("Live Photo    "+(prefs.option("livePhoto",1)==1?"开":"关"));
         if (prefs.sdk >= 31) labels.add("动态取色    使用系统强调色");
         tv.menu("外观","设置即时生效。字幕和弹幕可在播放器中单独调整。",
                 labels.toArray(new String[0]),selected,i -> {
@@ -3323,6 +3324,9 @@ public final class HomeActivity extends Activity {
                     apply.run();
                 },again);
             } else if (i == 4) {
+                prefs.set("livePhoto",1-prefs.option("livePhoto",1));
+                again.run();
+            } else if (i == 5) {
                 prefs.set("accent",Appearance.SYSTEM);
                 apply.run();
             } else {

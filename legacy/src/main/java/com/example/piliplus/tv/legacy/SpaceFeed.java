@@ -17,7 +17,7 @@ final class SpaceFeed {
             this.id=id; this.post=post; this.video=video; this.article=article;
         }
         String label() {
-            return (video==null?"":"[视频] ")+(post.images.isEmpty()?"":"[图×"+post.images.size()+"] ")+
+            return (post.livePhotos.isEmpty()?"":"[实况] ")+(video==null?"":"[视频] ")+(post.images.isEmpty()?"":"[图×"+post.images.size()+"] ")+
                     (post.date.isEmpty()?"":post.date+"    ")+Video.clean(post.text);
         }
     }
@@ -34,13 +34,15 @@ final class SpaceFeed {
         if(text.length()>0) text.append("\n");
         text.append(s);
     }
-    private static void pictures(ReplyPage.Post post,JSONArray rows) {
+    static void pictures(ReplyPage.Post post,JSONArray rows) {
         if(rows==null) return;
-        for(int i=0;i<rows.length() && post.images.size()<36;i++) {
+        for(int i=0;i<rows.length() && i<100;i++) {
             JSONObject row=rows.optJSONObject(i);
             if(row==null) continue;
             String src=ReplyPage.Post.image(row.optString("url",row.optString("src")));
-            if(src!=null && !post.images.contains(src)) post.images.add(src);
+            if(src!=null && post.images.size()<36 && !post.images.contains(src)) post.images.add(src);
+            String clip=LivePhoto.source(str(row,"live_url"));
+            if(clip!=null && post.livePhotos.size()<36 && !post.livePhotos.contains(clip)) post.livePhotos.add(clip);
         }
     }
     static ReplyPage.Post body(String author,long ts,int likes,String text) throws JSONException {
@@ -149,7 +151,7 @@ final class SpaceFeed {
         }
         ReplyPage.Post post=body(name,time,likes,text.toString());
         for(JSONArray pics:photos) pictures(post,pics);
-        if(text.length()==0 && post.images.isEmpty()) throw new Transport.Failure("未取得图文正文");
+        if(text.length()==0 && post.images.isEmpty() && post.livePhotos.isEmpty()) throw new Transport.Failure("未取得图文正文");
         return post;
     }
 }
