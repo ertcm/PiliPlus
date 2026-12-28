@@ -2966,7 +2966,7 @@ public final class HomeActivity extends Activity {
         },()->{
             if(inbox!=null) inbox.close();
             inbox=new InboxPanel(this,tv,workers,Account.currentLogin());
-            inbox.load(0,0,()->{ inbox.close(); inbox=null; manageAccount(back); });
+            inbox.open(0,()->{ inbox.close(); inbox=null; manageAccount(back); });
         });
     }
 

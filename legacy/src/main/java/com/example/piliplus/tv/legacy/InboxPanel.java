@@ -63,6 +63,152 @@ final class InboxPanel {
         });
     }
 
+    void open(int focus,Runnable back) {
+        if(!valid()) return;
+        tv.menu("私信","UID "+owner.uid,new String[]{"私信列表","折叠消息","消息设置","消息屏蔽词"},focus,i->{
+            Runnable here=()->open(i,back);
+            if(i==0) load(0,0,here);
+            else if(owner.access.isEmpty() || !owner.writable()) {
+                tv.note("此功能需要 TV 扫码登录"); here.run();
+            } else if(i==1) groups(0,here);
+            else if(i==3) words(here);
+            else options(0,new HashSet<Long>(),0,here);
+        },back);
+    }
+
+    private void words(Runnable back) {
+        request(false,c->{
+            ImOptions.Words page=new ImOptions.Words(ImWire.call(c,owner,ImWire.Method.KeywordBlockingList,new ImWire()));
+            return ()->wordRows(page,0,back);
+        },back);
+    }
+
+    private void wordRows(ImOptions.Words page,int focus,Runnable back) {
+        if(!valid()) return;
+        List<String> rows=new ArrayList<>();
+        rows.add("添加屏蔽词");
+        for(String word:page.entries) rows.add("移除    "+word);
+        String hint="共 "+page.entries.size()+" 条"+(page.limit>0?"，上限 "+page.limit+" 条":"");
+        secure(tv.menu("消息屏蔽词",hint,rows.toArray(new String[0]),focus,i->{
+            Runnable here=()->wordRows(page,i,back);
+            if(i>0) { wordChange(page.entries.get(i-1),false,here,back); return; }
+            android.widget.EditText field=new android.widget.EditText(host);
+            field.setSingleLine();
+            field.setSaveEnabled(false);
+            field.setHint(page.chars>0?"每条最多 "+page.chars+" 字":"请输入屏蔽词");
+            AlertDialog editor=new AlertDialog.Builder(host).setTitle("添加消息屏蔽词").setView(field)
+                    .setNegativeButton("取消",(d,k)->here.run()).setPositiveButton("下一步",null).create();
+            editor.setOnCancelListener(d->here.run());
+            secure(editor);
+            tv.show(editor);
+            editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                try {
+                    String word=page.validate(field.getText().toString());
+                    editor.dismiss();
+                    wordChange(word,true,here,back);
+                } catch(java.io.IOException error) { tv.note(error.getMessage()); field.requestFocus(); }
+            });
+            field.requestFocus();
+        },back));
+    }
+
+    private void wordChange(String word,boolean add,Runnable here,Runnable back) {
+        if(!valid()) return;
+        Runnable reload=()->words(back);
+        secure(tv.menu(add?"添加消息屏蔽词":"移除消息屏蔽词",word,new String[]{"取消","确认"},0,i->{
+            if(i==0) { here.run(); return; }
+            request(true,c->{
+                ImWire.call(c,owner,add?ImWire.Method.KeywordBlockingAdd:ImWire.Method.KeywordBlockingDelete,
+                        new ImWire().text(1,word));
+                return ()->{ tv.note("已提交"); reload.run(); };
+            },reload);
+        },here));
+    }
+
+    private void groups(int focus,Runnable back) {
+        if(!valid()) return;
+        tv.menu("折叠消息","选择分组",ImOptions.GROUPS,focus,
+                i->fold(i,new ImWire(),()->groups(i,back)),back);
+    }
+
+    private void fold(int group,ImWire cursor,Runnable back) {
+        request(false,c->{
+            ImWire reply=ImWire.call(c,owner,ImWire.Method.SessionSecondary,ImOptions.Fold.query(group,cursor));
+            ImOptions.Fold page=new ImOptions.Fold(reply,cursor);
+            return ()->foldRows(group,cursor,page,0,back);
+        },back);
+    }
+
+    private void foldRows(int group,ImWire cursor,ImOptions.Fold page,int focus,Runnable back) {
+        if(!valid()) return;
+        List<String> rows=new ArrayList<>();
+        for(Inbox.Item item:page.items) rows.add(item.label+"    "+Video.clean(item.body));
+        int more=rows.size();
+        if(page.next!=null) rows.add("更多会话");
+        int refresh=rows.size();
+        rows.add("刷新");
+        secure(tv.menu(ImOptions.GROUPS[group],page.items.isEmpty()?"暂无私信":"确定查看聊天记录",
+                rows.toArray(new String[0]),focus,i->{
+            if(i==refresh) fold(group,cursor,back);
+            else if(i==more) fold(group,page.next,foldBack(group,cursor,back));
+            else {
+                Inbox.Item item=page.items.get(i);
+                Set<String> keys=Collections.synchronizedSet(new HashSet<String>());
+                withdrawn=keys;
+                load(item.uid,0,()->{
+                    if(changedPeer==item.uid) { changedPeer=0; fold(group,cursor,back); return; }
+                    Inbox.redact(item,keys);
+                    foldRows(group,cursor,page,i,back);
+                });
+            }
+        },back));
+    }
+
+    private Runnable foldBack(int group,ImWire cursor,Runnable back) {
+        return ()->fold(group,cursor,back);
+    }
+
+    private void options(long type,Set<Long> ancestors,int focus,Runnable back) {
+        if(ancestors.contains(type) || ancestors.size()>=8) { tv.note("消息设置页面重复"); back.run(); return; }
+        request(false,c->{
+            ImOptions page=new ImOptions(ImWire.call(c,owner,ImWire.Method.GetImSettings,new ImWire().set(1,type)));
+            return ()->optionRows(page,type,ancestors,focus,back);
+        },back);
+    }
+
+    private void optionRows(ImOptions page,long type,Set<Long> ancestors,int focus,Runnable back) {
+        if(!valid()) return;
+        if(page.options.isEmpty()) { tv.note("暂无可调整的消息设置"); back.run(); return; }
+        List<String> rows=new ArrayList<>();
+        for(ImOptions.Option o:page.options) rows.add(o.title+"    "+o.previous);
+        secure(tv.menu(page.title,"确定查看或修改",rows.toArray(new String[0]),Math.min(focus,rows.size()-1),i->{
+            ImOptions.Option option=page.options.get(i);
+            Runnable here=()->optionRows(page,type,ancestors,i,back);
+            Runnable reload=()->options(type,ancestors,i,back);
+            if(option.child>0) {
+                Set<Long> seen=new HashSet<>(ancestors);
+                seen.add(type);
+                options(option.child,seen,0,reload);
+                return;
+            }
+            Tv.Choice pick=index->{
+                if(index==option.selected) { here.run(); return; }
+                String label=option.toggle?(index==1?"开":"关"):option.choices.get(index);
+                secure(tv.menu("修改消息设置",option.title+"    "+option.previous+" → "+label,
+                    new String[]{"取消","确认保存"},0,k->{
+                        if(k==0) { here.run(); return; }
+                        request(true,c->{
+                            ImWire.call(c,owner,ImWire.Method.SetImSettings,option.change(index));
+                            return ()->{ tv.note("设置已提交"); reload.run(); };
+                        },reload);
+                    },here));
+            };
+            if(option.toggle) pick.pick(1-option.selected);
+            else secure(tv.menu(option.title,"选择通知方式",option.choices.toArray(new String[0]),
+                    Math.max(0,option.selected),pick,here));
+        },back));
+    }
+
     void load(long peer,long before,Runnable back) {
         Set<String> keys=withdrawn;
         request(false,c->{
