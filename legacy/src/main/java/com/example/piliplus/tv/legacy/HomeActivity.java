@@ -32,6 +32,12 @@ public final class HomeActivity extends Activity {
     private Tv tv;
     private LegacyUpdater updater;
     private Account account;
+    private AvatarEditor avatar;
+
+    @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
+        super.onActivityResult(request,result,data);
+        if(request==AvatarEditor.PICK && avatar!=null) avatar.receive(result,data);
+    }
     private Preferences prefs;
     private FrameLayout body;
     private VideoGrid grid;
@@ -53,6 +59,7 @@ public final class HomeActivity extends Activity {
         prefs = new Preferences(this);
         tv = new Tv(this,prefs);
         account = new Account(this,tv,workers);
+        avatar = new AvatarEditor(this,tv,workers);
         updater = new LegacyUpdater(this, tv, workers);
         tv.bindBack(this::navigateBack);
         for (int i = 0; i < shelves.length; i++) shelves[i] = new Shelf(i);
@@ -3014,7 +3021,7 @@ public final class HomeActivity extends Activity {
                 case 16: cacheMenu(0,back); break;
                 case 17: logs(0,back); break;
                 case 18: network(0,back); break;
-                case 19: account.open(back); break;
+                case 19: account.open(back,()->avatar.pick(back)); break;
                 case 20: groups(0,back); break;
                 case 21: people(People.Kind.FOLLOW,back); break;
                 case 22: people(People.Kind.FANS,back); break;
@@ -3436,6 +3443,7 @@ public final class HomeActivity extends Activity {
 
     @Override protected void onDestroy() {
         destroyed = true;
+        if(avatar!=null) avatar.close();
         stopVisibilityChecks();
         if(subscription!=null) subscription.close();
         updater.close();

@@ -50,8 +50,9 @@ final class SettingsPanel extends Dialog {
         setContentView(panel);
     }
 
+    private Runnable unbind;
     void open() {
-        tv.show(this);
+        tv.show(this,()->{ if(unbind!=null) unbind.run(); });
         getWindow().setLayout(tv.px(1000),Tv.WRAP);
         if(android.os.Build.VERSION.SDK_INT>=33) Gesture.bind(this);
         paint();
@@ -63,7 +64,7 @@ final class SettingsPanel extends Dialog {
             android.window.OnBackInvokedDispatcher dispatcher=dialog.getOnBackInvokedDispatcher();
             android.window.OnBackInvokedCallback callback=dialog::back;
             dispatcher.registerOnBackInvokedCallback(android.window.OnBackInvokedDispatcher.PRIORITY_OVERLAY,callback);
-            dialog.setOnDismissListener(d->dispatcher.unregisterOnBackInvokedCallback(callback));
+            dialog.unbind=()->dispatcher.unregisterOnBackInvokedCallback(callback);
         }
     }
 
