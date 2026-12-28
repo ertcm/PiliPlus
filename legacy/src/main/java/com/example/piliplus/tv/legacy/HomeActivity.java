@@ -34,8 +34,15 @@ public final class HomeActivity extends Activity {
     private Account account;
     private AvatarEditor avatar;
 
+    private static final int OFFLINE_PLAYBACK=5710;
+    private String lastOfflineKey;
+
     @Override protected void onActivityResult(int request,int result,android.content.Intent data) {
         super.onActivityResult(request,result,data);
+        if(request==OFFLINE_PLAYBACK && result==RESULT_OK && data!=null) {
+            lastOfflineKey=data.getStringExtra("offlineKey");
+            if(resumeAfterPlayback==null) resumeAfterPlayback=()->offlineList(()->{});
+        }
         if(request==AvatarEditor.PICK && avatar!=null) avatar.receive(result,data);
     }
     private Preferences prefs;
@@ -52,7 +59,7 @@ public final class HomeActivity extends Activity {
     private int pressedKey;
     private boolean held;
     private Catalog details;
-    private Dialog loading;
+    private Tv.MenuDialog loading;
 
     @Override protected void onCreate(Bundle state) {
         super.onCreate(state);
@@ -87,7 +94,9 @@ public final class HomeActivity extends Activity {
             t.setGravity(Gravity.CENTER);
             t.setOnClickListener(v -> switchTab(tabId, true));
             t.setFocusable(false);
-            header.addView(t, Tv.flex(false));
+            LinearLayout.LayoutParams width=Tv.flex(false);
+            width.weight=1f+0.32f*(TITLES[tabId].length()-2);
+            header.addView(t,width);
         }
         root.addView(header, FILL, tv.px(56));
         LinearLayout sub = tv.line(false);
@@ -132,6 +141,11 @@ public final class HomeActivity extends Activity {
         browseAfterLoad = false;
         boolean same = current.type == type;
         current = shelves[type];
+        if(type==OFFLINE) {
+            bind();
+            if(activate) offlineList(()->{});
+            return;
+        }
         if(type==LIVE) {
             bind();
             if(activate) liveAreas(0);
@@ -276,6 +290,7 @@ public final class HomeActivity extends Activity {
         if (empty) {
             String text;
             if (current.type == SETTINGS) text = "按确定进入设置\n运行模式、画质、弹幕、空降助手与本机记录";
+            else if(current.type==OFFLINE) text="按确定查看离线缓存\n可播放已下载的视频、搜索合集或批量管理";
             else if(current.type==LIVE) text="按确定选择直播分区";
             else if(current.type==PGC) text="按确定进入番剧与影视索引\n番剧、国创、选集与关联系列";
             else if (current.loading) text = "正在加载" + TITLES[current.type] + "…" +
@@ -290,7 +305,7 @@ public final class HomeActivity extends Activity {
             else text = "暂无结果" + (current.type == SEARCH ? "，按确定重新搜索" : "，按确定刷新");
             message.setText(text);
         }
-        hint.setText(current.type==LIVE?"确定浏览直播间":current.type==PGC?"确定进入番剧与影视索引":current.type == SETTINGS ? "左键返回上一栏目     确定进入设置" :
+        hint.setText(current.type==OFFLINE?"确定打开本机缓存     搜索键查找已下载的视频":current.type==LIVE?"确定浏览直播间":current.type==PGC?"确定进入番剧与影视索引":current.type == SETTINGS ? "左键返回上一栏目     确定进入设置" :
                 top ? "左右切换栏目     下键浏览     确定" +
                 (current.type == SEARCH ? "搜索" : current.type==WEEKLY ? "选择期数" : current.type == SETTINGS ? "进入" : "刷新") + "     菜单键" +
                 (current.local() ? "管理" : "刷新") + "     设置在最右侧" :
@@ -370,7 +385,8 @@ public final class HomeActivity extends Activity {
 
     private void refresh() {
         current.retryIfSlow();
-        if(current.type==LIVE) liveAreas(0);
+        if(current.type==OFFLINE) offlineList(()->{});
+        else if(current.type==LIVE) liveAreas(0);
         else if(current.type==PGC) pgc(0);
         else if (current.type == SETTINGS) settings(-1);
         else if (current.local()) {
@@ -401,6 +417,7 @@ public final class HomeActivity extends Activity {
                             prefs.option("wrapTabs",0) == 1);
                     if (next != current.type) switchTab(next,false);
                 }
+                else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==OFFLINE && !repeat) offlineList(()->{});
                 else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==LIVE && !repeat) liveAreas(0);
                 else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==PGC && !repeat) pgc(0);
                 else if (key == KeyEvent.KEYCODE_DPAD_DOWN && current.type == SETTINGS && !repeat) settings(-1);
@@ -418,6 +435,7 @@ public final class HomeActivity extends Activity {
             if (repeat) return true;
             if (back(key)) navigateBack();
             else if (ok(key)) confirm();
+            else if (key == KeyEvent.KEYCODE_SEARCH && current.type==OFFLINE) offlineSearch("",()->{},()->{});
             else if (key == KeyEvent.KEYCODE_SEARCH && current.local()) localSearch();
             else if (key == KeyEvent.KEYCODE_SEARCH) switchTab(SEARCH, true);
             else if (current.local()) manageLocal();
@@ -1075,10 +1093,39 @@ public final class HomeActivity extends Activity {
 
     private java.io.File offlineRoot() { return new java.io.File(getFilesDir(),"offline"); }
 
+    private void expandOffline(OfflineBatch batch,java.util.Set<String> targets,int focus,Runnable back) {
+        Runnable restore=()->selectOffline(batch,focus,back);
+        this.<OfflineBatch>browse("展开合集分 P",task->{
+            int[] progress={0};
+            return java.util.Collections.singletonList(batch.expand(targets,v->{
+                if(task.net.closed()) throw new InterruptedException();
+                String message=(++progress[0])+" / "+targets.size()+"    "+v.title;
+                runOnUiThread(()->{
+                    if(details==task && loading!=null) loading.update(message,new String[]{"取消展开"},null);
+                });
+                return task.details(v).pages;
+            }));
+        },result->{
+            OfflineBatch next=result.get(0);
+            if(next.failures>0) tv.note(next.failures+" 个投稿未能展开，保留原选择，可长按重试");
+            selectOffline(next,focus,back);
+        },restore);
+    }
+
     private void selectOffline(OfflineBatch batch,int focus,Runnable back) {
-        String hint="确定勾选，菜单键回到顶部。返回取消。";
+        String hint=batch.source!=null && batch.source.albumId>0 && batch.selection.rows.size()>batch.source.pages.size()
+                ? "确定勾选，长按展开其他投稿，菜单键回到顶部。"
+                : "确定勾选，菜单键回到顶部。返回取消。";
         Tv.MenuDialog panel=tv.menu("批量管理",hint,batch.rows(),focus,i->{},back);
         panel.stayOpen=true;
+        panel.list.setOnItemLongClickListener((parent,view,i,id)->{
+            if(i<2) return false;
+            Video item=batch.selection.rows.get(i-2);
+            if(!batch.pending(item)) return false;
+            panel.dismiss();
+            expandOffline(batch,java.util.Collections.singleton(item.bvid),i,back);
+            return true;
+        });
         panel.update(hint,batch.rows(),i->{
             if(i!=0) {
                 if(i==1) batch.selection.all(); else batch.selection.toggle(i-2);
@@ -1090,7 +1137,15 @@ public final class HomeActivity extends Activity {
             panel.dismiss();
             Runnable cancel=()->selectOffline(batch,0,back);
             if(batch.saved==null) {
-                runOffline(chosen,CacheAction.SAVE,back,batch.source);
+                java.util.Set<String> pending=new java.util.HashSet<>();
+                for(Video v:chosen) if(batch.pending(v)) pending.add(v.bvid);
+                if(pending.isEmpty()) runOffline(chosen,CacheAction.SAVE,back,batch.source);
+                else tv.menu("确认缓存",pending.size()+" 个投稿尚未展开。展开后会勾选其所有分 P，可继续调整。",
+                        new String[]{"展开所选投稿的全部分 P","仅缓存已勾选的条目","返回选择"},0,k->{
+                    if(k==0) expandOffline(batch,pending,0,back);
+                    else if(k==1) runOffline(chosen,CacheAction.SAVE,back,batch.source);
+                    else cancel.run();
+                },cancel);
                 return;
             }
             String summary=chosen.size()+" 条    "+batch.bytes()/1024+" KB";
@@ -1181,6 +1236,7 @@ public final class HomeActivity extends Activity {
                             return reader.read(pos,data,off,size);
                         }
                         public String validator() { return reader.validator(); }
+                        public OfflineExtras.Album album() { return OfflineExtras.membership(v,source); }
                     },count->{
                         int percent=(int)(count*100.0/stream.bytes);
                         if(percent==last[0]) return;
@@ -1232,20 +1288,36 @@ public final class HomeActivity extends Activity {
         });
     }
 
-    private void offlineList(Runnable back) { offlineList(back,0); }
+    private void offlineList(Runnable back) { offlineList(back,0,""); }
 
-    private void offlineList(Runnable back,int selected) {
-        this.<Offline>browse("离线缓存",task->Offline.list(offlineRoot()),items->{
-            String[] rows=new String[items.size()+1];
+    private void offlineSearch(String query,Runnable back,Runnable cancel) {
+        SearchKeyboard.Input choose=text->offlineList(back,0,text.trim());
+        SearchKeyboard keyboard=new SearchKeyboard(this,tv,prefs,query,workers,choose,
+                text->input(text,choose,true,cancel,"搜索离线缓存"),true,false,false,"搜索离线缓存");
+        keyboard.setOnCancelListener(d->cancel.run());
+        tv.show(keyboard);
+    }
+
+    private void offlineList(Runnable back,int selected,String query) {
+        String focusKey=lastOfflineKey;
+        lastOfflineKey=null;
+        Runnable leave=query.isEmpty()?back:()->offlineList(back);
+        this.<Offline>browse(query.isEmpty()?"离线缓存":"离线搜索 · "+query,
+                task->Offline.filter(Offline.list(offlineRoot()),query),items->{
+            String[] rows=new String[items.size()+2];
             rows[items.size()]="批量管理";
+            rows[items.size()+1]="搜索离线缓存";
             long total=0;
             for(int n=0;n<items.size();n++) {
                 Offline item=items.get(n);
                 total+=item.bytes+item.commentBytes+item.subtitleBytes;
-                rows[n]=(item.partial() ? "未完成 "+(int)(item.bytes*100.0/item.total)+"%    " : "")+item.video.title+(item.video.part.isEmpty() ? "" : " · "+item.video.label());
+                rows[n]=(item.album==null?"":("第 "+item.album.order+" 集    "))+(item.partial() ? "未完成 "+(int)(item.bytes*100.0/item.total)+"%    " : "")+item.video.title+(item.video.part.isEmpty() ? "" : " · "+item.video.label());
             }
-            tv.menu("离线缓存",items.size()+" 条    共 "+total/1048576+" MB",rows,Math.min(selected,rows.length-1),n->{
-                Runnable again=()->offlineList(back,n);
+            tv.menu(query.isEmpty()?"离线缓存":"离线搜索 · "+query,
+                    items.size()+" 条    共 "+total/1048576+" MB"+(query.isEmpty()?"":"    返回清除筛选"),
+                    rows,Offline.focus(items,focusKey,selected),n->{
+                Runnable again=()->offlineList(back,n,query);
+                if(n==items.size()+1) { offlineSearch(query,back,again); return; }
                 if(n==items.size()) { selectOffline(new OfflineBatch(null,items),2,again); return; }
                 Offline item=items.get(n);
                 if(item.partial()) {
@@ -1273,8 +1345,8 @@ public final class HomeActivity extends Activity {
                         Video v=item.video;
                         resumeAfterPlayback=again;
                         Video seen=prefs.find(Preferences.HISTORY,v.bvid,v.cid);
-                        startActivity(new Intent(this,PlaybackActivity.class).putExtra("offline",true)
-                                .putExtra("video",v.resumeFrom(seen).json().toString()));
+                        startActivityForResult(new Intent(this,PlaybackActivity.class).putExtra("offline",true)
+                                .putExtra("video",v.resumeFrom(seen).json().toString()),OFFLINE_PLAYBACK);
                     } else if(i==1) {
                         boolean light=prefs.light();
                         this.<Integer>browse("更新弹幕",task->java.util.Collections.singletonList(
@@ -1304,8 +1376,8 @@ public final class HomeActivity extends Activity {
                         });
                     },again);
                 },again);
-            },back);
-        },back);
+            },leave);
+        },leave);
     }
 
     private void cancelDetail() {
@@ -1378,7 +1450,7 @@ public final class HomeActivity extends Activity {
                     boolean album=info.albumId>0 && info.episodes.size()>info.pages.size();
                     String[] choices=new String[info.pages.size()+(album?3:2)];
                     choices[info.pages.size()+1]="批量缓存分 P";
-                    if(album) choices[choices.length-1]="批量缓存合集（其他投稿仅首 P）";
+                    if(album) choices[choices.length-1]="批量缓存合集（可展开分 P）";
                     choices[0]="查看已缓存视频";
                     for(int n=0;n<info.pages.size();n++) choices[n+1]=info.pages.get(n).label();
                     tv.menu("离线缓存","选择要缓存的分 P，使用当前默认画质。",choices,last+1,n->{

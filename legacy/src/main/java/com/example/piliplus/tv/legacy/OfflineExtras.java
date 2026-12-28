@@ -15,7 +15,11 @@ final class OfflineExtras {
     private static synchronized void write(Offline item,String name,JSONObject data) throws Exception {
         File dir=item.file.getParentFile();
         if(item.partial() || !item.file.isFile() || item.file.length()!=item.bytes) throw new IOException();
-        byte[] bytes=data.put("key",item.video.key()).toString().getBytes("UTF-8");
+        write(dir,item.video,name,data);
+    }
+
+    private static synchronized void write(File dir,Video video,String name,JSONObject data) throws Exception {
+        byte[] bytes=data.put("key",video.key()).toString().getBytes("UTF-8");
         if(bytes.length>512*1024) throw new IOException();
         File dst=new File(dir,name),tmp=new File(dir,name+".tmp"),bak=new File(dir,name+".bak");
         try {
@@ -69,16 +73,32 @@ final class OfflineExtras {
         Album(long id,String title,int order) { this.id=id; this.title=title; this.order=order; }
     }
 
-    static void saveAlbum(Offline item,Catalog.Detail detail) throws Exception {
+    static Album membership(Video video,Catalog.Detail detail) {
+        if(detail==null || detail.albumId<=0) return null;
         int order=0;
         Set<String> seen=new HashSet<>();
         for(Video part:detail.episodes) {
-            if(part.bvid.equals(item.video.bvid)) { order=seen.size()+1; break; }
+            if(part.bvid.equals(video.bvid)) { order=seen.size()+1; break; }
             seen.add(part.bvid);
         }
-        if(detail.albumId<=0 || order==0) throw new Transport.Failure("未获取到合集信息，保留原有数据");
-        write(item,ALBUM,new JSONObject().put("id",detail.albumId).put("order",order)
-                .put("title",detail.albumTitle));
+        return order==0?null:new Album(detail.albumId,detail.albumTitle,order);
+    }
+
+    private static JSONObject json(Album album) throws JSONException {
+        return new JSONObject().put("id",album.id).put("order",album.order).put("title",album.title);
+    }
+
+    static void saveAlbum(Offline item,Catalog.Detail detail) throws Exception {
+        Album found=membership(item.video,detail);
+        if(found==null) throw new Transport.Failure("未获取到合集信息，保留原有数据");
+        write(item,ALBUM,json(found));
+    }
+
+    static void stageAlbum(File dir,Video video,Album album) {
+        if(album==null) return;
+        // This directory moves with the payload even across a resumed transfer.
+        try { write(dir,video,ALBUM,json(album)); }
+        catch(Exception ignored) { /* The caller retries after saving the video. */ }
     }
 
     static Album album(File dir,Video v) {
@@ -89,9 +109,17 @@ final class OfflineExtras {
         } catch(Exception invalid) { return null; }
     }
 
-    static List<Video> queue(List<Offline> all,Video current) {
+    static Map<String,Album> groups(List<Offline> all) {
         Map<String,Album> groups=new HashMap<>();
-        for(Offline item:all) if(!item.partial() && item.album!=null) groups.put(item.video.bvid,item.album);
+        for(Offline item:all) if(!item.partial() && item.album!=null && !groups.containsKey(item.video.bvid))
+            groups.put(item.video.bvid,item.album);
+        for(Offline item:all) if(item.partial() && item.album!=null && !groups.containsKey(item.video.bvid))
+            groups.put(item.video.bvid,item.album);
+        return groups;
+    }
+
+    static List<Video> queue(List<Offline> all,Video current) {
+        Map<String,Album> groups=groups(all);
         Album group=groups.get(current.bvid);
         List<Video> result=new ArrayList<>();
         for(Offline item:all) {

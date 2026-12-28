@@ -72,7 +72,8 @@ final class SearchKeyboard extends Dialog {
         LinearLayout panel = tv.line(true);
         panel.setPadding(tv.px(26), tv.px(19), tv.px(26), tv.px(16));
         tv.paint(panel, tv.theme.panel, 20);
-        panel.addView(tv.label(cloud ? cloudTitle : filter ? "添加屏蔽词" : local ? "搜索本机记录" : "搜索视频", 30, tv.theme.text, true), FILL, tv.px(44));
+        offline=local && "搜索离线缓存".equals(cloudTitle);
+        panel.addView(tv.label(cloud || offline ? cloudTitle : filter ? "添加屏蔽词" : local ? "搜索本机记录" : "搜索视频", 30, tv.theme.text, true), FILL, tv.px(44));
         display = tv.label("", 26, tv.theme.text, true);
         display.setPadding(tv.px(16), 0, tv.px(16), 0);
         display.setEllipsize(TextUtils.TruncateAt.START);
@@ -136,7 +137,7 @@ final class SearchKeyboard extends Dialog {
                 options.add(item);
             }
         }
-        display.setText(empty ? (mention ? "输入用户昵称" : filter ? "输入屏蔽词" : local ? "标题、作者、分 P 或 BV 号" : "输入拼音、关键词或 BV 号") : keys.value());
+        display.setText(empty ? (offline ? "标题、合集、作者、分 P 或 BV 号" : mention ? "输入用户昵称" : filter ? "输入屏蔽词" : local ? "标题、作者、分 P 或 BV 号" : "输入拼音、关键词或 BV 号") : keys.value());
         display.setTextColor(empty ? tv.theme.muted : tv.theme.text);
         hint.setText(cloud ? "确定后向哔哩哔哩查询，不保存本机搜索历史    菜单键搜索" : filter ? "不区分大小写，最多 40 字符    菜单键保存" : local ? "仅在本机查找，不记录关键词     菜单键搜索" : prefs.paused() ? "记录已暂停，联想已关闭     菜单键搜索" :
                 !options.isEmpty() ? "右侧为搜索发现与最近搜索     菜单键搜索" :
@@ -208,6 +209,7 @@ final class SearchKeyboard extends Dialog {
             for (int x = 0; x < COLUMNS; x++) paint(x, y);
     }
 
+    private final boolean offline;
     private boolean mention;
 
     private void openIme() {

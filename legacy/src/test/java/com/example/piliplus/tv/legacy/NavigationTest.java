@@ -35,6 +35,19 @@ public class NavigationTest {
         assertEquals(SETTINGS,nav.order.size());
     }
 
+    @Test public void olderTabOrderAppendsOfflineWithoutRequestingAFeed() {
+        Navigation nav=new Navigation("5,0,4,7,3,1,6,2,9,8",1<<RANK,HISTORY);
+        assertEquals(HISTORY,nav.start);
+        assertFalse(nav.visible(RANK));
+        assertEquals(OFFLINE,nav.neighbor(PGC,1,false));
+        assertEquals(SETTINGS,nav.neighbor(OFFLINE,1,false));
+        assertFalse(new Shelf(OFFLINE).needData());
+        nav.setStart(OFFLINE);
+        assertEquals(OFFLINE,nav.start);
+        nav.toggle(OFFLINE);
+        assertEquals(SEARCH,nav.start);
+    }
+
     @Test public void hiddenStartAndMovement() {
         Navigation nav = new Navigation("",0,POPULAR);
         nav.move(RANK,-1);

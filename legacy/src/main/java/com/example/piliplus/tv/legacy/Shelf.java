@@ -8,8 +8,8 @@ import java.util.Set;
 /** Retain both the loaded page and last remote selection for each section. */
 final class Shelf {
     static final int RECOMMEND = 0, POPULAR = 1, RANK = 2, WEEKLY = 3, PRECIOUS = 4,
-            SEARCH = 5, STARS = 6, HISTORY = 7, PGC = 8, LIVE = 9, SETTINGS = 10;
-    static final String[] TITLES = {"推荐", "热门", "排行榜", "每周必看", "入站必刷", "搜索", "收藏", "观看记录", "番剧", "直播", "设置"};
+            SEARCH = 5, STARS = 6, HISTORY = 7, PGC = 8, LIVE = 9, OFFLINE = 10, SETTINGS = 11;
+    static final String[] TITLES = {"推荐", "热门", "排行榜", "每周必看", "入站必刷", "搜索", "收藏", "观看记录", "番剧", "直播", "离线", "设置"};
     final List<Video> items = new ArrayList<>();
     final int type;
     int selected, fetched;
@@ -21,7 +21,7 @@ final class Shelf {
 
     boolean local() { return type == STARS || type == HISTORY; }
     boolean searchEmpty() { return type == SEARCH && query.length() == 0; }
-    boolean needData() { return type!=LIVE && type!=PGC && type!=SETTINGS && !local() && !searchEmpty() && fetched == 0 && !loading && error == null; }
+    boolean needData() { return type!=OFFLINE && type!=LIVE && type!=PGC && type!=SETTINGS && !local() && !searchEmpty() && fetched == 0 && !loading && error == null; }
 
     boolean markSlow(Catalog request) {
         if (!loading || task != request) return false;

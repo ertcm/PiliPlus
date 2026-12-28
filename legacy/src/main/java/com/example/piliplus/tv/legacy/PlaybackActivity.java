@@ -92,6 +92,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         tv = new Tv(this,prefs);
         tv.bindBack(this::navigateBack);
         offline=getIntent().getBooleanExtra("offline",false);
+        reportOfflineSelection();
         uploads=UploadQueue.decode(state==null?getIntent().getStringExtra("uploads"):state.getString("uploads"));
         if(uploads!=null && !offline && uploads.current.key().equals(video.key())) {
             prefs.queue(uploads);
@@ -1345,7 +1346,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
     private String[] playbackOptions() {
         String[] options=new String[]{
                 "选集",
-                offline ? "画质    离线文件" : "画质    " + Preferences.QUALITY[prefs.option("quality", 0)],
+                offline ? "缓存信息    离线文件" : "画质    " + Preferences.QUALITY[prefs.option("quality", 0)],
                 "弹幕设置    " + (commentsFailed ? (hud.comments.hasRows() ? "更新失败，已保留" : "加载失败，可重试") :
                         commentsTask != null ? (hud.comments.hasRows() ? "更新中" : "加载中") :
                         prefs.danmaku() ? "开启" : "关闭"),
@@ -1359,6 +1360,11 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         };
         if(canCheckAlbum()) return options;
         options[19]="退出播放";
+        if(offline) {
+            // Keep the first sixteen positions stable, including the segment editor's return target.
+            System.arraycopy(options,17,options,16,3);
+            return java.util.Arrays.copyOf(options,19);
+        }
         return java.util.Arrays.copyOf(options,20);
     }
 
@@ -1373,10 +1379,10 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         int openedAt = position;
         Tv.MenuDialog panel = tv.menu(video.label(), decoderCaption(), playbackOptions(), selected, i -> {
             Runnable back = () -> menu(i);
-            switch (i) {
+            switch (offline && i>=16 ? i+1 : i) {
                 case 0: parts(); break;
                 case 1:
-                    if(offline) { tv.note("离线播放使用缓存时的画质"); back.run(); break; }
+                    if(offline) { cacheInfo(back); break; }
                     tv.menu("画质", "按实际可用的清晰度播放，解码失败时尝试 360P。", Preferences.QUALITY,
                             prefs.option("quality", 0), q -> {
                         prefs.set("quality", q);
@@ -1529,6 +1535,10 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         }, parent);
     }
 
+    private void reportOfflineSelection() {
+        if(offline) setResult(RESULT_OK,new android.content.Intent().putExtra("offlineKey",video.key()));
+    }
+
     private void switchTo(Video next) {
         if (!foreground || isFinishing()) return;
         save();
@@ -1536,6 +1546,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         cancelExtras();
         if (!video.bvid.equals(next.bvid) && next.episodeId == 0) episodeCache = null;
         video = next;
+        reportOfflineSelection();
         decoderRecovery.reset();
         lastSyncKey=null;
         blocksLoadedAt = 0;
@@ -1721,17 +1732,35 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         partsDialog = null;
     }
 
+    private void cacheInfo(Runnable back) {
+        Offline item=savedPart;
+        if(item==null || !item.video.key().equals(video.key())) {
+            tv.note("正在打开离线文件");
+            back.run();
+            return;
+        }
+        List<String> rows=new ArrayList<>();
+        if(item.album!=null) rows.add("合集    "+item.album.title+"    第 "+item.album.order+" 集");
+        rows.add("视频    "+item.bytes/1024+" KB    画质 QN "+item.quality);
+        rows.add("弹幕    "+(item.commentBytes==0?"未缓存":item.commentBytes+" 字节"));
+        rows.add("字幕    "+(item.subtitleBytes==0?"未缓存":item.subtitleBytes+" 字节"));
+        rows.add("空降助手    "+blockCaption());
+        rows.add("音量均衡    "+(item.level==null?"无片源响度数据":item.level.integrated+" LUFS"));
+        tv.menu("缓存信息",video.title+"\n返回离线缓存列表可更新附加内容",rows.toArray(new String[0]),
+                0,i->back.run(),back);
+    }
+
     private void playbackInfo(Runnable back) {
         Catalog.Stream stream = playingStream;
-        int route = activeRoute();
+        int route = offline ? -1 : activeRoute();
         String host = offline ? "离线缓存" : route < 0 ? "暂无" : originalStream.urls.get(route).host();
         String[] rows = {
             "画面    " + videoW + " × " + videoH + "    ·    " + quality + " (QN)",
             "本集时长    " + Video.time(stream != null && stream.partMs > 0 ? (int)Math.round(stream.partMs/1000.0) : video.duration),
-            "接口流时长    " + (stream == null || stream.length <= 0 ? "未知" : Video.time(stream.length/1000)),
+            offline ? "分 P    "+video.page : "接口流时长    " + (stream == null || stream.length <= 0 ? "未知" : Video.time(stream.length/1000)),
             "可播放时长    " + Video.time(duration/1000),
             "文件大小    " + (stream == null || stream.bytes <= 0 ? "未知" : stream.bytes/1024+" KB"),
-            "CDN    " + host
+            (offline ? "来源    " : "CDN    ") + host
         };
         tv.menu("播放信息", decoderCaption() + (shortened ? "\n当前播放流较短，片尾不会自动切集。" : ""),
                 rows,0,i -> back.run(),back);
@@ -1744,7 +1773,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
 
     private int activeRoute() {
         int index = reader != null ? reader.currentRoute() : bridge != null ? bridge.currentRoute() : 0;
-        if (playingStream == null || originalStream == null || index >= playingStream.urls.size()) return -1;
+        if (playingStream == null || originalStream == null || index < 0 || index >= playingStream.urls.size()) return -1;
         return originalStream.urls.indexOf(playingStream.urls.get(index));
     }
 

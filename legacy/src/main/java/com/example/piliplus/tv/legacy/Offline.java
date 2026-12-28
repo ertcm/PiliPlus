@@ -55,11 +55,40 @@ final class Offline {
             if(dir.getName().startsWith(".") && !dir.getName().startsWith(".part-")) continue;
             try { items.add(read(dir)); } catch(IOException ignored) { }
         }
+        Map<String,OfflineExtras.Album> groups=OfflineExtras.groups(items);
         Collections.sort(items,(a,b)->{
+            OfflineExtras.Album aa=groups.get(a.video.bvid),bb=groups.get(b.video.bvid);
+            if(aa!=null && bb==null) return -1;
+            if(aa==null && bb!=null) return 1;
+            if(aa!=null) {
+                if(aa.id!=bb.id) return aa.id<bb.id?-1:1;
+                if(aa.order!=bb.order) return aa.order-bb.order;
+            }
             int group=a.video.bvid.compareTo(b.video.bvid);
             return group!=0 ? group : a.video.page-b.video.page;
         });
         return items;
+    }
+
+    static int focus(List<Offline> items,String key,int fallback) {
+        if(key!=null) for(int i=0;i<items.size();i++)
+            if(items.get(i).video.key().equals(key)) return i;
+        return Math.max(0,Math.min(fallback,items.size()-1));
+    }
+
+    static List<Offline> filter(List<Offline> items,String query) {
+        String term=query.trim().toLowerCase(Locale.ROOT);
+        if(term.isEmpty()) return items;
+        List<Offline> result=new ArrayList<>();
+        Map<String,OfflineExtras.Album> groups=OfflineExtras.groups(items);
+        for(Offline item:items) {
+            Video v=item.video;
+            OfflineExtras.Album album=groups.get(v.bvid);
+            if(v.title.toLowerCase(Locale.ROOT).contains(term) || v.part.toLowerCase(Locale.ROOT).contains(term)
+                    || v.author.toLowerCase(Locale.ROOT).contains(term) || v.bvid.toLowerCase(Locale.ROOT).contains(term)
+                    || (album!=null && album.title.toLowerCase(Locale.ROOT).contains(term))) result.add(item);
+        }
+        return result;
     }
 
     static boolean remove(File dir) {
@@ -91,6 +120,7 @@ final class Offline {
     interface Source {
         int read(long pos,byte[] buffer,int offset,int count) throws IOException;
         default String validator() { return ""; }
+        default OfflineExtras.Album album() { return null; }
     }
 
     static long resume(File dir,Catalog.Stream stream,String tag) {
@@ -151,6 +181,8 @@ final class Offline {
             long reclaim=Math.min(stream.bytes,new File(tmp,"media.mp4").length());
             check(v,stream,available(root,reclaim));
         }
+        OfflineExtras.Album album=reader.album();
+        if(album==null && pos==0 && tmp.exists()) album=OfflineExtras.album(tmp,v);
         if(pos==0 && (!remove(tmp) || !tmp.mkdir())) throw new IOException();
         boolean keep=pos>0;
         try {
@@ -163,6 +195,7 @@ final class Offline {
                     out.getFD().sync();
                 }
             }
+            OfflineExtras.stageAlbum(tmp,v,album);
             try(FileOutputStream out=new FileOutputStream(new File(tmp,"media.mp4"),pos>0)) {
                 if(pos==0) {
                     out.write(buf,0,first);

@@ -46,7 +46,16 @@ public class OfflineTest {
         album.albumTitle="测试合集";
         OfflineExtras.saveAlbum(first,album);
         OfflineExtras.saveAlbum(previous,album);
-        java.util.List<Video> queue=OfflineExtras.queue(Offline.list(folder.getRoot()),second.video);
+        java.util.List<Offline> cached=Offline.list(folder.getRoot());
+        assertEquals(other.key(),cached.get(0).video.key());
+        assertEquals(3,Offline.filter(cached,"测试合集").size());
+        assertEquals(2,Offline.focus(cached,second.video.key(),0));
+        assertEquals(0,Offline.focus(Offline.filter(cached,"前一集"),second.video.key(),2));
+        assertEquals(1,Offline.focus(cached,null,1));
+        assertEquals(2,Offline.filter(cached,"bv1234567890").size());
+        assertEquals(1,Offline.filter(cached,"前一集").size());
+        assertEquals(0,Offline.filter(cached,"未下载").size());
+        java.util.List<Video> queue=OfflineExtras.queue(cached,second.video);
         assertEquals(3,queue.size());
         assertEquals(other.key(),queue.get(0).key());
         assertEquals(first.video.key(),queue.get(1).key());
@@ -139,6 +148,27 @@ public class OfflineTest {
             return n;
         }
     }
+    @Test public void interruptedAlbumKeepsOrderAcrossRestart() throws Exception {
+        File root=folder.getRoot();
+        Offline.Source reader=new Offline.Source() {
+            public String validator() { return "\"etag\""; }
+            public OfflineExtras.Album album() { return new OfflineExtras.Album(123,"合集",7); }
+            public int read(long pos,byte[] data,int off,int count) throws IOException {
+                if(pos>0) throw new IOException("interrupted");
+                return count;
+            }
+        };
+        assertThrows(IOException.class,()->Offline.save(root,video(1),stream(80000),reader,n->{}));
+        Offline part=Offline.list(root).get(0);
+        assertEquals(7,part.album.order);
+        assertTrue(OfflineExtras.queue(Offline.list(root),video(1)).isEmpty());
+        Offline done=Offline.save(root,video(1),stream(80000),new Download("\"new-tag\"",false),n->{});
+        assertFalse(done.partial());
+        assertEquals(123,done.album.id);
+        assertEquals(7,done.album.order);
+        assertEquals("合集",done.album.title);
+    }
+
     @Test public void resumeOnlyMatchingMedia() throws Exception {
         File root=folder.getRoot();
         assertThrows(IOException.class,()->Offline.save(root,video(1),stream(80000),
