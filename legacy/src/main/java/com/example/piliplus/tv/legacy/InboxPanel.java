@@ -13,6 +13,7 @@ final class InboxPanel {
     private Catalog task;
     private Set<String> withdrawn=Collections.synchronizedSet(new HashSet<String>());
     private boolean closed;
+    private long changedPeer;
 
     InboxPanel(Activity host,Tv tv,ExecutorService workers,Account.Login owner) {
         this.host=host; this.tv=tv; this.workers=workers; this.owner=owner;
@@ -86,14 +87,18 @@ final class InboxPanel {
         if(page.next>0) labels.add(list?"更多会话":"更早消息");
         int refresh=labels.size();
         labels.add("刷新");
-        if(!list) labels.add("聊天设置");
+        if(!list) {
+            labels.add("聊天设置");
+            if(owner.writable() && page.peer!=owner.uid) labels.add("发送文字私信");
+        }
         Tv.MenuDialog panel=tv.menu(list?"私信":"私信 · UID "+page.peer,
                 page.items.isEmpty()?"本页暂无可显示的私信":"确定查看    长按管理    不主动发送已读回执",
                 labels.toArray(new String[0]),focus,i->{
                     if(!valid()) return;
                     Runnable here=()->show(page,i,back);
                     if(i==refresh) load(page.peer,page.before,back);
-                    else if(i>refresh) settings(page.peer,here);
+                    else if(i==refresh+1) settings(page.peer,here);
+                    else if(i==refresh+2) compose(page.peer,"",here,()->load(page.peer,0,back));
                     else if(i==more) load(page.peer,page.next,returnPage(page.peer,page.before,back));
                     else {
                         Inbox.Item item=page.items.get(i);
@@ -101,6 +106,11 @@ final class InboxPanel {
                             Set<String> keys=Collections.synchronizedSet(new HashSet<String>());
                             withdrawn=keys;
                             load(item.uid,0,()->{
+                                if(changedPeer==item.uid) {
+                                    changedPeer=0;
+                                    load(0,page.before,back);
+                                    return;
+                                }
                                 Inbox.redact(item,keys);
                                 here.run();
                             });
@@ -142,6 +152,53 @@ final class InboxPanel {
             },here));
             return true;
         });
+    }
+
+    void compose(long peer,String draft,Runnable back,Runnable sent) {
+        if(!valid()) return;
+        if(!owner.writable() || peer<=0 || peer==owner.uid) {
+            tv.note("无法向该账号发送私信"); back.run(); return;
+        }
+        android.widget.EditText input=new android.widget.EditText(host);
+        input.setHint("输入私信，最多 500 字");
+        input.setMaxLines(4);
+        input.setText(draft);
+        input.setSelection(draft.length());
+        input.setSaveEnabled(false);
+        input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_FLAG_MULTI_LINE |
+                android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+        AlertDialog editor=new AlertDialog.Builder(host).setTitle("发送给 UID "+peer).setMessage("返回收起键盘，在末行按下键进入下一步").setView(input)
+                .setNegativeButton("取消",(d,i)->back.run()).setPositiveButton("下一步",null).create();
+        editor.setOnCancelListener(d->back.run());
+        secure(editor);
+        tv.show(editor);
+        editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+            String value;
+            try { value=Inbox.validateText(input.getText().toString()); }
+            catch(java.io.IOException invalid) { tv.note(invalid.getMessage()); input.requestFocus(); return; }
+            editor.dismiss();
+            if(!valid()) return;
+            Runnable edit=()->compose(peer,value,back,sent);
+            AlertDialog confirm=new AlertDialog.Builder(host).setTitle("向 UID "+peer+" 发送私信？")
+                    .setMessage(value).setNegativeButton("继续编辑",(d,i)->edit.run())
+                    .setPositiveButton("确认发送",(d,i)->request(true,c->{
+                        Inbox.call(c,owner,Inbox.send(c,owner,peer,value));
+                        return ()->{ changedPeer=peer; tv.note("已发送"); sent.run(); };
+                    },edit)).create();
+            confirm.setOnCancelListener(d->edit.run());
+            secure(confirm);
+            tv.show(confirm);
+            confirm.getButton(AlertDialog.BUTTON_NEGATIVE).requestFocus();
+        });
+        android.widget.Button next=editor.getButton(AlertDialog.BUTTON_POSITIVE);
+        input.setOnKeyListener((v,key,e)->{
+            if(key!=android.view.KeyEvent.KEYCODE_DPAD_DOWN ||
+                    e.getAction()!=android.view.KeyEvent.ACTION_DOWN || input.getLayout()==null) return false;
+            int cursor=input.getSelectionEnd();
+            if(cursor<0 || input.getLayout().getLineForOffset(cursor)<input.getLayout().getLineCount()-1) return false;
+            return next.requestFocusFromTouch();
+        });
+        input.requestFocus();
     }
 
     private void settings(long peer,Runnable back) {

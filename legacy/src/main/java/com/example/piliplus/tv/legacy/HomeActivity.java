@@ -2159,9 +2159,22 @@ public final class HomeActivity extends Activity {
 
     private void authorMenu(Catalog.Creator info,Runnable back,int selected) {
         tv.menu(info.author, "UID " + info.mid + "    投稿受限时可选择搜索，结果可能不全。",
-                new String[]{"最新投稿", "最多播放", "搜索该 UP 主的视频","合集与视频列表","动态","图文","关注状态","举报用户"}, selected, i -> {
+                new String[]{"最新投稿", "最多播放", "搜索该 UP 主的视频","合集与视频列表","动态","图文","关注状态","举报用户","发送文字私信"}, selected, i -> {
             Runnable parent = () -> authorMenu(info, back,i);
-            if(i==7) report(new Report(Report.Kind.MEMBER,info.mid,0,"",info.author+" · UID "+info.mid),parent);
+            if(i==8) {
+                Account.Login login=Account.currentLogin();
+                if(login==null || !login.writable()) {
+                    tv.note("请先扫码登录可发送私信的账号");
+                    account.open(parent);
+                    return;
+                }
+                InboxPanel composer=new InboxPanel(this,tv,workers,login);
+                if(inbox!=null) inbox.close();
+                inbox=composer;
+                Runnable exit=()->{ composer.close(); if(inbox==composer) inbox=null; parent.run(); };
+                composer.compose(info.mid,"",exit,exit);
+            }
+            else if(i==7) report(new Report(Report.Kind.MEMBER,info.mid,0,"",info.author+" · UID "+info.mid),parent);
             else if(i==6) follow(info,parent);
             else if(i==4 || i==5) new FeedScreen(info,i==5,parent).load(0,parent);
             else if(i==3) albums(info,1,parent);

@@ -137,4 +137,36 @@ public class InboxTest {
         assertTrue(form.contains("w_rid="));
         assertTrue(form.contains("csrf="+page.owner.csrf));
     }
+
+    @org.junit.Test public void draftLimits() throws Exception {
+        assertThrows(IOException.class,()->Inbox.validateText(" \n "));
+        StringBuilder text=new StringBuilder();
+        for(int i=0;i<500;i++) text.appendCodePoint(0x1f601);
+        assertEquals(text.toString(),Inbox.validateText(text.toString()));
+        assertThrows(IOException.class,()->Inbox.validateText(text+"字"));
+        assertThrows(IOException.class,()->Inbox.send(null,login(),12345,"消息"));
+        assertThrows(IOException.class,()->Inbox.send(null,null,777,"消息"));
+    }
+
+    @org.junit.Test public void sendText() throws Exception {
+        Catalog catalog=new Catalog();
+        java.lang.reflect.Field key=Catalog.class.getDeclaredField("requestKey");
+        key.setAccessible(true);
+        key.set(catalog,"abcdefghijklmnopqrstuvwxyz123456");
+        String draft="中文 😁\n\"test\" & #!?%";
+        Request req=Inbox.send(catalog,login(),777,draft);
+        assertEquals("POST",req.method());
+        assertEquals("/web_im/v1/web_im/send_msg",req.url().encodedPath());
+        assertEquals("777",req.url().queryParameter("w_receiver_id"));
+        assertEquals("12345",req.url().queryParameter("w_sender_uid"));
+        assertFalse(req.url().toString().contains("test"));
+        assertNull(req.url().queryParameter("csrf"));
+        okhttp3.FormBody body=(okhttp3.FormBody)req.body();
+        java.util.Map<String,String> fields=new java.util.HashMap<>();
+        for(int i=0;i<body.size();i++) fields.put(body.name(i),body.value(i));
+        assertEquals(req.url().queryParameter("w_dev_id"),fields.get("msg[dev_id]"));
+        assertEquals("1",fields.get("msg[msg_type]"));
+        assertEquals("777",fields.get("msg[receiver_id]"));
+        assertEquals(draft,new org.json.JSONObject(fields.get("msg[content]")).getString("content"));
+    }
 }

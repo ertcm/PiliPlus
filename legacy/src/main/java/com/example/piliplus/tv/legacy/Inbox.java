@@ -222,16 +222,7 @@ final class Inbox {
         fields.put("build","0"); fields.put("mobi_app","web");
         fields.put("csrf",owner.csrf); fields.put("csrf_token",owner.csrf);
         if(action==Action.RECALL) {
-            fields.put("msg[sender_uid]",Long.toString(owner.uid));
-            fields.put("msg[receiver_id]",Long.toString(peer));
-            fields.put("msg[receiver_type]","1");
-            fields.put("msg[msg_type]","5");
-            fields.put("msg[msg_status]","0");
-            fields.put("msg[timestamp]",Long.toString(System.currentTimeMillis()/1000));
-            fields.put("msg[dev_id]",UUID.randomUUID().toString().toUpperCase(Locale.US));
-            fields.put("msg[new_face_version]","1");
-            fields.put("msg[content]",item.recallKey);
-            fields.put("from_firework","0");
+            messageFields(fields,owner,peer,5,item.recallKey);
         } else {
             fields.put("talker_id",Long.toString(item.uid));
             fields.put("session_type","1");
@@ -243,18 +234,53 @@ final class Inbox {
 
     Request mutation(Catalog c,Item item,Action action) throws Exception {
         Map<String,String> params=fields(item,action);
+        if(action==Action.RECALL) return messageRequest(c,owner,peer,params);
         Request.Builder request=base(owner,action.path);
-        if(action==Action.RECALL) {
-            Map<String,String> query=new TreeMap<>();
-            query.put("w_sender_uid",Long.toString(owner.uid));
-            query.put("w_receiver_id",Long.toString(peer));
-            query.put("w_dev_id",params.get("msg[dev_id]"));
-            request.url(ROOT+action.path+"?"+c.signedQuery(query));
-            FormBody.Builder body=new FormBody.Builder();
-            for(Map.Entry<String,String> field:params.entrySet()) body.add(field.getKey(),field.getValue());
-            return request.post(body.build()).build();
-        }
         return request.post(RequestBody.create(MediaType.parse("application/x-www-form-urlencoded"),
                 c.signedQuery(params))).build();
+    }
+
+    static String validateText(String draft) throws IOException {
+        if(draft==null || draft.trim().isEmpty()) throw new Transport.Failure("请输入消息内容");
+        String text=draft.trim();
+        if(text.codePointCount(0,text.length())>500) throw new Transport.Failure("消息不能超过 500 字");
+        return text;
+    }
+
+    static Request send(Catalog c,Account.Login owner,long peer,String draft) throws Exception {
+        if(owner==null || !owner.writable() || owner.uid<=0 || peer<=0 || peer==owner.uid)
+            throw new Transport.Failure("无法向该账号发送私信");
+        String content=new JSONObject().put("content",validateText(draft)).toString();
+        Map<String,String> params=new TreeMap<>();
+        params.put("build","0"); params.put("mobi_app","web");
+        params.put("csrf",owner.csrf); params.put("csrf_token",owner.csrf);
+        messageFields(params,owner,peer,1,content);
+        return messageRequest(c,owner,peer,params);
+    }
+
+    private static void messageFields(Map<String,String> fields,Account.Login owner,long peer,int type,String content) {
+        fields.put("msg[sender_uid]",Long.toString(owner.uid));
+        fields.put("msg[receiver_id]",Long.toString(peer));
+        fields.put("msg[receiver_type]","1");
+        fields.put("msg[msg_type]",String.valueOf(type));
+        fields.put("msg[msg_status]","0");
+        fields.put("msg[timestamp]",Long.toString(System.currentTimeMillis()/1000));
+        fields.put("msg[dev_id]",UUID.randomUUID().toString().toUpperCase(Locale.US));
+        fields.put("msg[new_face_version]","1");
+        fields.put("msg[content]",content);
+        fields.put("from_firework","0");
+    }
+
+    private static Request messageRequest(Catalog c,Account.Login owner,long peer,Map<String,String> params) throws Exception {
+        String path=Action.RECALL.path;
+        Request.Builder request=base(owner,path);
+        Map<String,String> query=new TreeMap<>();
+        query.put("w_sender_uid",Long.toString(owner.uid));
+        query.put("w_receiver_id",Long.toString(peer));
+        query.put("w_dev_id",params.get("msg[dev_id]"));
+        request.url(ROOT+path+"?"+c.signedQuery(query));
+        FormBody.Builder body=new FormBody.Builder();
+        for(Map.Entry<String,String> field:params.entrySet()) body.add(field.getKey(),field.getValue());
+        return request.post(body.build()).build();
     }
 }
