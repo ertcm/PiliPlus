@@ -48,7 +48,7 @@ final class Bangumi {
         return result;
     }
 
-    final long id;
+    final long id,mediaId;
     final String followLabel;
     final String title,description;
     final List<Video> episodes=new ArrayList<>();
@@ -56,6 +56,7 @@ final class Bangumi {
 
     Bangumi(JSONObject data,long season) throws JSONException {
         id=season;
+        mediaId=data.optLong("media_id");
         int type=data.optInt("type",1);
         followLabel=type==1 || type==4?"追番":"追剧";
         title=Video.clean(data.optString("title"));

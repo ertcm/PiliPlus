@@ -129,7 +129,8 @@ final class Account {
     static boolean accepts(HttpUrl url) {
         if (!url.isHttps() || url.port()!=443 || !"api.bilibili.com".equals(url.host())) return false;
         String path=url.encodedPath();
-        return path.equals("/x/web-interface/view/conclusion/get") ||
+        return path.equals("/pgc/review/short/list") || path.equals("/pgc/review/long/list") ||
+                path.equals("/x/web-interface/view/conclusion/get") ||
                 path.equals("/x/v3/fav/folder/collected/list") || path.equals("/x/space/fav/season/list") ||
                 path.equals("/x/v2/history/toview/web") || path.equals("/x/space/bangumi/follow/list") ||
                 path.equals("/x/v3/fav/folder/created/list-all") || path.equals("/x/v3/fav/resource/list") ||

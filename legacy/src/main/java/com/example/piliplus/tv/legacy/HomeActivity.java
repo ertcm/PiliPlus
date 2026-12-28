@@ -2124,15 +2124,144 @@ public final class HomeActivity extends Activity {
         },back);
     }
 
+    private final class ReviewScreen {
+        final Bangumi season;
+        final Runnable exit;
+        boolean longer,latest;
+        ReviewScreen(Bangumi season,Runnable exit) { this.season=season; this.exit=exit; }
+
+        void load(String cursor,Runnable parent) {
+            Runnable back=parent==null?exit:parent;
+            HomeActivity.this.<Reviews>browse("评分点评",c->java.util.Collections.singletonList(
+                    Reviews.load(c,season.mediaId,longer,latest,cursor)),rows->show(rows.get(0),cursor,0,back),back);
+        }
+
+        Runnable previous(String cursor,Runnable back) { return ()->load(cursor,back); }
+
+        void show(Reviews data,String cursor,int focus,Runnable back) {
+            List<String> labels=new ArrayList<>();
+            labels.add(longer?"切换到短评":"切换到长评");
+            labels.add(latest?"切换到默认排序":"切换到最新排序");
+            labels.add("写短评");
+            for(Reviews.Item item:data.items) labels.add(item.info+"    "+item.title);
+            if(!data.next.isEmpty()) labels.add("下一页");
+            Tv.MenuDialog panel=tv.menu((longer?"长评":"短评")+" · "+season.title,
+                    (latest?"最新":"默认排序")+(data.total>=0?"    共 "+data.total+" 条":"")+
+                    (data.items.isEmpty()?"    暂无点评":"    确定阅读    长按管理"),labels.toArray(new String[0]),focus,i->{
+                Runnable here=()->show(data,cursor,i,back);
+                if(i==0) { longer=!longer; load("",null); }
+                else if(i==1) { latest=!latest; load("",null); }
+                else if(i==2) edit(null,here);
+                else if(i-3>=data.items.size()) load(data.next,previous(cursor,back));
+                else {
+                    Reviews.Item item=data.items.get(i-3);
+                    if(longer && item.article>0) HomeActivity.this.<ReplyPage.Post>browse("长评",c->
+                        java.util.Collections.singletonList(Article.read(c,new SearchResults.Hit(item.article,item.title,item.title,""))),
+                        rows->tv.readPost(rows.get(0),here),here);
+                    else tv.reader(item.info,item.body.isEmpty()?item.title:item.body,null,null,here);
+                }
+            },back);
+            panel.list.setOnItemLongClickListener((p,v,i,id)->{
+                if(i<3 || i-3>=data.items.size()) return false;
+                Reviews.Item item=data.items.get(i-3);
+                List<String> actions=new ArrayList<>();
+                Account.Login owner=Account.currentLogin();
+                if(item.uid>0) actions.add("查看主页");
+                if(!longer && item.id>0) {
+                    if(owner!=null && owner.uid==item.uid) {
+                        actions.add("编辑短评"); actions.add("删除短评");
+                    } else {
+                        if(owner!=null && item.uid>0) {
+                            actions.add(Reviews.Action.LIKE.label(item)); actions.add(Reviews.Action.DISLIKE.label(item));
+                        }
+                        actions.add("举报短评");
+                    }
+                }
+                if(actions.isEmpty()) return true;
+                panel.dismiss();
+                Runnable here=()->show(data,cursor,i,back);
+                tv.menu(item.info,item.title,actions.toArray(new String[0]),0,k->{
+                    String label=actions.get(k);
+                    if(label.equals("查看主页")) authorMenu(new Catalog.Creator(item.uid,item.author),here);
+                    else if(label.equals("举报短评")) appealQr("https://www.bilibili.com/appeal/?reviewId="+item.id+
+                            "&type=shortComment&mediaId="+season.mediaId,"举报短评",here);
+                    else if(owner!=Account.currentLogin()) { tv.note("账号已变化"); here.run(); }
+                    else if(label.equals("编辑短评")) edit(item,here);
+                    else confirm(owner,item,label.equals("删除短评")?Reviews.Action.DELETE:
+                            label.endsWith("点赞")?Reviews.Action.LIKE:Reviews.Action.DISLIKE,0,"",here);
+                },here);
+                return true;
+            });
+        }
+
+        void edit(Reviews.Item item,Runnable back) {
+            Account.Login owner=Account.currentLogin();
+            if(owner==null || !owner.writable()) { tv.note("请先扫码登录"); account.open(back); return; }
+            tv.menu("评分",season.title,new String[]{"1 星","2 星","3 星","4 星","5 星"},
+                    item==null?0:Math.max(0,item.stars-1),n->{
+                EditText field=new EditText(HomeActivity.this);
+                field.setSingleLine();
+                field.setHint("短评，最多 100 字");
+                if(item!=null) field.setText(item.body);
+                AlertDialog editor=new AlertDialog.Builder(HomeActivity.this).setTitle(item==null?"写短评":"编辑短评")
+                        .setView(field).setNegativeButton("取消",(d,i)->back.run()).setPositiveButton("下一步",null).create();
+                editor.setOnCancelListener(d->back.run());
+                tv.show(editor);
+                editor.getButton(AlertDialog.BUTTON_POSITIVE).setOnClickListener(v->{
+                    try {
+                        String value=Reviews.validate(field.getText().toString());
+                        editor.dismiss();
+                        confirm(owner,item,item==null?Reviews.Action.POST:Reviews.Action.EDIT,n+1,value,back);
+                    } catch(java.io.IOException invalid) { tv.note(invalid.getMessage()); field.requestFocus(); }
+                });
+                field.requestFocus();
+            },back);
+        }
+
+        void confirm(Account.Login owner,Reviews.Item item,Reviews.Action action,int stars,String text,Runnable back) {
+            String label=action.label(item);
+            String message=season.title+"    "+(stars>0?stars+" 星    "+text:
+                    (action==Reviews.Action.DELETE?"同时删除该剧评分    ":"")+item.title);
+            tv.menu(label,message,new String[]{"取消","确认"+label},0,k->{
+                if(k==0 || owner!=Account.currentLogin()) { back.run(); return; }
+                Catalog task=details=new Catalog();
+                Runnable stop=()->{ cancelDetail(); tv.note("请刷新核对操作结果"); back.run(); };
+                loading=tv.menu(label,"正在提交…",new String[]{"返回"},0,j->stop.run(),stop);
+                workers.execute(()->{
+                    String error=null;
+                    try { Reviews.submit(task,owner,Reviews.build(owner,season.mediaId,item,action,stars,text)); }
+                    catch(Exception e) { error=e instanceof Transport.Failure?e.getMessage():"结果未知，请刷新核对"; }
+                    String result=error;
+                    runOnUiThread(()->{
+                        if(destroyed || details!=task) return;
+                        cancelDetail();
+                        if(owner!=Account.currentLogin()) { exit.run(); return; }
+                        if(result!=null) { tv.note(result); back.run(); return; }
+                        tv.note(label+"已提交");
+                        if(action==Reviews.Action.POST) { longer=false; latest=true; }
+                        load("",null);
+                    });
+                });
+            },back);
+        }
+    }
+
     private void pgcSeason(Bangumi season,int selected,Runnable back,int depth) {
         List<String> labels=new ArrayList<>();
         labels.add(season.followLabel+"状态");
+        boolean reviews=season.mediaId>0;
+        if(reviews) labels.add("评分点评");
         for(Video v:season.episodes) labels.add(v.label());
         if(!season.related.isEmpty()) labels.add("关联系列");
         labels.add("返回");
         tv.menu(season.title,(season.episodes.isEmpty()?"暂无可用剧集    ":"")+season.description,
-                labels.toArray(new String[0]),selected,i->{
-            if(i==labels.size()-1) { back.run(); return; }
+                labels.toArray(new String[0]),reviews && selected!=0?(selected<0?1:selected+1):selected,pos->{
+            if(pos==labels.size()-1) { back.run(); return; }
+            if(reviews && pos==1) {
+                new ReviewScreen(season,()->pgcSeason(season,-1,back,depth)).load("",null);
+                return;
+            }
+            int i=reviews && pos>1?pos-1:pos;
             Runnable again=()->pgcSeason(season,i,back,depth);
             if(i==0) { seriesStatus(season,again); return; }
             if(i==season.episodes.size()+1) {
@@ -2184,11 +2313,15 @@ public final class HomeActivity extends Activity {
     }
 
     private void videoAppeal(long aid,Runnable back) {
+        appealQr(Report.appeal(aid),"av"+aid,back);
+    }
+
+    private void appealQr(String link,String label,Runnable back) {
         try {
             int size=Math.min(600,Math.min(getResources().getDisplayMetrics().widthPixels,
                     getResources().getDisplayMetrics().heightPixels)/2);
             com.google.zxing.common.BitMatrix bits=new com.google.zxing.qrcode.QRCodeWriter().encode(
-                    Report.appeal(aid),com.google.zxing.BarcodeFormat.QR_CODE,size,size);
+                    link,com.google.zxing.BarcodeFormat.QR_CODE,size,size);
             android.graphics.Bitmap bitmap=android.graphics.Bitmap.createBitmap(size,size,android.graphics.Bitmap.Config.RGB_565);
             int[] row=new int[size];
             for(int y=0;y<size;y++) {
@@ -2199,7 +2332,7 @@ public final class HomeActivity extends Activity {
             image.setImageBitmap(bitmap);
             image.setAdjustViewBounds(true);
             image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
-            AlertDialog box=new AlertDialog.Builder(this).setTitle("扫码前往哔哩哔哩官方举报页 · av"+aid)
+            AlertDialog box=new AlertDialog.Builder(this).setTitle("扫码前往哔哩哔哩官方举报页 · "+label)
                     .setView(image).setNegativeButton("返回",(d,i)->back.run()).create();
             box.setOnCancelListener(d->back.run());
             tv.show(box);
