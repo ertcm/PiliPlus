@@ -6,9 +6,9 @@
 
 ## 选包与安装
 
-[Gitee 国内下载](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk) · [GitHub 下载](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk) · [校验文件](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/SHA256SUMS-Legacy.txt) · [两版更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)
+[GitHub 下载](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk) · [校验文件](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/SHA256SUMS-Legacy.txt) · [两版更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)
 
-[兼容版对应源码（GitHub）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy-Source.zip) · [国内源码（Gitee）](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy-Source.zip)。源码包包含 FFmpeg。本次沿用完整版标签，发行页自动生成的源码快照不包含此次兼容版更新。
+[兼容版对应源码（GitHub）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy-Source.zip)。源码包包含 FFmpeg。本次沿用完整版标签，发行页自动生成的源码快照不包含此次兼容版更新。
 
 安装时认准文件名末尾的 `-Legacy.apk`。升级兼容版请直接覆盖安装，无需卸载。
 

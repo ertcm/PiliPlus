@@ -9,11 +9,11 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 **Android 7.0 及以上优先选完整版，Android 4.0–6.0.1 或仅支持 32 位 x86 的设备选兼容版。** 可在电视「设置 → 关于本机」中查看 Android 版本。
 
-**兼容版 2.4.0 用户请先手动下载 `-Legacy.apk` 覆盖安装一次。** 从 2.4.2 起可在应用内检查更新。已安装 2.4.2 完整版的用户无需重装。
+**兼容版 2.4.0 用户请先手动下载 `-Legacy.apk` 覆盖安装一次。** 从 2.4.2 起可在应用内检查更新。已安装 2.4.2 完整版的用户无需重装。 国内镜像同步期间可直接使用 GitHub 获取安装包。
 
 | 选包指南 | 完整版 · 71.7 MiB | 兼容版（Legacy）· 9.1 MiB |
 | --- | --- | --- |
-| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk)** |
+| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)** | 国内镜像同步中，请先使用下方 GitHub 下载 |
 | GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/5ac45f5e4868a9d4e04bc5556f70154df1851479/PiliPlus-TV-2.4.2.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk)** |
 | 适用系统 | Android 7.0 起，API 24+ | 最低 Android 4.0，API 14。推荐给 Android 4.0–6.0.1 的老电视和盒子 |
 | 处理器 | ARMv7、ARM64、x86_64 | ARMv7、ARM64、x86、x86_64 |
@@ -33,7 +33,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 ### 国内下载与更新
 
-[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/SHA256SUMS.txt) · [兼容版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/SHA256SUMS-Legacy.txt) · [兼容版源码](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy-Source.zip)
+[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/SHA256SUMS.txt)
 
 GitHub 连接较慢时，完整版用户可直接切换到国内更新源。
 
