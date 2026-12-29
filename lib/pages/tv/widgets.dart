@@ -538,6 +538,13 @@ class _RemoteState extends State<Remote> with WidgetsBindingObserver {
     _held = null;
   }
 
+  void _fireHold(TvKey key) {
+    if (!_active || _held != key || hold == null) return;
+    hold!.cancel();
+    hold = null;
+    (key == TvKey.ok ? widget.onHold : widget.onMenuHold)?.call();
+  }
+
   @override
   Widget build(BuildContext context) => PopScope(
     canPop: false,
@@ -584,10 +591,14 @@ class _RemoteState extends State<Remote> with WidgetsBindingObserver {
           if (event is KeyDownEvent) {
             _cancel();
             _held = key;
-            hold = Timer(const Duration(milliseconds: 580), () {
-              if (!_active || _held != key) return;
-              (key == TvKey.ok ? widget.onHold : widget.onMenuHold)?.call();
-            });
+            hold = Timer(
+              const Duration(milliseconds: 580),
+              () => _fireHold(key),
+            );
+          } else if (key == TvKey.menu && event is KeyRepeatEvent) {
+            // Android can deliver a MENU repeat and UP before our fallback
+            // timer expires. Consume that hold once, without a tap on UP.
+            _fireHold(key);
           }
           return KeyEventResult.handled;
         }

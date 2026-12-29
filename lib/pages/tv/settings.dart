@@ -8,7 +8,10 @@ extension _Settings on _TvHomeState {
   }
 
   Future<void> _quickMenu() async {
-    final item = !settings && area == _Area.content && feed.items.isNotEmpty
+    final item =
+        !settings &&
+            (area == _Area.content || _historyFocused) &&
+            feed.items.isNotEmpty
         ? feed.items[index]
         : null;
     final actions = <(String, VoidCallback)>[

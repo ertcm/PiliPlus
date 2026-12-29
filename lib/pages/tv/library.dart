@@ -5,7 +5,7 @@ extension _Library on _TvHomeState {
   bool get _listSearch =>
       channel == Channel.mine &&
       feed.librarySearch.isNotEmpty &&
-      (tab == 0 || tab == 1 || tab == 2 && feed.folder != null);
+      (_historyList || tab == 1 || tab == 2 && feed.folder != null);
   bool get _noListMatches =>
       _listSearch &&
       !feed.busy &&
@@ -21,16 +21,18 @@ extension _Library on _TvHomeState {
   }
 
   Widget _libraryStatus(Color accent) {
-    final history = tab == 0 || tab == 8;
     final other =
-        history &&
+        _historyList &&
         feed.historyOwner.isLogin &&
         feed.historyOwner != Accounts.main;
-    final showHint = area == _Area.content && tab == 0;
+    final showHint = _historyFocused;
     if (!other && !_listSearch && !showHint && !_inLibrary) {
       return const SizedBox.shrink();
     }
-    final hold = feed.items.isEmpty ? '长按确认' : _moreHold;
+    final remapped =
+        area == _Area.content &&
+        feed.items.isNotEmpty &&
+        tvPref('tv.holdCard', 0) != 0;
     return Container(
       constraints: const BoxConstraints(maxWidth: 218),
       margin: const EdgeInsets.only(right: 12),
@@ -74,9 +76,17 @@ extension _Library on _TvHomeState {
                 ],
               ),
             )
-          else if (showHint || _inLibrary)
+          else if (showHint)
+            FittedBox(
+              fit: BoxFit.scaleDown,
+              child: Text(
+                remapped ? '长按菜单搜索 · 页签长按确认管理' : '长按菜单搜索 · 长按确认管理',
+                style: TextStyle(color: TvLook.hint, fontSize: 13),
+              ),
+            )
+          else if (_inLibrary)
             Text(
-              showHint ? '$hold · 搜索与管理' : _libraryHint,
+              _libraryHint,
               maxLines: 1,
               overflow: TextOverflow.ellipsis,
               style: TextStyle(
@@ -262,11 +272,12 @@ extension _Library on _TvHomeState {
       context,
       switch (tab) {
         0 => '搜索观看记录',
+        8 => '搜索全部观看记录',
         1 => '搜索稍后再看',
         _ => '搜索收藏夹',
       },
       initial: source.librarySearch,
-      hint: tab == 0 ? '输入视频标题或 UP 主' : '输入关键词，留空显示全部',
+      hint: _historyList ? '输入标题或 UP 主，留空显示全部' : '输入关键词，留空显示全部',
       search: true,
       maxLength: 120,
     );

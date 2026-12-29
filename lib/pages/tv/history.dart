@@ -1,6 +1,15 @@
 part of 'home.dart';
 
 extension _TvHistory on _TvHomeState {
+  bool get _historyList => channel == Channel.mine && (tab == 0 || tab == 8);
+
+  // With follow-focus disabled the highlighted tab may not own the visible list.
+  bool get _historyFocused =>
+      _historyList &&
+      !feed.loginRequired &&
+      feed.currentAccount &&
+      (area == _Area.content || area == _Area.tabs && cursor == _activeTab);
+
   // A player may have been opened several routes deep (an UP, a comment,
   // or a queue). Refresh once, after returning and the final report. Moving
   // focus between side-rail items does not mark history as dirty.
@@ -90,9 +99,7 @@ extension _TvHistory on _TvHomeState {
 
   Map<String, Future<void> Function()> _historyActions(TvItem? item) {
     final source = feed;
-    if (channel != Channel.mine ||
-        (tab != 0 && tab != 8) ||
-        !source.historyOwner.isLogin) {
+    if (!_historyList || !source.historyOwner.isLogin) {
       return {};
     }
     final owner = source.historyOwner;
@@ -106,7 +113,7 @@ extension _TvHistory on _TvHomeState {
     }
 
     return {
-      if (source.tab == 0) '搜索观看记录': _librarySearch,
+      source.tab == 8 ? '搜索全部观看记录' : '搜索观看记录': _librarySearch,
       if (source.librarySearch.isNotEmpty)
         '清除搜索': () async => _clearListSearch(),
       if (item?.historyKey != null)

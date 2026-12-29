@@ -41,6 +41,7 @@ void main() {
   Completer<void>? recommendationGate;
   final hotPages = <int>[];
   var hotUnavailable = false;
+  var historyHasCard = false;
   late Directory scratch;
   final calls = <String>[];
   final danmakuPosts = <Map<String, dynamic>>[];
@@ -172,7 +173,23 @@ void main() {
             },
             Api.historyList || Api.searchHistory => {
               'code': 0,
-              'data': {'list': []},
+              'data': {
+                'list': [
+                  if (historyHasCard &&
+                      options.path == Api.historyList &&
+                      page == 1)
+                    {
+                      'title': '上次观看的视频',
+                      'kid': 1234,
+                      'author_name': '测试 UP 主',
+                      'history': {
+                        'oid': 1234,
+                        'business': 'archive',
+                        'cid': 55,
+                      },
+                    },
+                ],
+              },
             },
             Api.mediaList => {
               'code': 0,
@@ -961,31 +978,124 @@ void main() {
     await tester.pumpWidget(const SizedBox.shrink());
   });
 
+  Future<void> mountHistory(
+    WidgetTester tester, {
+    bool card = false,
+    bool live = false,
+  }) async {
+    final role = AccountType.heartbeat.index;
+    final old = Accounts.accountMode[role];
+    await tester.runAsync(() async {
+      historyHasCard = card;
+      await GStorage.setting.putAll({
+        'tv.start': Channel.mine.index,
+        'tv.tabs.mine': live ? [8, 0] : [0, 8],
+        'tv.holdCard': card ? 3 : 0,
+        'tv.followFocus': false,
+      });
+      Accounts.accountMode[role] = LoginAccount(
+        BiliCookieJar.fromJson({
+          'DedeUserID': '1000100000000001',
+          'buvid3': 'test',
+        }),
+        null,
+        null,
+        null,
+        'test',
+      );
+    });
+    addTearDown(() async {
+      Accounts.accountMode[role] = old;
+      historyHasCard = false;
+      await GStorage.setting.delete('tv.tabs.mine');
+      await GStorage.setting.putAll({
+        'tv.start': Channel.settings.index,
+        'tv.holdCard': 0,
+        'tv.followFocus': true,
+      });
+    });
+    calls.clear();
+    await mount(tester, const TvHome());
+    expect(calls, contains(Api.historyList));
+  }
+
+  Future<void> holdHistoryKey(
+    WidgetTester tester,
+    LogicalKeyboardKey key,
+  ) async {
+    await tester.sendKeyDownEvent(key);
+    await tester.pump(const Duration(milliseconds: 250));
+    await tester.sendKeyRepeatEvent(key);
+    await tester.pump(const Duration(milliseconds: 400));
+    await tester.sendKeyUpEvent(key);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets(
+    'history menu hold searches once, tap refreshes, tab OK retains tools',
+    (tester) async {
+      await mountHistory(tester, card: true);
+      const menu = LogicalKeyboardKey.contextMenu;
+      expect(find.text('上次观看的视频'), findsOneWidget);
+      expect(find.text('长按菜单搜索 · 页签长按确认管理'), findsOneWidget);
+      await holdHistoryKey(tester, menu);
+      expect(find.byType(TextField), findsOneWidget);
+      expect(find.text('快捷操作'), findsNothing);
+      expect(calls.where((s) => s == Api.historyList), hasLength(1));
+      await tester.enterText(find.byType(TextField), '测试 UP 主');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(calls.where((s) => s == Api.searchHistory), hasLength(1));
+      await holdHistoryKey(tester, menu);
+      expect(
+        tester.widget<TextField>(find.byType(TextField)).controller!.text,
+        '测试 UP 主',
+      );
+      Navigator.of(tester.element(find.byType(TextField))).pop();
+      await tester.pumpAndSettle();
+      expect(find.text('返回清除'), findsOneWidget);
+      expect(calls.where((s) => s == Api.searchHistory), hasLength(1));
+      await press(tester, LogicalKeyboardKey.escape);
+      await press(tester, menu);
+      expect(calls.where((s) => s == Api.historyList), hasLength(3));
+      expect(find.byType(TextField), findsNothing);
+      await press(tester, LogicalKeyboardKey.arrowUp);
+      await holdHistoryKey(tester, LogicalKeyboardKey.enter);
+      expect(find.text('批量删除'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.escape);
+      await holdHistoryKey(tester, menu);
+      expect(find.byType(TextField), findsOneWidget);
+      Navigator.of(tester.element(find.byType(TextField))).pop();
+      await tester.pumpAndSettle();
+      await press(tester, LogicalKeyboardKey.arrowRight);
+      await holdHistoryKey(tester, menu);
+      expect(find.byType(TextField), findsNothing);
+      expect(find.text('快捷操作'), findsOneWidget);
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
+  testWidgets(
+    'empty live history opens all-history search and returns to the live list',
+    (tester) async {
+      await mountHistory(tester, live: true);
+      await holdHistoryKey(tester, LogicalKeyboardKey.contextMenu);
+      expect(find.text('搜索全部观看记录'), findsOneWidget);
+      await tester.enterText(find.byType(TextField), '直播');
+      await tester.testTextInput.receiveAction(TextInputAction.search);
+      await tester.pumpAndSettle();
+      expect(find.text('返回清除'), findsOneWidget);
+      await press(tester, LogicalKeyboardKey.escape);
+      expect(find.text('返回清除'), findsNothing);
+      expect(calls.where((s) => s == Api.historyList), hasLength(2));
+      await tester.pumpWidget(const SizedBox.shrink());
+    },
+  );
+
   testWidgets(
     'empty history supports long OK, edit and back to unfiltered results',
     (tester) async {
-      final role = AccountType.heartbeat.index;
-      final old = Accounts.accountMode[role];
-      await tester.runAsync(() async {
-        await GStorage.setting.put('tv.start', Channel.mine.index);
-        Accounts.accountMode[role] = LoginAccount(
-          BiliCookieJar.fromJson({
-            'DedeUserID': '1000100000000001',
-            'buvid3': 'test',
-          }),
-          null,
-          null,
-          null,
-          'test',
-        );
-      });
-      addTearDown(() async {
-        Accounts.accountMode[role] = old;
-        await GStorage.setting.put('tv.start', Channel.settings.index);
-      });
-      calls.clear();
-      await mount(tester, const TvHome());
-      expect(calls, contains(Api.historyList));
+      await mountHistory(tester);
       expect(find.text('这里暂时没有内容'), findsOneWidget);
       await tester.sendKeyDownEvent(LogicalKeyboardKey.enter);
       await tester.pump(const Duration(milliseconds: 650));

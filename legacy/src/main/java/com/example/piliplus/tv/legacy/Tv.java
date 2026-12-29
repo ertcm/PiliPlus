@@ -201,6 +201,7 @@ final class Tv {
         private android.widget.ProgressBar meter;
         private String[] rows;
         private Choice choice;
+        private MenuKeyPress menuKey;
         boolean stayOpen;
         private final Tv tv;
 
@@ -246,6 +247,17 @@ final class Tv {
         }
 
         void focusFirst() { focusAt(0); }
+
+        void onMenuHold(Runnable action) {
+            menuKey = new MenuKeyPress(list, null, () -> {
+                if (isShowing() && list.hasWindowFocus()) action.run();
+            });
+        }
+
+        @Override public void onWindowFocusChanged(boolean focused) {
+            if (!focused && menuKey != null) menuKey.cancel();
+            super.onWindowFocusChanged(focused);
+        }
 
         void focusAt(int index) {
             list.post(() -> {
@@ -344,6 +356,7 @@ final class Tv {
         dialog.setContentView(panel);
         onBack(dialog, back);
         dialog.setOnKeyListener((d, key, event) -> {
+            if (dialog.menuKey != null && dialog.menuKey.handle(event)) return true;
             // Some TV remotes deliver FLAG_LONG_PRESS before ListView's own timer.
             if(event.getAction()==KeyEvent.ACTION_DOWN && event.isLongPress() &&
                     (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER ||
@@ -378,7 +391,7 @@ final class Tv {
                 "面向旧版 Android 电视。独立存储，支持扫码登录与单文件 MP4 播放。", names, selected, i -> {
             String text;
             if (i == 0) {
-                text = "左右切换栏目，下键浏览视频。长按确定可查看详情、播放或收藏。返回键回到顶栏，菜单键刷新当前栏目或管理本机记录。搜索支持拼音联想，也可使用输入法。\n\n" +
+                text = "左右切换栏目，下键浏览视频。长按确定可查看详情、播放或收藏。返回键回到顶栏，菜单键刷新当前栏目或管理本机记录。在本机或云端观看记录中，长按菜单键可直接搜索。搜索支持拼音联想，也可使用输入法。\n\n" +
                         "播放时左右键快进、快退，长按可加速。上下键或菜单键可调整画质、解码器、弹幕和空降助手。\n\n" +
                         "黑屏时可试 360P 和「兼容软解 · 画布」。播放地址由视频平台提供，有些视频需要更新的设备、登录或其他播放格式。\n\n" +
                         "在空降助手菜单或用遥控器红键标记起点和终点。草稿保存在本机，确认提交或投票后才会发送空降助手用户 ID。关闭后不会查询片段。";

@@ -682,7 +682,9 @@ class _TvHomeState extends State<TvHome> {
 
   void _menuHold() {
     if (opening) return;
-    if (words && area != _Area.rail) {
+    if (_historyFocused) {
+      _librarySearch();
+    } else if (words && area != _Area.rail) {
       _input();
     } else if (!_custom && channel == Channel.cinema && area != _Area.rail) {
       _pickCinema(0);
@@ -1466,8 +1468,8 @@ class _TvHomeState extends State<TvHome> {
     SmartDialog.showToast(choice == 0 ? '已在本次使用期间隐藏' : '已提交反馈');
   });
 
-  // The OK hold can be remapped to a direct action. Menu hold continues
-  // to expose the list tools and the current video's other actions.
+  // History reserves Menu for search. Long OK on its tab still exposes
+  // list tools when a card's long OK has been remapped to a direct action.
   String get _moreHold => tvPref('tv.holdCard', 0) == 0 ? '长按确认' : '长按菜单';
 
   void _longCard(TvItem v) {
@@ -1623,6 +1625,8 @@ class _TvHomeState extends State<TvHome> {
       onMenuHold: _menuHold,
       onHold: words && area != _Area.rail && (!_custom || area == _Area.content)
           ? () => searchBoard.currentState?.hold()
+          : area == _Area.tabs && _historyFocused
+          ? _quickMenu
           : area == _Area.content &&
                 !settings &&
                 feed.items.isNotEmpty &&
@@ -1632,7 +1636,7 @@ class _TvHomeState extends State<TvHome> {
                 channel == Channel.mine &&
                 !feed.loginRequired &&
                 feed.items.isEmpty &&
-                (tab == 0 || tab == 8 || _inLibrary)
+                (_historyList || _inLibrary)
           ? _quickMenu
           : null,
 
@@ -1801,7 +1805,7 @@ class _TvHomeState extends State<TvHome> {
           const SizedBox(width: 10),
           if (channel == Channel.mine &&
               !feed.loginRequired &&
-              (tab == 0 || tab == 8 || _inLibrary))
+              (_historyList || _inLibrary))
             _libraryStatus(accent)
           else if (area == _Area.content &&
               !settings &&

@@ -292,6 +292,15 @@ void main() {
     await tester.pump(const Duration(milliseconds: 700));
     await tester.sendKeyUpEvent(LogicalKeyboardKey.keyM);
     expect(events, ['menu', 'held']);
+    const menu = LogicalKeyboardKey.contextMenu;
+    await tester.sendKeyDownEvent(menu);
+    await tester.sendKeyRepeatEvent(menu);
+    await tester.sendKeyRepeatEvent(menu);
+    await tester.sendKeyUpEvent(menu);
+    await tester.pump(const Duration(milliseconds: 700));
+    expect(events, ['menu', 'held', 'held']);
+    await tester.sendKeyEvent(menu);
+    expect(events.last, 'menu');
   });
 
   for (final pause in [false, true]) {

@@ -56,6 +56,7 @@ public final class HomeActivity extends Activity {
     private boolean paintedTop;
     private long backAt;
     private Video pressed;
+    private MenuKeyPress historyMenu;
     private int pressedKey;
     private boolean held;
     private Catalog details;
@@ -75,6 +76,7 @@ public final class HomeActivity extends Activity {
         current = shelves[navigation.tabs().contains(tab) ? tab : navigation.start];
         if (state != null) shelves[SEARCH].query = state.getString("query", "");
         buildHome();
+        historyMenu = new MenuKeyPress(getWindow().getDecorView(), this::manageLocal, this::localSearch);
         switchTab(current.type, false);
         if (prefs.option("autoUpdate",1) == 1) updater.daily();
     }
@@ -137,6 +139,7 @@ public final class HomeActivity extends Activity {
     }
 
     private void switchTab(int type, boolean activate) {
+        historyMenu.cancel();
         top = true;
         browseAfterLoad = false;
         boolean same = current.type == type;
@@ -275,11 +278,13 @@ public final class HomeActivity extends Activity {
         String caption = current.type == SEARCH ? (current.query.isEmpty() ? "搜索视频" : "搜索  “" + current.query + "”")
                 : current.local() ? "仅保存在这台设备上" : (prefs.light() ? "兼容版   ·   精简模式" : "兼容版");
         if(current.type==WEEKLY) caption="每周必看    "+(current.week==0 ? "最新一期" : "第"+current.week+"期");
-        if (current.local() && !current.query.isEmpty())
+        boolean filtering = current.local() && !current.query.isEmpty();
+        if (filtering)
             caption = "本机搜索  “" + current.query + "”    " + current.items.size() + " 条    返回清除筛选";
         if (!top && !empty) {
             Video selected = current.items.get(current.selected);
             caption = selected.title + (selected.part.isEmpty() ? "" : "    ·    " + selected.label());
+            if (filtering) caption = "搜索 “" + current.query + "”    " + current.items.size() + " 条    ·    " + caption;
         } else if (current.cached) caption = "上次加载的内容   ·   菜单键刷新";
         if (!empty && current.error != null)
             caption = (current.cached ? "上次加载的内容" : "已保留列表") + "   ·   " + current.error;
@@ -305,12 +310,14 @@ public final class HomeActivity extends Activity {
             else text = "暂无结果" + (current.type == SEARCH ? "，按确定重新搜索" : "，按确定刷新");
             message.setText(text);
         }
+        String menuHint = current.type == HISTORY ? "菜单键管理     长按菜单键搜索" :
+                current.local() ? "菜单键管理" : "菜单键刷新";
         hint.setText(current.type==OFFLINE?"确定打开本机缓存     搜索键查找已下载的视频":current.type==LIVE?"确定浏览直播间":current.type==PGC?"确定进入番剧与影视索引":current.type == SETTINGS ? "左键返回上一栏目     确定进入设置" :
                 top ? "左右切换栏目     下键浏览     确定" +
-                (current.type == SEARCH ? "搜索" : current.type==WEEKLY ? "选择期数" : current.type == SETTINGS ? "进入" : "刷新") + "     菜单键" +
-                (current.local() ? "管理" : "刷新") + "     设置在最右侧" :
+                (current.type == SEARCH ? "搜索" : current.type==WEEKLY ? "选择期数" : filtering && empty ? "重新搜索" : "刷新") + "     " +
+                menuHint + (current.type == HISTORY ? "" : "     设置在最右侧") :
                 (prefs.option("direct", 0) == 1 ? "确定直接播放" : "确定查看详情") +
-                "     长按确定更多     返回到顶栏     菜单键" + (current.local() ? "管理" : "刷新"));
+                "     长按确定更多     返回到顶栏     " + menuHint);
     }
 
     private void moveGrid(int key) {
@@ -397,6 +404,11 @@ public final class HomeActivity extends Activity {
     }
 
     @Override public boolean onKeyDown(int key, KeyEvent event) {
+        if (current.type == HISTORY && historyMenu.handle(event)) {
+            pressed = null;
+            backAt = 0;
+            return true;
+        }
         if (Tv.systemBack(key)) return super.onKeyDown(key, event);
         boolean repeat = event.getRepeatCount() != 0;
         if (ok(key) && !top && !current.items.isEmpty()) {
@@ -446,6 +458,7 @@ public final class HomeActivity extends Activity {
     }
 
     @Override public boolean onKeyUp(int key, KeyEvent event) {
+        if (current.type == HISTORY && historyMenu.handle(event)) return true;
         if (Tv.systemBack(key)) return super.onKeyUp(key, event);
         if (back(key)) return true;
         if (pressed == null || key != pressedKey) return super.onKeyUp(key, event);
@@ -461,7 +474,10 @@ public final class HomeActivity extends Activity {
     }
 
     @Override public void onWindowFocusChanged(boolean focused) {
-        if (!focused) pressed = null;
+        if (!focused) {
+            pressed = null;
+            if (historyMenu != null) historyMenu.cancel();
+        }
         super.onWindowFocusChanged(focused);
     }
 
@@ -923,6 +939,14 @@ public final class HomeActivity extends Activity {
             },back);
         }
 
+        void search(Runnable back) {
+            SearchKeyboard.Input find=value->new HistoryScreen(value.trim(),live).load(0,back);
+            SearchKeyboard keyboard=new SearchKeyboard(HomeActivity.this,tv,prefs,query,workers,find,
+                    text->input(text,find,false,back),true,false,true);
+            keyboard.setOnCancelListener(d->back.run());
+            tv.show(keyboard);
+        }
+
         void show(CloudHistory page,int index,int focus) {
             if(who==null || who!=Account.currentLogin()) { tv.note("登录状态已变化"); return; }
             List<String> labels=new ArrayList<>();
@@ -941,9 +965,9 @@ public final class HomeActivity extends Activity {
             labels.add("管理云端观看记录");
             if(!query.isEmpty()) labels.add("清除搜索");
             labels.add("刷新");
-            String hint=(query.isEmpty() ? "" : "搜索 “"+query+"”    ")+
+            String hint="长按菜单键搜索    "+(query.isEmpty() ? "" : "搜索 “"+query+"”    ")+
                     (page.rows.isEmpty() ? "本页没有可打开的记录" : "进度同步可在本机记录与隐私中设置");
-            tv.menu((!query.isEmpty()?"搜索结果":live?"直播记录":"云端观看记录")+" · 第 "+(index+1)+" 页",hint,labels.toArray(new String[0]),focus,i->{
+            Tv.MenuDialog dialog=tv.menu((!query.isEmpty()?"搜索结果":live?"直播记录":"云端观看记录")+" · 第 "+(index+1)+" 页",hint,labels.toArray(new String[0]),focus,i->{
                 Runnable back=()->show(page,index,i);
                 if(i<page.rows.size()) {
                     CloudHistory.Entry row=page.rows.get(i);
@@ -993,15 +1017,15 @@ public final class HomeActivity extends Activity {
                     load(index+1,back);
                 } else if(i==previous) load(index-1,back);
                 else if(i==manageIndex) manage(page,back);
-                else if(i==search) {
-                    SearchKeyboard.Input find=value->new HistoryScreen(value.trim(),live).load(0,back);
-                    SearchKeyboard keyboard=new SearchKeyboard(HomeActivity.this,tv,prefs,query,workers,find,
-                            text->input(text,find,false,back),true,false,true);
-                    keyboard.setOnCancelListener(d->back.run());
-                    tv.show(keyboard);
-                } else if(i==labels.size()-1) load(index,back);
+                else if(i==search) search(back);
+                else if(i==labels.size()-1) load(index,back);
                 else new HistoryScreen("",live).load(0,back);
             },HomeActivity.this::manageLocal);
+            dialog.onMenuHold(()->{
+                int selected=dialog.list.getSelectedItemPosition();
+                dialog.dismiss();
+                search(()->show(page,index,selected<0?focus:selected));
+            });
         }
     }
 
@@ -3756,6 +3780,7 @@ public final class HomeActivity extends Activity {
     }
 
     @Override protected void onStop() {
+        historyMenu.cancel();
         account.close();
         grid.pause(prefs.memory <= 32);
         super.onStop();
