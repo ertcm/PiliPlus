@@ -22,7 +22,8 @@ final class SegmentEditor {
     private final long owner;
     private final DraftScope scope;
 
-    boolean current() { return !closed && owner==Account.localOwner(); }
+    private final CommunityEndpoint server;
+    boolean current() { return !closed && owner==Account.localOwner() && server.base.equals(prefs.communityService().base); }
     private Community pending;
     private SegmentDraft recording;
     private boolean closed;
@@ -33,6 +34,7 @@ final class SegmentEditor {
         this.host = host;
         this.tv = tv;
         this.prefs = prefs;
+        this.server=prefs.communityService();
         this.worker = worker;
         this.video = video;
         this.duration = duration;
@@ -183,7 +185,7 @@ final class SegmentEditor {
                     return;
                 }
                 tv.menu("向社区提交片段？", video.bvid + " · P" + video.page + "    " + draft.label() +
-                                "\n发送给 bsb.prts.cc，附带空降助手用户 ID。",
+                                "\n发送给 "+server.name+"，附带空降助手用户 ID。",
                         new String[]{"取消", "确认提交"}, 0, which -> {
                             if (which == 1) send(draft, null, -1);
                             else back.run();
@@ -225,7 +227,7 @@ final class SegmentEditor {
         if (!available() || !Community.canVote(mark.id)) return;
         String choice = type == 1 ? "赞成票" : "反对票";
         tv.menu("投" + choice + "？", mark.name() + "    " + SegmentDraft.time(mark.start) +
-                        "\n向 bsb.prts.cc 发送片段编号、投票和空降助手用户 ID。",
+                        "\n向 "+server.name+" 发送片段编号、投票和空降助手用户 ID。",
                 new String[]{"取消", "确认投" + choice}, 0, i -> {
                     if (i == 1) send(null, mark.id, type);
                     else back.run();
@@ -252,13 +254,13 @@ final class SegmentEditor {
 
     private void transfer(String id,boolean post,Runnable back) {
         if(!available()) return;
-        Community task=pending=new Community();
-        String user=post?prefs.communityUser():null;
+        Community task=pending=new Community(server);
+        String user=post?prefs.communityUser(server):null;
         tv.note(post?"正在提交绑定…":"正在查询本分 P 的绑定…");
         worker.execute(()->{
             String result;
             try {
-                result=post?task.send(Community.bind(video.bvid,video.cid,duration,id,user)):task.lookup(video);
+                result=post?task.send(task.bind(video.bvid,video.cid,duration,id,user)):task.lookup(video);
             } catch(Exception ignored) {
                 result=post?"绑定未确认，请重新查询":null;
             }
@@ -277,7 +279,7 @@ final class SegmentEditor {
                     back.run();
                 } else {
                     tv.menu("搬运视频同步 · P"+video.page,video.bvid+" · CID "+video.cid+
-                            (value.isEmpty()?"":"\n当前绑定 "+value)+"\n将向 bsb.prts.cc 提交 "+id+
+                            (value.isEmpty()?"":"\n当前绑定 "+value)+"\n将向 "+server.name+" 提交 "+id+
                             "、视频时长和空降助手用户 ID。",new String[]{"取消",value.isEmpty()?"确认绑定":"确认替换绑定"},
                             0,i->{ if(i==1) transfer(id,true,back); else back.run(); },back);
                 }
@@ -287,14 +289,14 @@ final class SegmentEditor {
 
     private void send(SegmentDraft draft, String id, int type) {
         if (!available()) return;
-        String user = prefs.communityUser();
-        Community task = pending = new Community();
+        String user = prefs.communityUser(server);
+        Community task = pending = new Community(server);
         tv.note("正在提交…");
         worker.execute(() -> {
             String problem;
             try {
-                Request request = draft == null ? Community.vote(id, type, user) :
-                        Community.submit(draft.submission(video, duration, user, BuildConfig.VERSION_NAME));
+                Request request = draft == null ? task.vote(id, type, user) :
+                        task.submit(draft.submission(video, duration, user, BuildConfig.VERSION_NAME));
                 problem = task.send(request);
             } catch (Exception ignored) {
                 problem = "操作未确认，请先刷新片段核对";

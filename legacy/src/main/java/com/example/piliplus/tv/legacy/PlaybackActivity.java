@@ -55,6 +55,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
     private MediaBridge bridge;
     private MediaReader reader;
     private Catalog source, skipTask, partsTask;
+    private CommunityEndpoint blockServer;
     private Transport commentsTask;
     private SponsorBlock block;
     private SegmentEditor editor;
@@ -657,7 +658,10 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
     }
 
     private void applyBlockRules() {
-        if (!anyRule()) { loadBlocks(); return; }
+        if (blockServer==null || !blockServer.base.equals(prefs.communityService().base) || !anyRule()) {
+            loadBlocks();
+            return;
+        }
         if (block != null) {
             // No new network call for each key press. Keep the undo window and
             // "skip once" history for the current part.
@@ -681,24 +685,32 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         if (skipTask != null) skipTask.net.cancel();
         skipTask = null;
         keptBlocks = false;
-        if (!anyRule()) {
+        CommunityEndpoint server=prefs.communityService();
+        boolean switched=blockServer!=null && !server.base.equals(blockServer.base);
+        blockServer=server;
+        boolean enabled=anyRule();
+        if (switched || !enabled) {
             SponsorBlock.recent.clear();
-            if (block != null) resumeThrough = block.watchUntil(position);
+            if(switched) {
+                resumeThrough=0;
+                if(editor!=null) editor.close();
+                editor=null;
+            } else if (block != null) resumeThrough = block.watchUntil(position);
             block = null;
             manual = null;
             undoUntil = 0;
             muted = false;
             applyVolume();
             hud.prompt.setVisibility(View.GONE);
-            blockStatus = prefs.sponsor() ? "所有类型均已禁用" : "已关闭";
+            blockStatus = enabled ? "正在查询片段" : prefs.sponsor() ? "所有类型均已禁用" : "已关闭";
             updateHud();
-            return;
+            if(!enabled) return;
         }
         // Reopening a video can otherwise miss an early mark while the old
         // device reconnects. Always revalidate, even after an in-memory hit.
         if (prefs.paused()) SponsorBlock.recent.clear();
         else if (!offline && block == null) {
-            List<SponsorBlock.Segment> previous = SponsorBlock.recent.get(video.key(), SystemClock.elapsedRealtime());
+            List<SponsorBlock.Segment> previous = SponsorBlock.recent.get(server.base+"#"+video.key(), SystemClock.elapsedRealtime());
             if (previous != null) {
                 block = new SponsorBlock(previous, prefs.modes(), prefs.minimumMs());
                 restoreWatchThrough();
@@ -713,14 +725,14 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
                 List<SponsorBlock.Segment> result;
                 if(offline) {
                     java.io.File folder=Offline.folder(new java.io.File(getFilesDir(),"offline"),part);
-                    result=refresh?OfflineExtras.refresh(fetch,Offline.read(folder)):OfflineExtras.marks(folder,part);
-                } else result=fetch.segments(part);
+                    result=refresh?OfflineExtras.refresh(fetch,Offline.read(folder),server):OfflineExtras.marks(folder,part,server);
+                } else result=fetch.segments(part,server);
                 ui.post(() -> {
                     if (skipTask != fetch) return;
                     skipTask = null;
                     blocksLoadedAt = SystemClock.elapsedRealtime();
                     if ((!offline || refresh) && !prefs.paused() && prefs.sponsor())
-                        SponsorBlock.recent.remember(part.key(), result, SystemClock.elapsedRealtime());
+                        SponsorBlock.recent.remember(server.base+"#"+part.key(), result, SystemClock.elapsedRealtime());
                     if (block == null) {
                         block = new SponsorBlock(result, prefs.modes(), prefs.minimumMs());
                         restoreWatchThrough();

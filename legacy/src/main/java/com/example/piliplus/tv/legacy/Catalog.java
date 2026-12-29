@@ -383,9 +383,8 @@ final class Catalog {
         } catch (IOException ignored) { /* An unusable mirror must not discard the others. */ }
     }
 
-    List<SponsorBlock.Segment> segments(Video v) throws IOException, JSONException {
-        byte[] bytes = CommunityRoutes.fetch(net, SponsorBlock.SERVER + "/api/skipSegments?videoID=" + v.bvid +
-                "&cid=" + v.cid);
+    List<SponsorBlock.Segment> segments(Video v,CommunityEndpoint server) throws IOException, JSONException {
+        byte[] bytes = CommunityRoutes.fetch(net, server.segments(v.bvid,v.cid));
         return bytes == null ? Collections.<SponsorBlock.Segment>emptyList() :
                 SponsorBlock.parse(new JSONArray(new String(bytes, "UTF-8")), v.cid);
     }

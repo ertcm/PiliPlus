@@ -30,14 +30,31 @@ final class CommunityRoutes {
         return result;
     }
 
-    private static final Dns FOUR = name -> select(Dns.SYSTEM.lookup(name), false);
+    static volatile boolean preferSix;
+    enum Mode { AUTO, ONLY_FOUR, PREFER_SIX, PROXY }
+
+    static Mode mode(boolean proxy,boolean ipv4Only,boolean prefer) {
+        return proxy?Mode.PROXY:prefer?Mode.PREFER_SIX:ipv4Only?Mode.ONLY_FOUR:Mode.AUTO;
+    }
+
+    static Mode mode() { return mode(Transport.routing.mode==2,Transport.ipv4Only,preferSix); }
+
+    static final Dns FOUR = name -> select(Dns.SYSTEM.lookup(name), false);
     private static final Dns SIX = name -> select(Dns.SYSTEM.lookup(name), true);
 
     static final class Gate {
         private final AtomicInteger owner = new AtomicInteger(-1);
+        private final CountDownLatch preferred=new CountDownLatch(1);
+
+        void unavailable() { preferred.countDown(); }
+        boolean waitForPreferred(long millis) throws InterruptedException {
+            preferred.await(millis,TimeUnit.MILLISECONDS);
+            return owner.get()==-1;
+        }
         void claim() throws IOException { claim(false); }
         void claim(boolean six) throws IOException {
             if (!owner.compareAndSet(-1,six?1:0)) throw new IOException("Already sent");
+            preferred.countDown();
         }
         // Fence off both late TLS callbacks before starting a fresh pair.
         boolean sealBeforeSend() { return owner.compareAndSet(-1,-2); }
@@ -57,7 +74,9 @@ final class CommunityRoutes {
         volatile String stage = "DNS";
         volatile long start = System.nanoTime(), tcp, tls, http;
         volatile String result;
+        @Override public void callStart(Call c) { start=System.nanoTime(); }
         @Override public void connectStart(Call c, InetSocketAddress a, Proxy p) {
+            tls=http=0;
             tcp = System.nanoTime();
             stage = "TCP";
         }
@@ -74,10 +93,51 @@ final class CommunityRoutes {
             long end = System.nanoTime();
             return (result == null ? stage + " 未完成" : result) + " · " + time(start, end)
                     + (tcp == 0 ? "" : "  DNS " + time(start, tcp))
-                    + (tls == 0 ? "" : "  TCP " + time(tcp, tls))
-                    + (tls == 0 || http == 0 ? "" : "  TLS " + time(tls, http));
+                    + (tcp == 0 ? "" : "  TCP " + time(tcp, tls==0?end:tls))
+                    + (tls == 0 ? "" : "  TLS " + time(tls, http==0?end:http))
+                    + (http == 0 ? "" : (tcp==0?"  连接复用":"")+"  响应 "+time(http,end));
         }
     }
+
+    /** Recent timings only. Keep no URL, query, throwable text, account or request body. */
+    static final class Recent {
+        private final java.util.ArrayDeque<String> rows=new java.util.ArrayDeque<>();
+        private int generation;
+
+        synchronized void clear() { generation++; rows.clear(); }
+        synchronized int generation() { return generation; }
+        synchronized void add(int epoch,Request request,Mode connection,int winner,Trace[] traces,
+                              int code,IOException error) {
+            if(generation!=epoch) return;
+            String path=request.url().encodedPath();
+            String label=path.endsWith("/voteOnSponsorTime")?"投票":path.endsWith("/skipSegments")?
+                    (request.method().equals("POST")?"上传片段":"获取片段"):path.endsWith("/portVideo")?
+                    (request.method().equals("POST")?"提交绑定":"查询绑定"):
+                    path.endsWith("/userInfo")?"贡献统计":"服务器状态";
+            String line=label+" · "+(code>0?"HTTP "+code:failure(error));
+            for(int i=0;i<traces.length;i++) {
+                if(winner>=0 && winner!=i) continue;
+                String family=connection==Mode.PROXY?"HTTP 代理":i==1?"IPv6":"IPv4";
+                Trace trace=traces[i];
+                trace.result=family+" "+trace.stage+(winner<0?"未完成":"");
+                line+="\n"+trace.report();
+            }
+            if(rows.size()>=6) rows.removeLast();
+            rows.addFirst(line);
+        }
+
+        static String failure(IOException e) {
+            return e instanceof InterruptedIOException?"超时或中断":e instanceof UnknownHostException?"无可用地址":
+                    e instanceof javax.net.ssl.SSLException?"安全连接失败":"连接失败";
+        }
+
+        synchronized String lines() {
+            StringBuilder text=new StringBuilder();
+            for(String line:rows) text.append(text.length()==0?"":"\n\n").append(line);
+            return text.toString();
+        }
+    }
+    static final Recent recent=new Recent();
 
     static boolean needsIsrg(String host,int sdk) {
         return sdk<=25 && (host.equals("bsb.prts.cc") || host.equals("bsb.liangyixiao.top") ||
@@ -90,6 +150,7 @@ final class CommunityRoutes {
                 .newBuilder().dns(Transport.routing.mode==2?Dns.SYSTEM:six ? SIX : FOUR).eventListener(trace)
                 .connectTimeout(12, TimeUnit.SECONDS).readTimeout(25, TimeUnit.SECONDS)
                 .addNetworkInterceptor(chain -> {
+                    if(net.closed()) throw new InterruptedIOException("Cancelled");
                     gate.claim(six);
                     if (pair != null) pair[six ? 0 : 1].cancel();
                     return chain.proceed(chain.request());
@@ -147,7 +208,7 @@ final class CommunityRoutes {
     static Request mirror(Request request,String location) throws IOException {
         HttpUrl from=request.url();
         HttpUrl to=location==null?null:from.resolve(location);
-        if(!"GET".equals(request.method()) || !from.host().equals("bsb.prts.cc")
+        if(!"GET".equals(request.method()) || !CommunityEndpoint.DEFAULT.matches(from,"skipSegments")
                 || !from.encodedPath().equals("/api/skipSegments") || to==null
                 || !to.isHttps() || to.port()!=443 || !to.username().isEmpty() || !to.password().isEmpty()
                 || !(to.host().equals("mirror.yqu.moe") || to.host().equals("bsb.liangyixiao.top")
@@ -161,8 +222,23 @@ final class CommunityRoutes {
     }
 
     private static Result once(Transport net, Request request, int limit, Gate gate) throws IOException {
-        if(Transport.routing.mode==2) {
-            Call call=route(net,request,false,new Trace(),gate,null,false);
+        Mode policy=mode();
+        boolean single=policy==Mode.PROXY || policy==Mode.ONLY_FOUR;
+        Trace[] traces=single?new Trace[]{new Trace()}:new Trace[]{new Trace(),new Trace()};
+        int generation=recent.generation();
+        try {
+            Result value=connect(net,request,limit,gate,policy,traces);
+            if(!net.closed()) recent.add(generation,request,policy,gate.owner.get(),traces,value.code,null);
+            return value;
+        } catch(IOException error) {
+            if(!net.closed()) recent.add(generation,request,policy,gate.owner.get(),traces,0,error);
+            throw error;
+        }
+    }
+
+    private static Result connect(Transport net,Request request,int limit,Gate gate,Mode policy,Trace[] traces) throws IOException {
+        if(traces.length==1) {
+            Call call=route(net,request,false,traces[0],gate,null,false);
             try(Response r=call.execute()) {
                 return new Result(r,r.code()==200?Transport.bounded(r.body().byteStream(),limit):new byte[0]);
             } finally { net.finished(call); }
@@ -173,12 +249,18 @@ final class CommunityRoutes {
         IOException[] errors = new IOException[2];
         try {
             for (int i = 0; i < 2; i++)
-                calls[i] = route(net, request, i == 1, new Trace(), gate, calls, false);
-            for (int i = 0; i < 2; i++) {
-                final int index = i;
-                calls[i].enqueue(new Callback() {
+                calls[i] = route(net, request, i == 1, traces[i], gate, calls, false);
+            for (int step=0;step<2;step++) {
+                final int index=policy==Mode.PREFER_SIX?1-step:step;
+                // Let v6 reach TLS first. A failed lookup starts v4 immediately.
+                if(policy==Mode.PREFER_SIX && index==0 && (!gate.waitForPreferred(250) || net.closed())) {
+                    done.countDown();
+                    break;
+                }
+                calls[index].enqueue(new Callback() {
                     public void onFailure(Call call, IOException e) {
                         errors[index] = e;
+                        if(index==1) gate.unavailable();
                         done.countDown();
                     }
                     public void onResponse(Call call, Response response) {
@@ -209,8 +291,8 @@ final class CommunityRoutes {
         }
     }
 
-    static byte[] fetch(Transport net, String url) throws IOException {
-        Result result = execute(net, Transport.request(url).build(), 512 * 1024);
+    static byte[] fetch(Transport net, Request request) throws IOException {
+        Result result = execute(net, request, 512 * 1024);
         if (result.code == 404) return null;
         if (result.code != 200) throw Transport.httpFailure(result.code);
         return result.body;
@@ -228,13 +310,21 @@ final class CommunityRoutes {
     }
 
     static String probe(Transport net,boolean six) {
-        return probe(net,six,CommunityRoutes::probeOnce);
+        return probe(net,six,CommunityEndpoint.DEFAULT);
+    }
+
+    static String probe(Transport net,boolean six,CommunityEndpoint server) {
+        return probe(net,six,server,CommunityRoutes::probeOnce);
     }
 
     static String probe(Transport net,boolean six,Probe probe) {
+        return probe(net,six,CommunityEndpoint.DEFAULT,probe);
+    }
+
+    static String probe(Transport net,boolean six,CommunityEndpoint server,Probe probe) {
         StringBuilder report=new StringBuilder(Transport.routing.mode==2?"HTTP 代理 ":six?"IPv6 ":"IPv4 ");
         try {
-            Request start=Transport.request(SponsorBlock.SERVER+"/api/skipSegments?videoID=BV1xx411c7mD").build();
+            Request start=server.segments("BV1xx411c7mD",0);
             execute(net,start,0,(owner,request,limit,gate)->{
                 Trace trace=new Trace();
                 if(request!=start) report.append("\n→ ");
@@ -253,7 +343,7 @@ final class CommunityRoutes {
                 } finally { report.append(trace.report()); }
             });
         } catch(IOException failure) {
-            if(failure instanceof Transport.Failure || report.indexOf("bsb.prts.cc")<0)
+            if(failure instanceof Transport.Failure || report.indexOf(server.api("skipSegments").host())<0)
                 report.append(" ").append(Transport.explain(failure));
         }
         return report.toString();

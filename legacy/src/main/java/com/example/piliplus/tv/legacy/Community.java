@@ -13,7 +13,8 @@ import okhttp3.RequestBody;
 
 /** Explicit community writes only. No Bilibili account, redirects or replay. */
 final class Community {
-    private static final String API = SponsorBlock.SERVER + "/api/";
+    final CommunityEndpoint server;
+    Community(CommunityEndpoint server) { this.server=server; }
     private static final MediaType JSON = MediaType.parse("application/json; charset=utf-8");
     private static final String UNCERTAIN = "操作未确认，请先刷新片段核对，避免重复提交";
     final Transport net = new Transport();
@@ -27,17 +28,66 @@ final class Community {
         return id != null && id.matches("[A-Za-z0-9_-]{1,128}");
     }
 
-    static Request vote(String uuid, int type, String user) throws IOException {
+    Request vote(String uuid, int type, String user) throws IOException {
         if (!validUser(user) || !canVote(uuid) || (type != 0 && type != 1))
             throw new IllegalArgumentException();
-        HttpUrl url = HttpUrl.get(API + "voteOnSponsorTime").newBuilder()
+        HttpUrl url = server.api("voteOnSponsorTime").newBuilder()
                 .addQueryParameter("UUID", uuid).addQueryParameter("type", String.valueOf(type))
                 .addQueryParameter("userID", user).build();
-        return Transport.request(url.toString()).post(RequestBody.create(null, new byte[0])).build();
+        return server.request(url).post(RequestBody.create(null, new byte[0])).build();
     }
 
-    static Request submit(JSONObject data) throws IOException {
-        return Transport.request(API + "skipSegments").post(RequestBody.create(JSON, data.toString())).build();
+    Request submit(JSONObject data) throws IOException {
+        return server.request(server.api("skipSegments")).post(RequestBody.create(JSON, data.toString())).build();
+    }
+
+    static boolean online(String body) {
+        String text=body.trim();
+        if(!text.matches("[0-9]+(\\.[0-9]+)?([eE][+-]?[0-9]+)?")) return false;
+        try { return Double.parseDouble(text)<Double.POSITIVE_INFINITY; }
+        catch(NumberFormatException invalid) { return false; }
+    }
+
+    String status() throws IOException {
+        Request check=server.request(server.api("status/uptime")).build();
+        CommunityRoutes.Result result=CommunityRoutes.execute(net,check,4096);
+        if(result.code!=200) throw Transport.httpFailure(result.code);
+        return online(new String(result.body,"UTF-8"))?"空降助手服务器在线":"服务器状态响应格式异常";
+    }
+
+    Request statsRequest(String user) {
+        if(!validUser(user)) throw new IllegalArgumentException();
+        HttpUrl url=server.api("userInfo").newBuilder().addQueryParameter("userID",user)
+                .addQueryParameter("values","[\"viewCount\",\"minutesSaved\",\"segmentCount\"]").build();
+        return server.request(url).header("Cache-Control","no-store").build();
+    }
+
+    private static long counter(Object value) throws JSONException {
+        if(!(value instanceof Long || value instanceof Integer) || ((Number)value).longValue()<0)
+            throw new JSONException("Invalid counter");
+        return ((Number)value).longValue();
+    }
+
+    static String statsText(String raw) throws Transport.Failure {
+        try {
+            JSONObject data=new JSONObject(raw);
+            long segments=counter(data.opt("segmentCount")),views=counter(data.opt("viewCount"));
+            Object saved=data.opt("minutesSaved");
+            if(saved instanceof Number) {
+                double minutes=((Number)saved).doubleValue();
+                if(minutes>=0 && minutes<=Long.MAX_VALUE)
+                    return "贡献片段    "+segments+" 个\n帮助跳过    "+views+" 次\n节省时间    "+
+                            String.format(java.util.Locale.US,"%.1f",minutes)+" 分钟";
+            }
+        } catch(JSONException ignored) { }
+        throw new Transport.Failure("服务器未提供完整的贡献统计");
+    }
+
+    String stats(String user) throws IOException {
+        CommunityRoutes.Result result=CommunityRoutes.execute(net,statsRequest(user),65536);
+        if(result.code==404) return "该服务器暂无当前用户 ID 的贡献记录";
+        if(result.code!=200) throw Transport.httpFailure(result.code);
+        return statsText(new String(result.body,"UTF-8"));
     }
 
     static boolean acknowledged(String raw) {
@@ -91,18 +141,18 @@ final class Community {
     }
 
     String lookup(Video video) throws Exception {
-        HttpUrl url=HttpUrl.get(API+"portVideo").newBuilder().addQueryParameter("videoID",video.bvid)
+        HttpUrl url=server.api("portVideo").newBuilder().addQueryParameter("videoID",video.bvid)
                 .addQueryParameter("cid",String.valueOf(video.cid)).build();
-        CommunityRoutes.Result r=CommunityRoutes.execute(net,Transport.request(url.toString()).build(),65536);
+        CommunityRoutes.Result r=CommunityRoutes.execute(net,server.request(url).build(),65536);
         return binding(r.code,new String(r.body,"UTF-8"));
     }
 
-    static Request bind(String bv,long cid,int ms,String id,String user) throws Exception {
+    Request bind(String bv,long cid,int ms,String id,String user) throws Exception {
         if(!validUser(user) || !bv.matches("BV[A-Za-z0-9]{10}") || cid<=0 || ms<500 ||
                 !id.matches("[a-zA-Z0-9_-]{11}")) throw new IllegalArgumentException();
         JSONObject data=new JSONObject().put("bvID",bv).put("cid",String.valueOf(cid)).put("ytbID",id)
                 .put("userID",user).put("biliDuration",(ms+500L)/1000);
-        return Transport.request(API+"portVideo").post(RequestBody.create(JSON,data.toString())).build();
+        return server.request(server.api("portVideo")).post(RequestBody.create(JSON,data.toString())).build();
     }
 
     static boolean bound(String raw) {
@@ -113,11 +163,10 @@ final class Community {
     }
 
     String send(Request request) {
-        boolean binding=request.url().encodedPath().equals("/api/portVideo");
-        boolean submission = request.url().encodedPath().equals("/api/skipSegments");
-        if (!"POST".equals(request.method()) || !request.url().host().equals("bsb.prts.cc") ||
-                !request.url().isHttps() || request.url().port() != 443 ||
-                (!binding && !submission && !request.url().encodedPath().equals("/api/voteOnSponsorTime")))
+        boolean binding=server.matches(request.url(),"portVideo");
+        boolean submission=server.matches(request.url(),"skipSegments");
+        if (!"POST".equals(request.method()) || request.header("Cookie")!=null || request.header("Authorization")!=null ||
+                (!binding && !submission && !server.matches(request.url(),"voteOnSponsorTime")))
             return "不支持的空降助手操作";
         try {
             CommunityRoutes.Result response = CommunityRoutes.execute(net, request, 65536);

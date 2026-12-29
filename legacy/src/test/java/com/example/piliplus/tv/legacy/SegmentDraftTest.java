@@ -53,7 +53,7 @@ public final class SegmentDraftTest {
         JSONArray span = row.getJSONArray("segment");
         assertEquals(1.234, span.getDouble(0), 0.00001);
         assertEquals(3.123, span.getDouble(1), 0.00001);
-        Request request = Community.submit(data);
+        Request request = new Community(CommunityEndpoint.DEFAULT).submit(data);
         assertEquals("https://bsb.prts.cc/api/skipSegments", request.url().toString());
         assertEquals("POST", request.method());
         assertNull(request.header("Cookie"));
@@ -86,9 +86,9 @@ public final class SegmentDraftTest {
     @Test public void votesRequireAnActualIdAndExplicitDirection() throws Exception {
         assertFalse(Community.canVote("1/skip/5000/20000"));
         assertFalse(Community.validUser("too short"));
-        assertThrows(IllegalArgumentException.class, () -> Community.vote("1/skip/1/2", 0, USER));
-        assertThrows(IllegalArgumentException.class, () -> Community.vote("ab9", -1, USER));
-        Request request = Community.vote("test-79", 0, USER);
+        assertThrows(IllegalArgumentException.class, () -> new Community(CommunityEndpoint.DEFAULT).vote("1/skip/1/2", 0, USER));
+        assertThrows(IllegalArgumentException.class, () -> new Community(CommunityEndpoint.DEFAULT).vote("ab9", -1, USER));
+        Request request = new Community(CommunityEndpoint.DEFAULT).vote("test-79", 0, USER);
         assertEquals("/api/voteOnSponsorTime", request.url().encodedPath());
         assertEquals("0", request.url().queryParameter("type"));
         assertEquals("test-79", request.url().queryParameter("UUID"));

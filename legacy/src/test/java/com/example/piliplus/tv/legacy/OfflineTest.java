@@ -22,18 +22,32 @@ public class OfflineTest {
     @Test public void marksStayWithTheirPartAndSurviveFailedWrite() throws Exception {
         Offline item=store(1);
         File dir=item.file.getParentFile();
-        OfflineExtras.saveMarks(item,Collections.singletonList(new SponsorBlock.Segment(1234,6789,0,"mute","abc")));
+        OfflineExtras.saveMarks(item,CommunityEndpoint.DEFAULT,Collections.singletonList(new SponsorBlock.Segment(1234,6789,0,"mute","abc")));
         assertTrue(new File(dir,"segments.json.tmp").mkdir());
-        assertThrows(IOException.class,()->OfflineExtras.saveMarks(item,Collections.emptyList()));
-        SponsorBlock.Segment mark=OfflineExtras.marks(dir,item.video).get(0);
+        assertThrows(IOException.class,()->OfflineExtras.saveMarks(item,CommunityEndpoint.DEFAULT,Collections.emptyList()));
+        SponsorBlock.Segment mark=OfflineExtras.marks(dir,item.video,CommunityEndpoint.DEFAULT).get(0);
         assertEquals(1234,mark.start);
         assertEquals(6789,mark.end);
         assertEquals("mute",mark.action);
         assertEquals("abc",mark.id);
-        assertThrows(IOException.class,()->OfflineExtras.marks(dir,video(2)));
-        OfflineExtras.saveMarks(item,Collections.emptyList());
-        assertTrue(OfflineExtras.marks(dir,item.video).isEmpty());
+        assertThrows(IOException.class,()->OfflineExtras.marks(dir,video(2),CommunityEndpoint.DEFAULT));
+        OfflineExtras.saveMarks(item,CommunityEndpoint.DEFAULT,Collections.emptyList());
+        assertTrue(OfflineExtras.marks(dir,item.video,CommunityEndpoint.DEFAULT).isEmpty());
         assertTrue(Offline.remove(dir));
+    }
+
+    @Test public void offlineSegmentsFollowTheirServerIncludingLegacyFiles() throws Exception {
+        Offline item=store(1);
+        File dir=item.file.getParentFile();
+        CommunityEndpoint other=CommunityEndpoint.parse("https://example.org/media");
+        OfflineExtras.saveMarks(item,other,Collections.singletonList(new SponsorBlock.Segment(1,900,0,"skip","id")));
+        assertEquals(1,OfflineExtras.marks(dir,item.video,other).size());
+        assertThrows(Transport.Failure.class,()->OfflineExtras.marks(dir,item.video,CommunityEndpoint.DEFAULT));
+        try(FileWriter out=new FileWriter(new File(dir,OfflineExtras.MARKS))) {
+            out.write(new org.json.JSONObject().put("key",item.video.key()).put("marks",new org.json.JSONArray()).toString());
+        }
+        assertTrue(OfflineExtras.marks(dir,item.video,CommunityEndpoint.DEFAULT).isEmpty());
+        assertThrows(Transport.Failure.class,()->OfflineExtras.marks(dir,item.video,other));
     }
 
     @Test public void cachedAlbumOrdersBySubmissionThenPart() throws Exception {

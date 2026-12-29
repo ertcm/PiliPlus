@@ -27,7 +27,7 @@ public class PortVideoTest {
         assertTrue(Community.bound("{\"UUID\":\"ok-123\"}"));
     }
     @Test public void payload() throws Exception {
-        Request r=Community.bind("BV1xx411c7mD",4987654321L,15500,ID,"12345678901234567890123456789012");
+        Request r=new Community(CommunityEndpoint.DEFAULT).bind("BV1xx411c7mD",4987654321L,15500,ID,"12345678901234567890123456789012");
         assertEquals("https://bsb.prts.cc/api/portVideo",r.url().toString());
         assertEquals("POST",r.method());
         Buffer b=new Buffer();

@@ -507,7 +507,7 @@ final class Tv {
 
     private void userMenu(Preferences prefs, Runnable back) {
         Runnable again = () -> userMenu(prefs, back);
-        menu("空降助手用户 ID", "贡献和投票关联此 ID，请勿公开或截屏分享。切换前请保管原 ID。",
+        menu("空降助手用户 ID", "请勿公开或截屏分享。更换前请保管原 ID。当前服务 "+prefs.communityService().name,
                 new String[]{"返回", "查看或修改用户 ID", "随机生成用户 ID"}, 0, option -> {
             if (option == 2) {
                 changeUser(prefs, java.util.UUID.randomUUID().toString().replace("-", ""), again);
@@ -712,10 +712,106 @@ final class Tv {
         },back);
     }
 
-    private void diagnoseCommunity(Runnable back) {
+    private void communityAddress(Preferences prefs,Runnable apply,Runnable back) {
+        CommunityEndpoint current=prefs.communityService();
+        Runnable again=()->communityAddress(prefs,apply,back);
+        MenuDialog panel=menu("服务器地址",current.base+"\n切换后使用独立的空降助手用户 ID。返回原地址可继续使用原 ID。",
+                new String[]{"返回","自定义 HTTPS 地址","恢复默认    bsb.prts.cc","服务器状态"},0,i->{
+            if(i==0) { back.run(); return; }
+            if(i==3) { communityInfo(current,null,again); return; }
+            if(i==2) { confirmAddress(prefs,CommunityEndpoint.DEFAULT,apply,again); return; }
+            android.widget.EditText input=new android.widget.EditText(host);
+            input.setSingleLine(true);
+            input.setInputType(android.text.InputType.TYPE_CLASS_TEXT | android.text.InputType.TYPE_TEXT_VARIATION_URI |
+                    android.text.InputType.TYPE_TEXT_FLAG_NO_SUGGESTIONS);
+            input.setText(current.base);
+            input.selectAll();
+            android.app.AlertDialog dialog=new android.app.AlertDialog.Builder(host)
+                    .setTitle("服务器地址 · HTTPS")
+                    .setView(input).setNegativeButton("取消",(d,n)->again.run()).setPositiveButton("下一步",null).create();
+            onBack(dialog,again);
+            show(dialog);
+            if(!dialog.isShowing()) return;
+            View nextButton=dialog.getButton(android.content.DialogInterface.BUTTON_POSITIVE);
+            input.setImeOptions(android.view.inputmethod.EditorInfo.IME_ACTION_DONE);
+            input.setNextFocusDownId(nextButton.getId());
+            input.setOnEditorActionListener((v,action,event)->{
+                if(action!=android.view.inputmethod.EditorInfo.IME_ACTION_DONE && (event==null || event.getKeyCode()!=KeyEvent.KEYCODE_ENTER))
+                    return false;
+                if(event==null || event.getAction()==KeyEvent.ACTION_UP) nextButton.performClick();
+                return true;
+            });
+            input.setOnFocusChangeListener((v,focused)->{
+                if(!focused) {
+                    android.view.inputmethod.InputMethodManager keyboard=(android.view.inputmethod.InputMethodManager)
+                            host.getSystemService(android.content.Context.INPUT_METHOD_SERVICE);
+                    if(keyboard!=null) keyboard.hideSoftInputFromWindow(input.getWindowToken(),0);
+                }
+            });
+            nextButton.setOnClickListener(v->{
+                CommunityEndpoint next=CommunityEndpoint.parse(input.getText().toString());
+                if(next==null) { input.setError("请填 HTTPS 地址，不含用户名、密码、查询参数或片段"); return; }
+                dialog.dismiss();
+                confirmAddress(prefs,next,apply,again);
+            });
+        },back);
+        panel.description.setMaxLines(7);
+    }
+
+    private void confirmAddress(Preferences prefs,CommunityEndpoint next,Runnable apply,Runnable back) {
+        if(prefs.communityService().base.equals(next.base)) { note("已在使用该服务器"); back.run(); return; }
+        MenuDialog prompt=menu("切换空降助手服务器？",next.base+
+                "\n开启时会发送视频编号和分 P 编号。查询贡献或提交操作会附带该站用户 ID。请仅使用可信服务。",
+                new String[]{"取消","确认切换"},0,i->{
+            if(i==0) back.run();
+            else { prefs.communityService(next); apply.run(); }
+        },back);
+        prompt.description.setMaxLines(10);
+    }
+
+    private void communityStats(Preferences prefs,Runnable back) {
+        CommunityEndpoint server=prefs.communityService();
+        MenuDialog ask=menu("您的信息",server.base+"\n仅在确认后向该服务器发送空降助手用户 ID，查询贡献统计。",
+                new String[]{"取消","查询贡献统计"},0,i->{
+            if(i==0 || !server.base.equals(prefs.communityService().base)) { back.run(); return; }
+            communityInfo(server,prefs.communityUser(server),back);
+        },back);
+        ask.description.setMaxLines(9);
+    }
+
+    private void communityInfo(CommunityEndpoint server,String user,Runnable back) {
+        Community task=new Community(server);
+        MenuDialog panel=menu(user==null?"服务器状态":"您的信息",user==null?"正在查询服务器状态…":"正在查询贡献统计…",
+                new String[]{"取消"},0,n->back.run(),back);
+        panel.setOnDismissListener(dialog->{ windows.remove(panel); task.net.cancel(); });
+        new Thread(()->{
+            String result;
+            try { result=user==null?task.status():task.stats(user); }
+            catch(Exception | OutOfMemoryError error) { result=Transport.explain(error); }
+            String text=result;
+            host.runOnUiThread(()->{
+                if(closed || !panel.isShowing()) return;
+                panel.description.setMaxLines(6);
+                panel.update(text,new String[]{"返回"},null);
+            });
+        },"LegacyCommunityInfo").start();
+    }
+
+    private String blockRoute() {
+        switch(CommunityRoutes.mode()) {
+            case PROXY: return "HTTP 代理";
+            case ONLY_FOUR: return "仅 IPv4";
+            case PREFER_SIX: return "优先 IPv6，IPv4 备用";
+            default: return "自动";
+        }
+    }
+
+    private void diagnoseCommunity(CommunityEndpoint server,Runnable back) {
         Transport net = new Transport();
-        boolean proxy=Transport.routing.mode==2;
-        String[] rows = proxy?new String[]{"代理检测中…","目标地址由代理解析"}:new String[]{"IPv4 检测中…", "IPv6 检测中…"};
+        boolean proxy=CommunityRoutes.mode()==CommunityRoutes.Mode.PROXY;
+        boolean onlyFour=CommunityRoutes.mode()==CommunityRoutes.Mode.ONLY_FOUR;
+        String[] rows = proxy?new String[]{"代理检测中…","目标地址由代理解析"}:
+                new String[]{"IPv4 检测中…",onlyFour?"已开启仅使用 IPv4，未测试 IPv6":"IPv6 检测中…"};
         String hint = "仅查询固定测试视频，不发送用户 ID 或投票。HTTP 404 表示已连通但未找到片段。";
         Runnable leave = () -> { net.cancel(); back.run(); };
         String[] options={"返回","查看完整线路耗时"};
@@ -725,16 +821,20 @@ final class Tv {
         panel.stayOpen=true;
         panel.update(hint+"\n"+rows[0]+"\n"+rows[1],options,i->{
             if(i==0) { panel.dismiss(); leave.run(); }
-            else reader("空降助手 · 线路耗时",rows[0]+"\n\n"+rows[1],null,null,null);
+            else {
+                String recent=CommunityRoutes.recent.lines();
+                reader("空降助手 · 线路耗时",rows[0]+"\n\n"+rows[1]+
+                        (recent.isEmpty()?"":"\n\n最近请求（最新在前）\n"+recent),null,null,null);
+            }
         });
         panel.setOnDismissListener(dialog -> {
             windows.remove(panel);
             net.cancel();
         });
-        for (int i = 0; i < (proxy?1:2); i++) {
+        for (int i = 0; i < (proxy||onlyFour?1:2); i++) {
             final int index = i;
             new Thread(() -> {
-                String report = CommunityRoutes.probe(net, index == 1);
+                String report = CommunityRoutes.probe(net, index == 1,server);
                 host.runOnUiThread(() -> {
                     if (closed || !panel.isShowing()) return;
                     rows[index] = report;
@@ -751,19 +851,22 @@ final class Tv {
 
     private void sponsorMenu(Preferences prefs, int selected, Runnable changed, Runnable back) {
         int[] modes = prefs.modes();
-        String[] options = new String[1 + (prefs.sponsor() ? modes.length + 4 : 0)];
+        String[] options = new String[1 + (prefs.sponsor() ? modes.length + 7 : 0)];
         options[0] = "空降助手    " + (prefs.sponsor() ? "已开启" : "已关闭");
         if (prefs.sponsor()) {
             options[1] = "最短片段时长    " + Preferences.MINIMUM[prefs.option("segmentLimit", 0)];
             options[2] = "用户 ID    修改或随机生成";
             options[3] = "统一设置处理方式";
-            options[options.length - 1] = "连接诊断    IPv4 / IPv6";
+            options[options.length - 4] = "网络线路    "+blockRoute();
+            options[options.length - 3] = "您的信息    贡献统计";
+            options[options.length - 2] = "服务器地址    "+prefs.communityService().name;
+            options[options.length - 1] = "连接诊断    "+blockRoute();
             for (int i = 0; i < modes.length; i++)
                 options[i + 4] = SponsorBlock.LABELS[i] + "    " +
                         ((i == 2 || i == 4) && modes[i] != SponsorBlock.OFF ? "仅显示" :
                         SponsorBlock.MODES[modes[i]]);
         }
-        menu("空降助手", "开启后向 bsb.prts.cc 查询当前视频和分 P 的社区标记。播放时按菜单键可查看片段。", options, selected, pos -> {
+        menu("空降助手", "开启后向 "+prefs.communityService().name+" 查询视频和分 P 标记。播放时按菜单键可查看片段。", options, selected, pos -> {
             Runnable again = () -> sponsorMenu(prefs, pos, changed, back);
             Runnable apply = () -> {
                 if (changed != null) changed.run();
@@ -780,8 +883,21 @@ final class Tv {
                 }, again);
             } else if (pos == 2) {
                 userMenu(prefs, again);
+            } else if (pos == options.length - 4) {
+                if(Transport.routing.mode==2) { note("当前由 HTTP 代理解析目标地址"); again.run(); return; }
+                menu("空降助手网络线路","仅影响空降助手。优先 IPv6 时若无可用地址或 250 毫秒未连通，会同时尝试 IPv4。",
+                        new String[]{Transport.ipv4Only?"跟随网络设置（仅 IPv4）":"跟随网络设置（自动）",
+                        "优先 IPv6，IPv4 备用"},CommunityRoutes.preferSix?1:0,n->{
+                    CommunityRoutes.preferSix=n==1;
+                    prefs.set("communityIPv6",n);
+                    again.run();
+                },again);
+            } else if (pos == options.length - 3) {
+                communityStats(prefs,again);
+            } else if (pos == options.length - 2) {
+                communityAddress(prefs,apply,again);
             } else if (pos == options.length - 1) {
-                diagnoseCommunity(again);
+                diagnoseCommunity(prefs.communityService(),again);
             } else if (pos == 6 || pos == 8) {
                 int index = pos - 4;
                 menu(SponsorBlock.LABELS[index], "此类标记不自动跳转。", new String[]{"仅显示", "禁用"},

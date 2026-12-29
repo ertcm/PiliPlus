@@ -10,6 +10,58 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class CommunityRoutesTest {
+    @Test public void recentReportsDoNotKeepPrivateRequestDetails() throws Exception {
+        CommunityRoutes.Recent history=new CommunityRoutes.Recent();
+        int epoch=history.generation();
+        Community service=new Community(CommunityEndpoint.parse("https://test.example/private"));
+        String id="12345678901234567890123456789012";
+        CommunityRoutes.Trace trace=new CommunityRoutes.Trace();
+        trace.connectionAcquired(null,null);
+        CommunityRoutes.Trace[] both={new CommunityRoutes.Trace(),trace};
+        history.add(epoch,service.vote("hidden_uuid",0,id),CommunityRoutes.Mode.PREFER_SIX,1,both,0,
+                new SocketTimeoutException("private "+id));
+        String report=history.lines();
+        assertTrue(report.contains("投票"));
+        assertTrue(report.contains("IPv6"));
+        assertTrue(report.contains("连接复用"));
+        assertTrue(report.contains("超时"));
+        for(String secret:new String[]{id,"private","test.example","hidden_uuid","IPv4"})
+            assertFalse(report.contains(secret));
+        for(int i=0;i<7;i++)
+            history.add(epoch,service.statsRequest(id),CommunityRoutes.Mode.AUTO,0,both,200+i,null);
+        assertFalse(history.lines().contains("HTTP 200"));
+        assertEquals(6,history.lines().split("\n\n").length);
+        assertTrue(history.lines().startsWith("贡献统计 · HTTP 206"));
+        history.clear();
+        history.add(epoch,service.statsRequest(id),CommunityRoutes.Mode.AUTO,0,both,200,null);
+        assertTrue(history.lines().isEmpty());
+    }
+
+    @Test public void chooseProxyOrV6WithoutChangingVideoPreference() {
+        assertEquals(CommunityRoutes.Mode.AUTO,CommunityRoutes.mode(false,false,false));
+        assertEquals(CommunityRoutes.Mode.ONLY_FOUR,CommunityRoutes.mode(false,true,false));
+        assertEquals(CommunityRoutes.Mode.PREFER_SIX,CommunityRoutes.mode(false,true,true));
+        assertEquals(CommunityRoutes.Mode.PREFER_SIX,CommunityRoutes.mode(false,false,true));
+        assertEquals(CommunityRoutes.Mode.PROXY,CommunityRoutes.mode(true,true,true));
+        assertEquals(CommunityRoutes.Mode.PROXY,CommunityRoutes.mode(true,false,false));
+    }
+
+    @Test public void preferredRouteCannotCauseDuplicateSubmission() throws Exception {
+        CommunityRoutes.Gate fast=new CommunityRoutes.Gate();
+        fast.claim(true);
+        assertFalse(fast.waitForPreferred(250));
+        assertThrows(IOException.class,()->fast.claim(false));
+        CommunityRoutes.Gate unavailable=new CommunityRoutes.Gate();
+        unavailable.unavailable();
+        assertTrue(unavailable.waitForPreferred(250));
+        unavailable.claim(false);
+        assertThrows(IOException.class,()->unavailable.claim(true));
+        CommunityRoutes.Gate delayed=new CommunityRoutes.Gate();
+        assertTrue(delayed.waitForPreferred(0));
+        delayed.claim(true);
+        assertThrows(IOException.class,()->delayed.claim(false));
+    }
+
     @Test public void redirectOnlyPublicSegmentQueries() throws Exception {
         String path="/api/skipSegments?videoID=BV1Fs2WzTEqC&cid=456";
         okhttp3.Request req=new okhttp3.Request.Builder().url("https://bsb.prts.cc"+path)

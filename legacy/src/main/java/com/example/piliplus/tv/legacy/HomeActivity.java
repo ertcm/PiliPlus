@@ -1179,6 +1179,7 @@ public final class HomeActivity extends Activity {
 
     private void runOffline(List<Video> videos,CacheAction action,Runnable back,Catalog.Detail source) {
         Catalog task=details=new Catalog();
+        CommunityEndpoint server=prefs.communityService();
         java.util.concurrent.atomic.AtomicReference<MediaReader> activeReader=
                 downloading=new java.util.concurrent.atomic.AtomicReference<>();
         String title=action==CacheAction.SAVE ? "离线缓存" : action==CacheAction.DELETE ? "删除缓存" :
@@ -1206,7 +1207,7 @@ public final class HomeActivity extends Activity {
                     return;
                 }
                 if(action==CacheAction.MARKS) {
-                    OfflineExtras.refresh(task,Offline.read(folder));
+                    OfflineExtras.refresh(task,Offline.read(folder),server);
                     return;
                 }
                 if(action==CacheAction.ALBUM) {
@@ -1272,7 +1273,7 @@ public final class HomeActivity extends Activity {
                     runOnUiThread(()->{
                         if(details==task) panel.update(label+"\n正在缓存空降片段…",rows,null);
                     });
-                    try { OfflineExtras.refresh(task,saved); }
+                    try { OfflineExtras.refresh(task,saved,server); }
                     catch(Exception ignored) { missing[2]++; }
                 }
             });
@@ -3385,11 +3386,21 @@ public final class HomeActivity extends Activity {
                 "检测热门", "检测排行榜", "检测推荐",
                 "播放 CDN    " + StreamRoutes.OPTIONS[prefs.option("route",0)],
                 "媒体读取缓存    " + Preferences.BUFFER[prefs.option("readBuffer",0)],
-                "代理    "+Transport.routing.label()};
+                "代理    "+Transport.routing.label(),
+                "仅使用 IPv4    "+(Transport.ipv4Only?"开":"关")+(Transport.routing.mode==2?"    代理接管":"")};
         tv.menu("网络设置","公开读取遇到临时故障可重试。投票和提交仅在尚未发送时重连一次。检测不使用本机缓存。",
                 entries,selected,i -> {
             Runnable again = () -> network(i,back);
             if(i==6) { proxyMenu(again); return; }
+            if(i==7) {
+                tv.menu("仅使用 IPv4","应用内解析的新连接将只用 IPv4。自定义代理、系统直播播放器和空降助手的独立优先线路不受影响。",
+                        new String[]{"关闭    自动选择","开启    仅使用 IPv4"},Transport.ipv4Only?1:0,n->{
+                    prefs.set("ipv4Only",n);
+                    Transport.configure(Transport.routing,n==1);
+                    again.run();
+                },again);
+                return;
+            }
             if (i == 0) {
                 Transport.retryPublic = !Transport.retryPublic;
                 prefs.set("retryPublic",Transport.retryPublic ? 1 : 0);

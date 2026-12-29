@@ -43,26 +43,30 @@ final class OfflineExtras {
         }
     }
 
-    static void saveMarks(Offline item,List<SponsorBlock.Segment> marks) throws Exception {
+    static void saveMarks(Offline item,CommunityEndpoint server,List<SponsorBlock.Segment> marks) throws Exception {
         JSONArray list=new JSONArray();
         for(SponsorBlock.Segment s:marks)
             list.put(new JSONObject().put("cid",item.video.cid).put("category",SponsorBlock.KEYS[s.category])
                 .put("actionType",s.action).put("UUID",s.id)
                 .put("segment",new JSONArray().put(s.start/1000.0).put(s.end/1000.0)));
-        write(item,MARKS,new JSONObject().put("marks",list));
+        write(item,MARKS,new JSONObject().put("server",server.base).put("marks",list));
     }
 
-    static List<SponsorBlock.Segment> marks(File dir,Video v) throws IOException {
+    static List<SponsorBlock.Segment> marks(File dir,Video v,CommunityEndpoint server) throws IOException {
         try {
             JSONObject data=read(dir,v,MARKS);
-            return data==null?Collections.emptyList():SponsorBlock.parse(data.getJSONArray("marks"),v.cid);
-        } catch(Exception invalid) { throw new Transport.Failure("离线片段损坏，请更新片段"); }
+            if(data==null) return Collections.emptyList();
+            if(!server.base.equals(data.optString("server",SponsorBlock.SERVER)))
+                throw new Transport.Failure("片段来自其他服务器，请联网更新片段");
+            return SponsorBlock.parse(data.getJSONArray("marks"),v.cid);
+        } catch(Transport.Failure error) { throw error; }
+        catch(Exception invalid) { throw new Transport.Failure("离线片段损坏，请更新片段"); }
     }
 
-    static List<SponsorBlock.Segment> refresh(Catalog task,Offline item) throws Exception {
-        List<SponsorBlock.Segment> result=task.segments(item.video);
+    static List<SponsorBlock.Segment> refresh(Catalog task,Offline item,CommunityEndpoint server) throws Exception {
+        List<SponsorBlock.Segment> result=task.segments(item.video,server);
         if(task.net.closed()) throw new IOException();
-        saveMarks(item,result);
+        saveMarks(item,server,result);
         return result;
     }
 

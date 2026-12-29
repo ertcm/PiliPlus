@@ -46,12 +46,15 @@ final class Transport {
     private static OkHttpClient client, community;
     static volatile ProxySettings routing=new ProxySettings(0,"");
 
-    static synchronized void configure(ProxySettings next) {
-        if(next.mode==routing.mode && next.address.equals(routing.address)) return;
+    static volatile boolean ipv4Only;
+
+    static synchronized void configure(ProxySettings next,boolean onlyFour) {
+        if(next.mode==routing.mode && next.address.equals(routing.address) && ipv4Only==onlyFour) return;
         final OkHttpClient old=client,oldCommunity=community;
         client=null;
         community=null;
         routing=next;
+        ipv4Only=onlyFour;
         cleanup(()->{
             if(old!=null) old.connectionPool().evictAll();
             if(oldCommunity!=null) oldCommunity.connectionPool().evictAll();
@@ -99,6 +102,7 @@ final class Transport {
             context.init(null, new TrustManager[]{trust}, null);
             OkHttpClient built = new OkHttpClient.Builder()
                 .proxy(routing.proxy)
+                .dns(ipv4Only && routing.mode!=2?CommunityRoutes.FOUR:okhttp3.Dns.SYSTEM)
                 .sslSocketFactory(context.getSocketFactory(), trust)
                 .connectionSpecs(Collections.singletonList(new ConnectionSpec.Builder(ConnectionSpec.MODERN_TLS)
                     .tlsVersions(TlsVersion.TLS_1_3, TlsVersion.TLS_1_2).build()))

@@ -50,10 +50,11 @@ final class Preferences {
         log = new LocalLog(context);
         db = context.getSharedPreferences("legacy", Context.MODE_PRIVATE);
         try {
-            Transport.configure(new ProxySettings(option("proxyMode",0),db.getString("proxyAddress","")));
+            Transport.configure(new ProxySettings(option("proxyMode",0),db.getString("proxyAddress","")),option("ipv4Only",0)==1);
         } catch(IllegalArgumentException | ClassCastException invalid) {
-            Transport.configure(new ProxySettings(0,""));
+            Transport.configure(new ProxySettings(0,""),false);
         }
+        CommunityRoutes.preferSix=option("communityIPv6",0)==1;
         LibraryCache.capacity=option("cacheCapacity",0);
         Transport.retryPublic = option("retryPublic",1) == 1;
         draftDb = context.getSharedPreferences("segment-drafts", Context.MODE_PRIVATE);
@@ -123,10 +124,11 @@ final class Preferences {
     boolean paused() { return option("pauseRecords", 0) != 0; }
     void setProxy(ProxySettings route) {
         db.edit().putInt("proxyMode",route.mode).putString("proxyAddress",route.address).apply();
-        Transport.configure(route);
+        Transport.configure(route,Transport.ipv4Only);
     }
 
     void set(String key, int value) {
+        if("sponsor".equals(key) && value==0) CommunityRoutes.recent.clear();
         if (("sponsor".equals(key) && value == 0) || ("pauseRecords".equals(key) && value == 1))
             SponsorBlock.recent.clear();
         db.edit().putInt(scoped(key), value).apply();
@@ -176,18 +178,39 @@ final class Preferences {
         return values;
     }
 
-    String communityUser() {
-        String id = db.getString("communityUser", null);
+    private volatile CommunityEndpoint lastService=CommunityEndpoint.DEFAULT;
+
+    CommunityEndpoint communityService() {
+        CommunityEndpoint current=lastService;
+        String base=db.getString("communityService",SponsorBlock.SERVER);
+        if(!current.base.equals(base)) {
+            current=CommunityEndpoint.parse(base);
+            if(current==null) current=CommunityEndpoint.DEFAULT;
+            lastService=current;
+        }
+        return current;
+    }
+
+    void communityService(CommunityEndpoint server) {
+        db.edit().putString("communityService",server.base).apply();
+        lastService=server;
+        CommunityRoutes.recent.clear();
+        SponsorBlock.recent.clear();
+    }
+
+    String communityUser() { return communityUser(communityService()); }
+    String communityUser(CommunityEndpoint service) {
+        String id = db.getString(service.userKey, null);
         if (!Community.validUser(id)) {
             id = java.util.UUID.randomUUID().toString().replace("-", "");
-            db.edit().putString("communityUser", id).apply();
+            db.edit().putString(service.userKey, id).apply();
         }
         return id;
     }
 
     void changeUser(String id) {
         if (!Community.validUser(id)) throw new IllegalArgumentException();
-        db.edit().putString("communityUser", id).apply();
+        db.edit().putString(communityService().userKey, id).apply();
     }
 
     List<SegmentDraft> drafts(DraftScope scope, Video video) {
