@@ -58,12 +58,22 @@ final class LegacyRelease {
                         "release-assets.githubusercontent.com", "objects.githubusercontent.com").contains(u.host()));
     }
 
+    // Gitee redirects public repository files to its raw CDN. Limit that
+    // exception to our exact manifest path, never to an APK download.
+    static boolean allowedRequest(HttpUrl u,int mirror,long offset) {
+        if(allowed(u,mirror)) return true;
+        return offset==-1 && mirror==0 && u!=null && u.isHttps() && u.port()==443 &&
+                u.username().isEmpty() && u.password().isEmpty() &&
+                "raw.giteeusercontent.com".equals(u.host()) &&
+                HttpUrl.get(FEEDS[0]).encodedPath().equals(u.encodedPath());
+    }
+
     interface Reader { void read(Response r) throws IOException; }
 
     static void get(Transport net, int mirror, String raw, long offset, Reader reader) throws IOException {
         HttpUrl url = HttpUrl.parse(raw);
         boolean useSystem=false;
-        for (int n = 0; n < 5 && allowed(url, mirror); n++) {
+        for (int n = 0; n < 5 && allowedRequest(url,mirror,offset); n++) {
             Request.Builder req = new Request.Builder().url(url).header("Accept-Encoding","identity");
             if (offset > 0) req.header("Range","bytes=" + offset + "-");
             boolean bundled=!useSystem && needsIsrg(url,mirror,android.os.Build.VERSION.SDK_INT);

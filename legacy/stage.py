@@ -85,8 +85,12 @@ def main():
     parser.add_argument("--ffmpeg", required=True, type=Path)
     parser.add_argument("--notes", required=True)
     args = parser.parse_args()
-    version = re.search(r"^version:\s*(\d+\.\d+\.\d+)\s*$",
-                        (ROOT / "pubspec.yaml").read_text("utf8"), re.M)[1]
+    props = (ROOT / "legacy/gradle.properties").read_text("utf8")
+    versions = re.findall(r"^legacyVersion=(.*)$", props, re.M)
+    require(len(versions) == 1 and re.fullmatch(
+        r"[1-9][0-9]?\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,4})", versions[0]),
+        "Invalid legacyVersion in legacy/gradle.properties")
+    version = versions[0]
     major, minor, patch = map(int, version.split("."))
     require(1 <= major <= 99 and minor <= 99 and patch <= 99999, "Unsupported version")
     code = major * 10000000 + minor * 100000 + patch

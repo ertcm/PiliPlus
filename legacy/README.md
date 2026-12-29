@@ -174,7 +174,7 @@ adb -s SERIAL shell am start -n com.example.piliplus.tv.legacy/.HomeActivity
 
 ## 构建与重新链接
 
-在仓库根目录执行。兼容版不要求安装 Flutter。它从根目录读取 `pubspec.yaml` 的三段版本号、`LICENSE`、`assets/tv/trust` 和 `android/app/src/main/res` 下的图标与横幅。工具链采用 JDK 21、Gradle 9.5、Android Gradle Plugin 9.3.1、Android SDK 37、Build Tools 37.0.0。首次构建需要访问 Google Maven 和 Maven Central。
+在仓库根目录执行。兼容版不要求安装 Flutter。Gradle 和打包脚本都从 `legacy/gradle.properties` 读取 `legacyVersion` 三段版本号。仅更新兼容版时无需修改完整版的 `pubspec.yaml`。构建还会用到根目录的 `LICENSE`、`assets/tv/trust` 和 `android/app/src/main/res` 下的图标与横幅。工具链采用 JDK 21、Gradle 9.5、Android Gradle Plugin 9.3.1、Android SDK 37、Build Tools 37.0.0。首次构建需要访问 Google Maven 和 Maven Central。
 
 原生构建支持 Linux x86_64 和 Windows Git Bash。准备 Bash、make、宿主 C 编译器、curl、tar、xz、sha256sum 和 sed。Windows 可使用 MinGW、NDK 自带的 make 和系统 tar。路径请避免空格。NDK r28c 提供 LLVM 工具链，r17c 提供旧的 API 14 系统头文件与链接桩。64 位 ABI 使用 API 21。默认从 `ANDROID_HOME/ndk` 查找这两个版本，也可显式指定。
 

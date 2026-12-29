@@ -322,4 +322,6 @@ Windows 上准备好依赖后，运行 `pwsh -File tool/run_tv_remote_tests.ps1`
 
 ### 发布版本
 
-在 `pubspec.yaml` 的 `version` 字段填写三段版本号。兼容版 2.4.2 起使用独立清单 `tv-legacy.json` 和 `tv-legacy-gitee.json`。详见[兼容版发布准备](legacy/README.md#发布准备)。同次发布的两版共用三段版本号和一个标签。单独更新完整版时，兼容版沿用原版本。例如 `tv-v2.4.0` 对应 `PiliPlus-TV-2.4.0.apk` 和 `PiliPlus-TV-2.4.0-Legacy.apk`。Android 内部的 `versionCode` 由构建脚本按主版本号 × 10000000 加次版本号 × 100000 再加修订号计算。2.4.0 对应 20400000。`tv.json` 中的包名、文件大小、SHA-256 和镜像地址均须对应同一份完整版 APK。
+完整版的三段版本号写在 `pubspec.yaml` 的 `version` 字段，兼容版写在 `legacy/gradle.properties` 的 `legacyVersion` 字段。单独更新一版时，另一版保留原版本号和更新清单。兼容版从 2.4.2 起使用独立清单 `tv-legacy.json` 和 `tv-legacy-gitee.json`。详见[兼容版发布准备](legacy/README.md#发布准备)。
+
+同版本发布时，两版共用一个标签。例如 `tv-v2.4.0` 对应 `PiliPlus-TV-2.4.0.apk` 和 `PiliPlus-TV-2.4.0-Legacy.apk`。Android 内部的 `versionCode` 由构建脚本按主版本号 × 10000000 加次版本号 × 100000 再加修订号计算。2.4.0 对应 20400000。`tv.json` 中的包名、文件大小、SHA-256 和镜像地址均须对应同一份完整版 APK。

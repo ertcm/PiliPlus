@@ -53,6 +53,40 @@ public class LegacyReleaseTest {
         assertFalse(LegacyRelease.allowed(HttpUrl.get("https://github.com/"),2));
     }
 
+    private static final String GITEE_CDN=
+            "https://raw.giteeusercontent.com/ertcm/PiliPlus-TV/raw/android-tv/tv-legacy-gitee.json";
+
+    @Test public void onlyTheGiteeFeedCanUseItsRawRedirect() {
+        HttpUrl url=HttpUrl.get(GITEE_CDN+"?ref=example&v=1");
+        assertTrue(LegacyRelease.allowedRequest(HttpUrl.get(LegacyRelease.FEEDS[0]),0,-1));
+        assertTrue(LegacyRelease.allowedRequest(url,0,-1));
+        assertFalse(LegacyRelease.allowedRequest(url,1,-1));
+        assertFalse(LegacyRelease.allowedRequest(url,0,0));
+        assertFalse(LegacyRelease.allowedRequest(url,0,1048576));
+        assertFalse(LegacyRelease.allowedRequest(url,0,-2));
+        assertFalse(LegacyRelease.allowed(url,0));
+        assertFalse(LegacyRelease.needsIsrg(url,0,14));
+        assertTrue(LegacyRelease.allowedRequest(HttpUrl.get("https://foruda.gitee.com/file"),0,1048576));
+    }
+
+    @Test public void rejectOtherFilesOnTheRawHost() {
+        for(String value:new String[]{GITEE_CDN.replace("android-tv","main"),
+                GITEE_CDN.replace("ertcm","somebody"),GITEE_CDN.replace("PiliPlus-TV","Other"),
+                GITEE_CDN.replace("tv-legacy-gitee.json","tv-gitee.json"),GITEE_CDN+"/extra",
+                GITEE_CDN.replace("tv-legacy-gitee.json","test.apk"),GITEE_CDN.replace("/raw/","/%2Fraw/")})
+            assertFalse(value,LegacyRelease.allowedRequest(HttpUrl.get(value),0,-1));
+    }
+
+    @Test public void rejectUntrustedRawRedirects() {
+        for(String value:new String[]{GITEE_CDN.replace("https://","http://"),
+                GITEE_CDN.replace("https://","https://other@"),
+                GITEE_CDN.replace(".com/",".com:8443/"),
+                GITEE_CDN.replace(".com/",".com.example.org/"),
+                GITEE_CDN.replace("raw.","another.")})
+            assertFalse(value,LegacyRelease.allowedRequest(HttpUrl.get(value),0,-1));
+        assertFalse(LegacyRelease.allowedRequest(null,0,-1));
+    }
+
     @Test public void constrainRedirects() {
         assertTrue(LegacyRelease.allowed(HttpUrl.get("https://foruda.gitee.com/file"),0));
         assertFalse(LegacyRelease.allowed(HttpUrl.get("http://gitee.com/file"),0));

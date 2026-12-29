@@ -7,8 +7,13 @@ repositories {
     mavenCentral()
 }
 
-def tvVersion = providers.fileContents(layout.projectDirectory.file('../pubspec.yaml'))
-        .asText.get().readLines().find { it.startsWith('version:') }.split(':')[1].trim()
+// Legacy has its own update channel and can ship fixes independently of Flutter.
+def versions = providers.fileContents(layout.projectDirectory.file('gradle.properties'))
+        .asText.get().readLines().findAll { it.startsWith('legacyVersion=') }
+if (versions.size() != 1 || !(versions[0] ==~ /legacyVersion=[1-9][0-9]?\.(0|[1-9][0-9]?)\.(0|[1-9][0-9]{0,4})/)) {
+    throw new GradleException('Invalid legacyVersion in legacy/gradle.properties')
+}
+def tvVersion = versions[0].substring('legacyVersion='.length())
 def (major, minor, patch) = tvVersion.tokenize('.').collect { it as int }
 def keys = new Properties()
 def keyFile = file('../android/key.properties')
