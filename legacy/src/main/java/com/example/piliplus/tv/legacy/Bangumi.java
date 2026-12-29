@@ -7,11 +7,15 @@ import org.json.*;
 final class Bangumi {
     static final class Slot {
         final long season,episode;
-        final String caption;
+        final String caption, title, image, badge, subtitle;
         Slot(JSONObject row) {
             season=row.optLong("season_id");
             episode=row.optLong("episode_id");
-            caption=Video.clean(row.optString("pub_time")+"    "+row.optString("title")+"    "+row.optString("pub_index"));
+            title=Video.clean(row.optString("title"));
+            badge=Video.clean(row.optString("pub_time"));
+            subtitle=Video.clean(row.optString("pub_index"));
+            image=row.optString("square_cover",row.optString("cover"));
+            caption=Video.clean(badge+"    "+title+"    "+subtitle);
         }
     }
     static final class Day {
@@ -82,7 +86,7 @@ final class Bangumi {
             JSONObject s=seasons.optJSONObject(i);
             if(s!=null && s.optLong("season_id")>0 && s.optLong("season_id")!=season)
                 related.add(new Slot(new JSONObject().put("season_id",s.getLong("season_id"))
-                        .put("title",s.optString("season_title",s.optString("title")))));
+                        .put("cover",s.optString("cover")).put("title",s.optString("season_title",s.optString("title")))));
         }
     }
 

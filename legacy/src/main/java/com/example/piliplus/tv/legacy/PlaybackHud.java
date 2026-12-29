@@ -4,6 +4,8 @@ import android.content.Context;
 import android.graphics.Canvas;
 import android.graphics.Color;
 import android.graphics.Paint;
+import android.graphics.Path;
+import android.graphics.drawable.GradientDrawable;
 import android.view.Gravity;
 import android.view.View;
 import android.widget.FrameLayout;
@@ -16,15 +18,20 @@ final class PlaybackHud extends FrameLayout {
     final TextView prompt, status;
     final LinearLayout controls;
     final Comments comments;
-    private final TextView title, clock, state;
+    private final TextView title, author, clock, state;
     private final Timeline bar, persistent;
     private final TextView time, viewers;
     private final Tv tv;
+    private final boolean light;
+    private final int progressColor;
     private long minute = -1;
     private boolean showTime, showProgress, showHeat;
     private int lastSecond = -1;
     private java.lang.ref.WeakReference<java.util.List<Comments.Row>> plotted;
     private int plottedDuration;
+    private int previousQuality = -1;
+    private boolean wasPlaying, wasSeeking;
+    private String previousRetry;
 
     private TextView overlay(Tv tv, int gravity) {
         TextView text = tv.label("", 18, Color.WHITE, false);
@@ -49,26 +56,68 @@ final class PlaybackHud extends FrameLayout {
         viewers.setVisibility(value.isEmpty() ? GONE : VISIBLE);
     }
 
+    // Keep both scrims behind the comments. A translucent background on the
+    // controls themselves would also fade the moving comments underneath.
+    @SuppressWarnings("deprecation")
+    private View shade(Context context, boolean top) {
+        View view = new View(context);
+        view.setBackgroundDrawable(new GradientDrawable(top ? GradientDrawable.Orientation.TOP_BOTTOM
+                : GradientDrawable.Orientation.BOTTOM_TOP, new int[]{0xe5000000, 0x85000000, Color.TRANSPARENT}));
+        addView(view, new LayoutParams(FILL, tv.px(top ? 190 : 202), top ? Gravity.TOP : Gravity.BOTTOM));
+        return view;
+    }
+
+    private TextView caption(int size, boolean bold) {
+        TextView label = tv.label("", size, Color.WHITE, bold);
+        if (!light) label.setShadowLayer(tv.px(2), 0, 1, Color.BLACK);
+        return label;
+    }
+
+    private static String timestamp(int ms) {
+        String value = Video.time(Math.max(0, ms) / 1000);
+        return value.length() == 4 ? "0" + value : value;
+    }
+
     PlaybackHud(Context context, Tv tv, Preferences prefs) {
         super(context);
         this.tv = tv;
+        light = prefs.light();
+        // A light UI palette has a dark accent. Keep it readable over video.
+        progressColor = tv.theme.onAccent == Color.WHITE
+                ? Appearance.mix(tv.theme.accent, Color.WHITE, 48) : tv.theme.accent;
+        View top = shade(context, true);
+        View bottom = shade(context, false);
         comments = new Comments(context, tv, prefs);
         comments.setVisibility(android.view.View.INVISIBLE);
         addView(comments, FILL, FILL);
-        controls = tv.line(true);
-        controls.setBackgroundColor((tv.theme.panel & 0xffffff) | 0xe5000000);
-        controls.setPadding(tv.px(44), tv.px(12), tv.px(44), tv.px(18));
-        title = tv.label("", 27, tv.theme.text, true);
+        controls = new LinearLayout(context) {
+            @Override protected void onVisibilityChanged(View changed, int visibility) {
+                super.onVisibilityChanged(changed, visibility);
+                if (changed == this) {
+                    top.setVisibility(visibility);
+                    bottom.setVisibility(visibility);
+                }
+            }
+        };
+        controls.setOrientation(LinearLayout.VERTICAL);
+        controls.setPadding(tv.px(44), tv.px(25), tv.px(44), tv.px(28));
+        title = caption(25, true);
+        title.setPadding(0, 0, tv.px(100), 0);
+        author = caption(19, true);
+        author.setTextColor(0xffefefef);
+        controls.addView(title, FILL, tv.px(46));
+        controls.addView(author, FILL, tv.px(38));
+        controls.addView(new View(context), Tv.flex(true));
         bar = new Timeline(context);
-        clock = tv.label("", 20, tv.theme.accent, true);
-        state = tv.label("", 20, tv.theme.text, false);
-        controls.addView(title, FILL, tv.px(40));
-        controls.addView(bar, FILL, tv.px(25));
+        clock = caption(19, false);
+        state = caption(16, false);
+        state.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
         LinearLayout row = tv.line(false);
-        row.addView(state, Tv.flex(false));
         row.addView(clock, WRAP, FILL);
-        controls.addView(row, FILL, tv.px(34));
-        addView(controls, new LayoutParams(FILL, WRAP, Gravity.BOTTOM));
+        row.addView(state, Tv.flex(false));
+        controls.addView(row, FILL, tv.px(36));
+        controls.addView(bar, FILL, tv.px(58));
+        addView(controls, FILL, FILL);
         persistent = new Timeline(context);
         persistent.thin = true;
         persistent.setVisibility(GONE);
@@ -120,24 +169,35 @@ final class PlaybackHud extends FrameLayout {
         if (showHeat && (plotted == null || plotted.get() != comments.rows() || plottedDuration != total)) {
             plotted = new java.lang.ref.WeakReference<>(comments.rows());
             plottedDuration = total;
-            bar.heat = PlaybackStats.histogram(comments.rows(),total,160);
+            bar.heat = total <= 0 || comments.rows().isEmpty() ? null :
+                    PlaybackStats.histogram(comments.rows(),total,160);
         } else if (!showHeat) {
             plotted = null;
             bar.heat = null;
         }
         if (bar.track != video) {
             bar.track = video;
-            title.setText(video.author.isEmpty()?video.label():
-                    getResources().getString(R.string.playback_title,video.label(),video.author));
+            String part = video.label();
+            title.setText(video.title.isEmpty() ? part : video.title);
+            boolean hasPart = !part.isEmpty() && !part.contentEquals(title.getText());
+            author.setText(!hasPart ? video.author : video.author.isEmpty() ? part :
+                    getResources().getString(R.string.playback_title, video.author, part));
         }
-        if (bar.duration == 0 || bar.duration / 1000 != total / 1000 || bar.position / 1000 != position / 1000) {
+        if (clock.length() == 0 || bar.duration / 1000 != total / 1000 || bar.position / 1000 != position / 1000) {
             clock.setText(getResources().getString(R.string.playback_clock,
-                    Video.time(position/1000),Video.time(total/1000)));
+                    timestamp(position), timestamp(total)));
         }
-        String values = (quality >= 64 ? "720P" : quality == 32 ? "480P" : "360P") +
-                (retry!=null ? "    "+retry : seeking ? "    松开跳转" : playing ? "    确定暂停" : "    确定播放") +
-                (retry!=null ? "    菜单键设置" : "    左右快进退    菜单键设置");
-        if (!values.contentEquals(state.getText())) state.setText(values);
+        if (previousQuality != quality || wasPlaying != playing || wasSeeking != seeking ||
+                !android.text.TextUtils.equals(previousRetry, retry)) {
+            previousQuality = quality;
+            wasPlaying = playing;
+            wasSeeking = seeking;
+            previousRetry = retry;
+            state.setText((quality >= 64 ? "720P" : quality == 32 ? "480P" : "360P") +
+                    (retry != null ? "     " + retry : seeking ? "     松开跳转" :
+                            playing ? "     确认 暂停" : "     确认 播放") +
+                    (retry == null ? "     左右 调整进度" : "") + "     菜单键 设置");
+        }
         bar.block = block;
         bar.duration = total;
         bar.position = position;
@@ -150,33 +210,64 @@ final class PlaybackHud extends FrameLayout {
     }
 
     private final class Timeline extends View {
-        final Paint paint = new Paint();
+        final Paint paint = new Paint(Paint.ANTI_ALIAS_FLAG);
         int duration, position;
         boolean thin;
         int[] heat;
+        private int[] rendered;
+        private int plotWidth, plotHeight;
+        private Path plot;
         SponsorBlock block;
         Video track;
 
         Timeline(Context context) { super(context); }
 
+        private void drawHeat(Canvas canvas, int width, float top) {
+            float step = (float) width / heat.length;
+            paint.setColor((progressColor & 0xffffff) | 0x77000000);
+            if (light) {
+                for (int i = 0; i < heat.length; i++) {
+                    if (heat[i] > 0) canvas.drawRect(i*step, top*(1-heat[i]/100f), (i+1)*step, top, paint);
+                }
+                return;
+            }
+            // The histogram is immutable. Reuse its outline as the playhead moves.
+            if (rendered != heat || plotWidth != width || plotHeight != getHeight()) {
+                rendered = heat;
+                plotWidth = width;
+                plotHeight = getHeight();
+                if (plot == null) plot = new Path();
+                plot.rewind();
+                plot.moveTo(0, top);
+                float prev = top;
+                for (int i = 0; i < heat.length; i++) {
+                    float y = top * (1 - heat[i] / 100f);
+                    plot.quadTo(i * step, prev, (i + 0.5f) * step, (prev + y) / 2);
+                    prev = y;
+                }
+                plot.quadTo(width, prev, width, top);
+            }
+            canvas.drawPath(plot, paint);
+            paint.setColor(progressColor);
+            paint.setStyle(Paint.Style.STROKE);
+            paint.setStrokeWidth(tv.px(1.5f));
+            canvas.drawPath(plot, paint);
+            paint.setStyle(Paint.Style.FILL);
+        }
+
         @Override protected void onDraw(Canvas canvas) {
             int width = getWidth();
-            float top = getHeight() * 0.32f, bottom = getHeight() - top;
-            if (thin) { top = 0; bottom = getHeight(); }
-            if (heat != null) {
-                top = getHeight() * 0.74f;
-                bottom = getHeight();
-                float step = (float) width / heat.length;
-                paint.setColor((tv.theme.accent & 0xffffff) | 0x99000000);
-                for (int i = 0; i < heat.length; i++)
-                    canvas.drawRect(i*step,top*(1-heat[i]/100f),(i+1)*step,top,paint);
-            }
-            paint.setColor(tv.theme.muted);
+            float center = getHeight() * (heat == null ? 0.42f : 0.82f);
+            float top = thin ? 0 : center - tv.px(3);
+            float bottom = thin ? getHeight() : center + tv.px(3);
+            if (heat != null && heat.length > 0 && duration > 0) drawHeat(canvas, width, top);
+            paint.setColor(thin ? tv.theme.muted : 0x66ffffff);
             canvas.drawRect(0, top, width, bottom, paint);
             if (duration <= 0) return;
             float scale = (float) width / duration;
-            paint.setColor(tv.theme.accent);
-            canvas.drawRect(0, top, position * scale, bottom, paint);
+            float played = Math.min(width, Math.max(0, position * scale));
+            paint.setColor(thin ? tv.theme.accent : progressColor);
+            canvas.drawRect(0, top, played, bottom, paint);
             if (thin) return;
             if (block != null) {
                 for (SponsorBlock.Segment s : block.marks) {
@@ -186,7 +277,8 @@ final class PlaybackHud extends FrameLayout {
                 }
             }
             paint.setColor(Color.WHITE);
-            canvas.drawCircle(scale * position, (top+bottom)/2, Math.min(getHeight()*0.32f, getHeight()-top), paint);
+            float radius = tv.px(7);
+            canvas.drawCircle(Math.max(radius, Math.min(width - radius, played)), center, radius, paint);
         }
     }
 }

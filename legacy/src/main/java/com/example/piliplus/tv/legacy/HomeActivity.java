@@ -28,7 +28,6 @@ import static com.example.piliplus.tv.legacy.Tv.*;
 public final class HomeActivity extends Activity {
     private final ExecutorService workers = Executors.newFixedThreadPool(3);
     private final Shelf[] shelves = new Shelf[TITLES.length];
-    private final TextView[] tabs = new TextView[TITLES.length];
     private Tv tv;
     private LegacyUpdater updater;
     private Account account;
@@ -46,14 +45,19 @@ public final class HomeActivity extends Activity {
         if(request==AvatarEditor.PICK && avatar!=null) avatar.receive(result,data);
     }
     private Preferences prefs;
-    private FrameLayout body;
+    private HomeSections sections;
+    private HomeChrome chrome;
+    private FeaturedPanel feature;
+    private LinearLayout body;
+    private View veil;
+    private int railFocus = -1;
+    private int previousShelf = -1;
+    private boolean previousTop;
     private VideoGrid grid;
-    private TextView message, title, hint, count;
+    private TextView message, hint;
     private Shelf current;
     private Navigation navigation;
     private boolean top = true, destroyed, browseAfterLoad;
-    private int paintedTab = -1;
-    private boolean paintedTop;
     private long backAt;
     private Video pressed;
     private MenuKeyPress historyMenu;
@@ -72,61 +76,55 @@ public final class HomeActivity extends Activity {
         tv.bindBack(this::navigateBack);
         for (int i = 0; i < shelves.length; i++) shelves[i] = new Shelf(i);
         navigation = prefs.navigation();
+        HomeSections.groupOrder(navigation);
         int tab = state == null ? navigation.start : state.getInt("tab", navigation.start);
         current = shelves[navigation.tabs().contains(tab) ? tab : navigation.start];
         if (state != null) shelves[SEARCH].query = state.getString("query", "");
         buildHome();
         historyMenu = new MenuKeyPress(getWindow().getDecorView(), this::manageLocal, this::localSearch);
-        switchTab(current.type, false);
+        switchTab(current.type, panel(current.type) || current.searchEmpty());
         if (prefs.option("autoUpdate",1) == 1) updater.daily();
     }
 
     private void buildHome() {
-        paintedTab = -1;
-        LinearLayout root = tv.line(true);
-        root.setBackgroundColor(tv.theme.bg);
-        root.setPadding(tv.px(38), tv.px(19), tv.px(38), tv.px(13));
-        LinearLayout header = tv.line(false);
-        TextView logo = tv.label("PiliPlus TV", 33, tv.theme.accent, true);
-        logo.setPadding(tv.px(6), 0, 0, 0);
-        header.addView(logo, tv.px(206), FILL);
-        java.util.Arrays.fill(tabs,null);
-        for (int tabId : navigation.tabs()) {
-            TextView t = tabs[tabId] = tv.label(TITLES[tabId], 21, tv.theme.text, true);
-            t.setGravity(Gravity.CENTER);
-            t.setOnClickListener(v -> switchTab(tabId, true));
-            t.setFocusable(false);
-            LinearLayout.LayoutParams width=Tv.flex(false);
-            width.weight=1f+0.32f*(TITLES[tabId].length()-2);
-            header.addView(t,width);
-        }
-        root.addView(header, FILL, tv.px(56));
-        LinearLayout sub = tv.line(false);
-        sub.setPadding(tv.px(7), 0, tv.px(7), 0);
-        title = tv.label("", 20, tv.theme.muted, false);
-        count = tv.label("", 20, tv.theme.accent, true);
-        sub.addView(title, Tv.flex(false));
-        sub.addView(count, WRAP, FILL);
-        root.addView(sub, FILL, tv.px(48));
-        body = new FrameLayout(this);
-        message = tv.label("", 26, tv.theme.muted, false);
+        FrameLayout root = new FrameLayout(this);
+        HomeChrome.backdrop(root, tv.theme);
+        sections = new HomeSections(navigation);
+        chrome = new HomeChrome(tv, sections, id -> switchTab(id, true),
+                group -> openSection(group, true));
+        LinearLayout content = tv.line(true);
+        content.setPadding(tv.px(HomeChrome.RAIL_WIDTH), 0, 0, tv.px(8));
+        content.addView(chrome.bar(), FILL, tv.px(HomeChrome.HEADER_HEIGHT));
+        body = tv.line(true);
+        body.setPadding(tv.px(25), 0, tv.px(32), 0);
+        content.addView(body, Tv.flex(true));
+        message = tv.label("", 24, tv.theme.muted, false);
         message.setGravity(Gravity.CENTER);
         message.setMaxLines(5);
         message.setPadding(tv.px(42), 0, tv.px(42), 0);
-        tv.paint(message, tv.theme.panel, 14);
         message.setOnClickListener(v -> confirm());
         message.setFocusable(false);
-        root.addView(body, Tv.flex(true));
-        hint = tv.label("", 19, tv.theme.muted, false);
-        hint.setPadding(tv.px(6), tv.px(5), 0, 0);
-        root.addView(hint, FILL, tv.px(40));
+        hint = tv.label("", 16, tv.theme.muted, false);
+        hint.setPadding(tv.px(33), 0, tv.px(40), 0);
+        content.addView(hint, FILL, tv.px(36));
+        root.addView(content, FILL, FILL);
+        veil = new View(this);
+        veil.setBackgroundColor(0x61000000);
+        veil.setOnClickListener(v -> closeRail());
+        veil.setFocusable(false);
+        veil.setVisibility(View.GONE);
+        root.addView(veil, FILL, FILL);
+        root.addView(chrome.rail, tv.px(HomeChrome.RAIL_WIDTH), FILL);
         setContentView(root);
         buildGrid();
     }
 
     private void buildGrid() {
         if (grid != null) grid.covers.close();
+        if (feature != null) feature.close();
         body.removeAllViews();
+        feature = new FeaturedPanel(this, tv, prefs, () -> chooseFeature(false), () -> chooseFeature(true));
+        body.addView(feature, FILL, tv.px(384));
         grid = new VideoGrid(this, tv, prefs, index -> {
             if (index >= current.items.size()) return;
             current.selected = index;
@@ -134,19 +132,88 @@ public final class HomeActivity extends Activity {
             select();
             open(current.items.get(index));
         });
-        body.addView(grid, FILL, FILL);
-        body.addView(message, FILL, FILL);
+        body.addView(grid, Tv.flex(true));
+        body.addView(message, Tv.flex(true));
+    }
+
+    private void chooseFeature(boolean more) {
+        if (sections.offset(current) == 0) return;
+        current.selected = sections.slide(current);
+        top = false;
+        select();
+        Video item = current.items.get(current.selected);
+        if (more) options(item); else open(item);
+    }
+
+    private void focusRail() {
+        historyMenu.cancel();
+        pressed = null;
+        browseAfterLoad = false;
+        railFocus = HomeSections.group(current.type);
+        select();
+    }
+
+    private static boolean panel(int type) {
+        return type == SETTINGS || type == LIVE || type == PGC || type == OFFLINE;
+    }
+
+    // Full-height panels cover a shelf. Dismissing one must not leave an
+    // empty activation prompt behind the rail or fetch the same feed twice.
+    private void leavePanel() {
+        int group = HomeSections.group(current.type);
+        if (previousShelf >= 0 && navigation.visible(previousShelf)) {
+            current = shelves[previousShelf];
+            top = previousTop;
+            if (current.local()) reloadLocal();
+        }
+        previousShelf = -1;
+        railFocus = group;
+        backAt = 0;
+        bind();
+    }
+
+    private void closeRail() {
+        railFocus = -1;
+        select();
+    }
+
+    private void openSection(int group, boolean activate) {
+        int tab = sections.target(group);
+        switchTab(tab, activate || panel(tab) || (tab == SEARCH && shelves[SEARCH].searchEmpty()));
+    }
+
+    private boolean railKey(int key, boolean repeat) {
+        if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_DPAD_DOWN) {
+            int pos = sections.rail.indexOf(railFocus) + (key == KeyEvent.KEYCODE_DPAD_UP ? -1 : 1);
+            if (pos >= 0 && pos < sections.rail.size()) {
+                railFocus = sections.rail.get(pos);
+                chrome.paint(current.type, top, railFocus);
+            }
+        } else if (ok(key) || key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_MENU) {
+            if (!repeat) openSection(railFocus, key != KeyEvent.KEYCODE_DPAD_RIGHT);
+        } else if (back(key)) {
+            if (!repeat) closeRail();
+        } else if (key == KeyEvent.KEYCODE_SEARCH) {
+            if (!repeat) switchTab(SEARCH, true);
+        } else if (!arrow(key)) return false;
+        return true;
     }
 
     private void switchTab(int type, boolean activate) {
+        if (!panel(current.type) && !current.searchEmpty() && type != current.type) {
+            previousShelf = current.type;
+            previousTop = top;
+        }
         historyMenu.cancel();
+        backAt = 0;
+        railFocus = -1;
         top = true;
         browseAfterLoad = false;
         boolean same = current.type == type;
         current = shelves[type];
         if(type==OFFLINE) {
             bind();
-            if(activate) offlineList(()->{});
+            if(activate) offlineList(this::leavePanel);
             return;
         }
         if(type==LIVE) {
@@ -253,45 +320,26 @@ public final class HomeActivity extends Activity {
         });
     }
 
-    private void bind() {
-        grid.bind(current, !top);
-        select();
-    }
+    private void bind() { render(true); }
 
-    private void select() {
+    private void select() { render(false); }
+
+    private void render(boolean rebind) {
         boolean empty = current.items.isEmpty();
         if (empty) top = true;
-        if (paintedTab != current.type || paintedTop != top) {
-            for (int i = 0; i < tabs.length; i++) {
-                if (tabs[i] == null) continue;
-                boolean selected = i == current.type;
-                tabs[i].setTextColor(selected ? (top ? tv.theme.onAccent : tv.theme.accent) : tv.theme.text);
-                tv.paint(tabs[i], selected ? (top ? tv.theme.accent : tv.theme.surface) : tv.theme.bg, 13);
-            }
-            paintedTab = current.type;
-            paintedTop = top;
-        }
+        sections.remember(current.type);
+        boolean focus = !top && railFocus < 0;
+        chrome.paint(current.type, top, railFocus);
+        veil.setVisibility(railFocus < 0 ? View.GONE : View.VISIBLE);
+        int offset = sections.offset(current);
+        boolean featured = sections.showFeature(current, grid.columns);
+        int slide = sections.slide(current);
+        feature.display(featured ? current.items.get(slide) : null, slide, focus && current.selected < offset);
+        grid.window(offset, featured);
         grid.setVisibility(empty ? View.GONE : View.VISIBLE);
         message.setVisibility(empty ? View.VISIBLE : View.GONE);
-        grid.select(current, !top);
-        int page = current.selected / grid.capacity;
-        String caption = current.type == SEARCH ? (current.query.isEmpty() ? "搜索视频" : "搜索  “" + current.query + "”")
-                : current.local() ? "仅保存在这台设备上" : (prefs.light() ? "兼容版   ·   精简模式" : "兼容版");
-        if(current.type==WEEKLY) caption="每周必看    "+(current.week==0 ? "最新一期" : "第"+current.week+"期");
-        boolean filtering = current.local() && !current.query.isEmpty();
-        if (filtering)
-            caption = "本机搜索  “" + current.query + "”    " + current.items.size() + " 条    返回清除筛选";
-        if (!top && !empty) {
-            Video selected = current.items.get(current.selected);
-            caption = selected.title + (selected.part.isEmpty() ? "" : "    ·    " + selected.label());
-            if (filtering) caption = "搜索 “" + current.query + "”    " + current.items.size() + " 条    ·    " + caption;
-        } else if (current.cached) caption = "上次加载的内容   ·   菜单键刷新";
-        if (!empty && current.error != null)
-            caption = (current.cached ? "上次加载的内容" : "已保留列表") + "   ·   " + current.error;
-        title.setText(current.loading && !empty ? (current.slow ?
-                "加载较慢，可继续浏览或按菜单键重试" : "正在加载，当前内容仍可浏览…") : caption);
-        count.setText(empty ? "" : (page + 1) + " / " +
-                ((current.items.size() - 1) / grid.capacity + 1) + (current.end ? "" : "  +"));
+        if (rebind) grid.bind(current, focus);
+        else grid.select(current, focus);
         if (empty) {
             String text;
             if (current.type == SETTINGS) text = "按确定进入设置\n运行模式、画质、弹幕、空降助手与本机记录";
@@ -310,36 +358,37 @@ public final class HomeActivity extends Activity {
             else text = "暂无结果" + (current.type == SEARCH ? "，按确定重新搜索" : "，按确定刷新");
             message.setText(text);
         }
-        String menuHint = current.type == HISTORY ? "菜单键管理     长按菜单键搜索" :
-                current.local() ? "菜单键管理" : "菜单键刷新";
-        hint.setText(current.type==OFFLINE?"确定打开本机缓存     搜索键查找已下载的视频":current.type==LIVE?"确定浏览直播间":current.type==PGC?"确定进入番剧与影视索引":current.type == SETTINGS ? "左键返回上一栏目     确定进入设置" :
-                top ? "左右切换栏目     下键浏览     确定" +
-                (current.type == SEARCH ? "搜索" : current.type==WEEKLY ? "选择期数" : filtering && empty ? "重新搜索" : "刷新") + "     " +
-                menuHint + (current.type == HISTORY ? "" : "     设置在最右侧") :
-                (prefs.option("direct", 0) == 1 ? "确定直接播放" : "确定查看详情") +
-                "     长按确定更多     返回到顶栏     " + menuHint);
+        String caption = "";
+        if (!empty && current.error != null) caption = "已保留列表    ·    " + current.error;
+        else if (!empty && current.loading && current.slow) caption = "加载较慢，可继续浏览或按菜单键重试";
+        else if (current.local() && !current.query.isEmpty())
+            caption = "本机搜索  “" + current.query + "”    " + current.items.size() + " 条    回到顶栏按返回清除筛选";
+        else if (current.local()) caption = "仅保存在这台设备上    ·    菜单键管理" +
+                (current.type == HISTORY ? "    ·    长按菜单键搜索" : "    ·    搜索键筛选");
+        else if (current.type == SEARCH && !current.query.isEmpty())
+            caption = "搜索  “" + current.query + "”    ·    顶栏按确定修改关键词";
+        else if (current.type == WEEKLY) caption = (current.week == 0 ? "最新一期" : "第 " + current.week + " 期") +
+                "    ·    顶栏按确定选择期数";
+        else if (current.cached && !current.loading) caption = "上次加载的内容    ·    菜单键刷新";
+        else if (!empty && !featured) caption = "第 " + (grid.first() + 1) + " – " +
+                Math.min(current.items.size(), grid.first() + grid.capacity) + " 条    ·    长按确认 更多    ·    菜单键刷新";
+        hint.setText(caption);
+        hint.setVisibility(caption.isEmpty() ? View.GONE : View.VISIBLE);
     }
 
     private void moveGrid(int key) {
-        int now = current.selected, next = now;
-        int cols = grid.columns, total = current.items.size();
-        if (key == KeyEvent.KEYCODE_DPAD_LEFT) {
-            if (now % cols != 0) next--;
-        } else if (key == KeyEvent.KEYCODE_DPAD_RIGHT) {
-            if ((now + 1) % cols != 0 && now + 1 < total) next++;
-        } else if (key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_PAGE_UP) {
-            if (now < cols) top = true;
-            else next = Math.max(0, now - (key == KeyEvent.KEYCODE_PAGE_UP ? grid.capacity : cols));
+        int next;
+        if (key == KeyEvent.KEYCODE_DPAD_LEFT || key == KeyEvent.KEYCODE_DPAD_RIGHT) {
+            next = sections.horizontal(current, grid.columns, key == KeyEvent.KEYCODE_DPAD_LEFT ? -1 : 1);
         } else {
-            int row = (now / cols + 1) * cols;
-            if (row >= total && !current.end) {
-                load(current, current.fetched + 1);
-                return;
-            }
-            if (row < total)
-                next = Math.min(total - 1, now + (key == KeyEvent.KEYCODE_PAGE_DOWN ? grid.capacity : cols));
+            boolean up = key == KeyEvent.KEYCODE_DPAD_UP || key == KeyEvent.KEYCODE_PAGE_UP;
+            boolean page = key == KeyEvent.KEYCODE_PAGE_UP || key == KeyEvent.KEYCODE_PAGE_DOWN;
+            next = sections.vertical(current, grid.columns, (up ? -1 : 1) * (page ? grid.capacity : grid.columns));
         }
-        current.selected = next;
+        if (next == HomeSections.RAIL) { focusRail(); return; }
+        if (next == HomeSections.MORE) { load(current, current.fetched + 1); return; }
+        if (next == HomeSections.HEADER) top = true;
+        else current.selected = next;
         select();
     }
 
@@ -392,7 +441,7 @@ public final class HomeActivity extends Activity {
 
     private void refresh() {
         current.retryIfSlow();
-        if(current.type==OFFLINE) offlineList(()->{});
+        if(current.type==OFFLINE) offlineList(this::leavePanel);
         else if(current.type==LIVE) liveAreas(0);
         else if(current.type==PGC) pgc(0);
         else if (current.type == SETTINGS) settings(-1);
@@ -404,12 +453,13 @@ public final class HomeActivity extends Activity {
     }
 
     @Override public boolean onKeyDown(int key, KeyEvent event) {
+        if (Tv.systemBack(key)) return super.onKeyDown(key, event);
+        if (railFocus >= 0 && railKey(key, event.getRepeatCount() != 0)) return true;
         if (current.type == HISTORY && historyMenu.handle(event)) {
             pressed = null;
             backAt = 0;
             return true;
         }
-        if (Tv.systemBack(key)) return super.onKeyDown(key, event);
         boolean repeat = event.getRepeatCount() != 0;
         if (ok(key) && !top && !current.items.isEmpty()) {
             if (!repeat) {
@@ -425,11 +475,14 @@ public final class HomeActivity extends Activity {
             backAt = 0;
             if (top) {
                 if (!repeat && (key == KeyEvent.KEYCODE_DPAD_RIGHT || key == KeyEvent.KEYCODE_DPAD_LEFT)) {
-                    int next = navigation.neighbor(current.type,key == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1,
+                    int next = sections.neighbor(current.type,key == KeyEvent.KEYCODE_DPAD_RIGHT ? 1 : -1,
                             prefs.option("wrapTabs",0) == 1);
                     if (next != current.type) switchTab(next,false);
+                    else if (key == KeyEvent.KEYCODE_DPAD_LEFT) focusRail();
                 }
-                else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==OFFLINE && !repeat) offlineList(()->{});
+                else if (key == KeyEvent.KEYCODE_DPAD_UP && !repeat) focusRail();
+                else if (key == KeyEvent.KEYCODE_DPAD_DOWN && current.searchEmpty() && !repeat) search();
+                else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==OFFLINE && !repeat) offlineList(this::leavePanel);
                 else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==LIVE && !repeat) liveAreas(0);
                 else if(key==KeyEvent.KEYCODE_DPAD_DOWN && current.type==PGC && !repeat) pgc(0);
                 else if (key == KeyEvent.KEYCODE_DPAD_DOWN && current.type == SETTINGS && !repeat) settings(-1);
@@ -458,6 +511,7 @@ public final class HomeActivity extends Activity {
     }
 
     @Override public boolean onKeyUp(int key, KeyEvent event) {
+        if (railFocus >= 0 && (key == KeyEvent.KEYCODE_MENU || ok(key))) return true;
         if (current.type == HISTORY && historyMenu.handle(event)) return true;
         if (Tv.systemBack(key)) return super.onKeyUp(key, event);
         if (back(key)) return true;
@@ -501,6 +555,7 @@ public final class HomeActivity extends Activity {
 
     private void navigateBack() {
         browseAfterLoad = false;
+        if (railFocus >= 0) { closeRail(); return; }
         if (!top) {
             top = true;
             select();
@@ -520,8 +575,10 @@ public final class HomeActivity extends Activity {
 
     private void searchText(String initial) {
         SearchKeyboard.Input choose=text->searchTypes(text.trim(),0);
-        tv.show(new SearchKeyboard(this,tv,prefs,initial,workers,choose,
-                text->input(text,choose,false,()->searchText(text),"搜索"),false).directVideo(this::submit));
+        SearchKeyboard keyboard = new SearchKeyboard(this,tv,prefs,initial,workers,choose,
+                text->input(text,choose,false,()->searchText(text),"搜索"),false).directVideo(this::submit);
+        if (current.searchEmpty()) tv.onBack(keyboard, this::leavePanel);
+        tv.show(keyboard);
     }
 
     private void searchTypes(String query,int focus) {
@@ -1461,8 +1518,7 @@ public final class HomeActivity extends Activity {
         if(part.episodeId==0) actions.add("离线缓存");
         int appeal=item.aid>0?actions.size():-1;
         if(appeal>=0) actions.add("举报视频");
-        tv.menu(item.title, item.author + "   ·   " + item.bvid + "\n" + info.description,
-                actions.toArray(new String[0]), selected, pos -> {
+        Tv.Choice choose = pos -> {
             if (pos == 0) play(part);
             else if (pos > star) {
                 Runnable back = () -> detail(info, origin, pos);
@@ -1511,6 +1567,26 @@ public final class HomeActivity extends Activity {
                         index -> play(info.episodes.get(index)),
                         () -> detail(info, origin, pos));
             }
+        };
+        Runnable again = () -> detail(info, origin, selected);
+        VideoDetailDialog page = new VideoDetailDialog(this, tv, grid.covers, info, selected, choose);
+        if(info.mid>0) page.creator(followAction-1, followAction);
+        page.description(() -> tv.reader(item.title, info.description, null, null, again));
+        page.action(resume ? label : "▶  立即" + label, 0);
+        if(info.episodes.size()>1) page.action("选集  " + info.episodes.size(), star-1);
+        if(item.aid>0) page.action("评论" + VideoDetailDialog.count(info.replies), star+3);
+        if(part.episodeId>0) page.action("番剧三连", interact);
+        else if(item.aid>0) {
+            page.action("点赞" + VideoDetailDialog.count(info.likes) + " · 投币", interact);
+            page.action("收藏" + VideoDetailDialog.count(info.favorites), favAction);
+            page.action("稍后再看", laterAction);
+        } else page.action(actions.get(star),star);
+        page.more(() -> tv.menu(item.title, item.author + "   ·   " + item.bvid,
+                actions.toArray(new String[0]), selected, choose, again));
+        page.open(workers, part, star+1, star+2, this::submit, video -> {
+            if(detailParents.size()==4) detailParents.removeFirst();
+            detailParents.addLast(again);
+            openChild(video,false);
         }, this::parentDetail);
     }
 
@@ -1822,6 +1898,19 @@ public final class HomeActivity extends Activity {
         });
     }
 
+    private void directory(String title, String subtitle, String[] labels, int selected,
+                           Tv.Choice choose, Runnable back) {
+        new CollectionPage(this,tv,prefs,title,subtitle,labels,0,java.util.Collections.emptyList(),
+                selected,choose,back).open();
+    }
+
+    private List<VideoGrid.Tile> posters(List<Bangumi.Slot> slots) {
+        List<VideoGrid.Tile> tiles = new ArrayList<>();
+        for (Bangumi.Slot slot : slots)
+            tiles.add(new VideoGrid.Tile(slot.title,slot.subtitle,slot.image,slot.badge));
+        return tiles;
+    }
+
     private void liveAreas(int selected) {
         LiveLibrary library=LiveLibrary.load(getSharedPreferences("live",0));
         List<Integer> visible=library.visible();
@@ -1833,7 +1922,7 @@ public final class HomeActivity extends Activity {
         rows.add("收藏的直播间");
         rows.add("编辑我的分区");
         int focus=selected<0 ? rows.size()+selected : selected==0 ? 0 : visible.indexOf(selected-1);
-        tv.menu("直播","选择分区，播放中按菜单键切换画质和线路",rows.toArray(new String[0]),Math.max(0,focus),i->{
+        directory("直播分区","选择分区，播放中按菜单键切换画质和线路",rows.toArray(new String[0]),Math.max(0,focus),i->{
             if(i<visible.size()) {
                 int area=visible.get(i);
                 new LiveRoomPage(Live.AREAS[area],Live.IDS[area],0,()->liveAreas(area+1)).load(1);
@@ -1843,7 +1932,7 @@ public final class HomeActivity extends Activity {
             else if(i==visible.size()+2) liveSettings(0);
             else if(i==visible.size()+3) liveSaved(0);
             else editAreas(library,0);
-        });
+        }, this::leavePanel);
     }
 
     private void liveSettings(int focus) { liveSettings(focus,()->liveAreas(-3)); }
@@ -2062,12 +2151,17 @@ public final class HomeActivity extends Activity {
         }
         void show(int page,List<Live> list,int selected) {
             List<String> labels=new ArrayList<>();
-            for(Live r:list) labels.add(r.title);
+            List<VideoGrid.Tile> tiles = new ArrayList<>();
+            for(Live r:list) {
+                labels.add(r.title);
+                tiles.add(new VideoGrid.Tile(r.topic,r.host,r.cover,"直播中"));
+            }
             int prev=page>1?labels.size():-1;
             if(prev>=0) labels.add("上一页");
             labels.add("下一页");
             labels.add("刷新");
-            tv.menu(title,"第 "+page+" 页",labels.toArray(new String[0]),selected,i->{
+            new CollectionPage(HomeActivity.this,tv,prefs,title,"第 "+page+" 页    ·    菜单键刷新",
+                    labels.toArray(new String[0]),0,tiles,selected,i->{
                 if(i>=list.size()) {
                     load(page+(i==labels.size()-1?0:i==prev?-1:1),()->show(page,list,i));
                     return;
@@ -2075,12 +2169,12 @@ public final class HomeActivity extends Activity {
                 Live r=list.get(i);
                 resumeAfterPlayback=()->show(page,list,i);
                 startActivity(new Intent(HomeActivity.this,LiveActivity.class).putExtra("room",r.id).putExtra("title",r.title));
-            },back);
+            },back).open();
         }
     }
 
     private void pgc(int selected) {
-        tv.menu("番剧与影视","查看最近七天排期，或按类别筛选作品。",
+        directory("番剧与影视","查看最近七天排期，或按类别筛选作品。",
                 new String[]{"追番时间表    番剧","追番时间表    国创","影视索引","我的追番","我的追剧"},selected,i->{
                     if(i>=3) { seriesLibrary(i-2,0,1,()->pgc(i)); return; }
                     if(i==2) { cinemaTypes(0); return; }
@@ -2090,11 +2184,11 @@ public final class HomeActivity extends Activity {
                             for(int n=0;n<days.size();n++) if(days.get(n).today) today=n;
                             pgcDays(days,today,i);
                         },()->pgc(i));
-                });
+                },this::leavePanel);
     }
 
     private void cinemaTypes(int selected) {
-        tv.menu("影视索引","选择类别",CinemaIndex.TYPES,selected,i->{
+        directory("影视索引","选择类别",CinemaIndex.TYPES,selected,i->{
             CinemaIndex index=new CinemaIndex(i);
             cinemaLoad(index,1,()->cinemaTypes(i));
         },()->pgc(2));
@@ -2114,8 +2208,8 @@ public final class HomeActivity extends Activity {
         if(page>1) labels.add("上一页");
         labels.add("刷新");
         String subtitle=index.summary()+(results.titles.isEmpty()?"    暂无匹配作品":"");
-        tv.menu(CinemaIndex.TYPES[index.type]+" · 第 "+page+" 页",subtitle,
-                labels.toArray(new String[0]),selected,i->{
+        new CollectionPage(this,tv,prefs,CinemaIndex.TYPES[index.type]+" · 第 "+page+" 页",subtitle,
+                labels.toArray(new String[0]),1,posters(results.titles),selected,i->{
             Runnable again=()->cinemaResults(index,results,page,i);
             if(i==0) {
                 CinemaIndex draft=new CinemaIndex(index.type);
@@ -2130,7 +2224,7 @@ public final class HomeActivity extends Activity {
             } else if(i==labels.size()-1) cinemaLoad(index,page,again);
             else if(results.more && i==results.titles.size()+1) cinemaLoad(index,page+1,again);
             else cinemaLoad(index,page-1,again);
-        },()->cinemaTypes(index.type));
+        },()->cinemaTypes(index.type)).open();
     }
 
     private void cinemaFilters(CinemaIndex draft,List<CinemaIndex.Group> groups,int selected,Runnable cancel) {
@@ -2156,7 +2250,7 @@ public final class HomeActivity extends Activity {
     private void pgcDays(List<Bangumi.Day> days,int selected,int type) {
         String[] labels=new String[days.size()];
         for(int n=0;n<days.size();n++) labels[n]=days.get(n).name+"    "+days.get(n).slots.size()+" 部";
-        tv.menu(type==0?"番剧":"国创","追番时间表",labels,selected,i->{
+        directory(type==0?"番剧":"国创","追番时间表",labels,selected,i->{
             Bangumi.Day day=days.get(i);
             if(day.slots.isEmpty()) { tv.note("当天暂无更新"); pgcDays(days,i,type); }
             else pgcSlots(day.name,day.slots,0,()->pgcDays(days,i,type),0);
@@ -2166,9 +2260,10 @@ public final class HomeActivity extends Activity {
     private Runnable resumeAfterPlayback;
 
     private void pgcSlots(String title,List<Bangumi.Slot> slots,int selected,Runnable back,int depth) {
+        if (slots.isEmpty()) { tv.note("暂无作品"); back.run(); return; }
         String[] labels=new String[slots.size()];
         for(int n=0;n<slots.size();n++) labels[n]=slots.get(n).caption;
-        tv.menu(title,"选择作品查看剧集",labels,selected,i->{
+        new CollectionPage(this,tv,prefs,title,"选择作品查看剧集",labels,0,posters(slots),selected,i->{
             Runnable again=()->pgcSlots(title,slots,i,back,depth);
             Bangumi.Slot slot=slots.get(i);
             browse("剧集详情",c->java.util.Collections.singletonList(Bangumi.season(c,slot.season)),rows->{
@@ -2177,7 +2272,7 @@ public final class HomeActivity extends Activity {
                 for(int j=0;j<season.episodes.size();j++) if(season.episodes.get(j).episodeId==slot.episode) active=j;
                 pgcSeason(season,season.episodes.isEmpty()?0:active+1,again,depth);
             },again);
-        },back);
+        },back).open();
     }
 
     private int seriesRevision;
@@ -3389,7 +3484,7 @@ public final class HomeActivity extends Activity {
                 case 27: new AreaBrowser(back).pinned(0); break;
                 case 6: privacy(0, back); break;
             }
-        }).open();
+        },this::leavePanel).open();
     }
 
     private void proxyMenu(Runnable back) {
@@ -3572,6 +3667,8 @@ public final class HomeActivity extends Activity {
                     if (n == 0) { again.run(); return; }
                     grid.covers.reset();
                     grid.covers.trim();
+                    feature.discard();
+                    feature.trim();
                     Tv.MenuDialog progress = tv.menu("清理缓存","正在清理…",new String[]{"返回"},0,k -> again.run(),again);
                     inspectCache(progress,true,new String[]{"返回"});
                 },again);
@@ -3619,15 +3716,18 @@ public final class HomeActivity extends Activity {
         String[] rows = new String[navigation.order.size()+1];
         for (int i=0; i<navigation.order.size(); i++) {
             int id = navigation.order.get(i);
-            rows[i] = TITLES[id] + (navigation.start == id ? "    ·    启动页" :
+            int group = HomeSections.group(id);
+            String name = HomeSections.name(group);
+            if (group == HomeSections.HOME || group == HomeSections.MINE) name += "   /   " + TITLES[id];
+            rows[i] = name + (navigation.start == id ? "    ·    启动页" :
                     navigation.visible(id) ? "" : "    ·    已隐藏");
         }
         rows[rows.length-1] = "恢复默认排列";
-        tv.menu("首页栏目","选择栏目调整顺序、显示或启动页。搜索保留，设置固定在最右侧。",rows,selected,i -> {
+        tv.menu("首页栏目","调整侧栏顺序、组内页签或启动页。设置固定在底部。",rows,selected,i -> {
             if (i == rows.length-1) {
-                tv.menu("恢复默认排列？","恢复所有栏目并以热门为启动页。",new String[]{"取消","恢复"},0,j -> {
+                tv.menu("恢复默认排列？","恢复所有栏目并以推荐为启动页。",new String[]{"取消","恢复"},0,j -> {
                     if (j == 1) {
-                        navigation = new Navigation("",0,POPULAR);
+                        navigation = new Navigation(HomeSections.DEFAULT_ORDER,0,RECOMMEND);
                         applyNavigation(0,back);
                     } else arrange(i,back);
                 },() -> arrange(i,back));
@@ -3636,14 +3736,20 @@ public final class HomeActivity extends Activity {
             int id = navigation.order.get(i);
             List<String> choices = new ArrayList<>();
             choices.add("设为启动页");
-            if (i > 0) choices.add("向左移动");
-            if (i < navigation.order.size()-1) choices.add("向右移动");
+            int left = HomeSections.sectionEdge(navigation, id, -1);
+            int right = HomeSections.sectionEdge(navigation, id, 1);
+            if (i > left) choices.add("页签左移");
+            if (i < right) choices.add("页签右移");
+            if (left > 0) choices.add("侧栏整组上移");
+            if (right < navigation.order.size()-1) choices.add("侧栏整组下移");
             if (id != SEARCH) choices.add(navigation.visible(id) ? "隐藏栏目" : "显示栏目");
             tv.menu(TITLES[id],"",choices.toArray(new String[0]),0,j -> {
                 String action = choices.get(j);
                 if (j == 0) navigation.setStart(id);
-                else if (action.equals("向左移动")) navigation.move(id,-1);
-                else if (action.equals("向右移动")) navigation.move(id,1);
+                else if (action.equals("页签左移")) navigation.move(id,-1);
+                else if (action.equals("页签右移")) navigation.move(id,1);
+                else if (action.equals("侧栏整组上移")) HomeSections.moveSection(navigation,id,-1);
+                else if (action.equals("侧栏整组下移")) HomeSections.moveSection(navigation,id,1);
                 else navigation.toggle(id);
                 applyNavigation(navigation.order.indexOf(id),back);
             },() -> arrange(i,back));
@@ -3769,6 +3875,7 @@ public final class HomeActivity extends Activity {
 
     @Override protected void onResume() {
         super.onResume();
+        feature.resume();
         boolean redraw = grid.resume();
         if (current.local()) refresh();
         else if (redraw) bind();
@@ -3783,12 +3890,16 @@ public final class HomeActivity extends Activity {
         historyMenu.cancel();
         account.close();
         grid.pause(prefs.memory <= 32);
+        feature.pause(prefs.memory <= 32);
         super.onStop();
     }
 
     @Override public void onTrimMemory(int level) {
         super.onTrimMemory(level);
-        if (grid != null && level >= TRIM_MEMORY_RUNNING_LOW) grid.covers.trim();
+        if (grid != null && level >= TRIM_MEMORY_RUNNING_LOW) {
+            grid.covers.trim();
+            feature.trim();
+        }
     }
 
     @Override protected void onSaveInstanceState(Bundle out) {
@@ -3820,6 +3931,7 @@ public final class HomeActivity extends Activity {
         cancelDetail();
         for (Shelf shelf : shelves) shelf.stop();
         if (grid != null) grid.covers.close();
+        if (feature != null) feature.close();
         workers.shutdownNow();
         super.onDestroy();
     }

@@ -14,14 +14,14 @@ final class Appearance {
 
     Appearance(int mode, boolean night, int seed, int scale) {
         boolean light = mode == 1 || (mode == 3 && !night);
-        bg = light ? 0xfff7f6f5 : mode == 2 ? 0xff000000 : 0xff141312;
-        panel = light ? 0xffffffff : mode == 2 ? 0xff101010 : 0xff25211f;
-        surface = light ? 0xffeae7e5 : mode == 2 ? 0xff202020 : 0xff322d29;
-        text = light ? 0xff24201e : 0xfffff9f4;
-        muted = light ? 0xff56504c : 0xffc8bcb2;
-        accent = light ? mix(seed,0,56) : seed == SEEDS[BROWN] ? 0xffffcca2 : mix(seed,0xffffff,52);
+        bg = light ? 0xfff7f6f5 : mode == 2 ? 0xff000000 : 0xff0c0e15;
+        panel = light ? 0xffffffff : mode == 2 ? 0xff101010 : 0xff1b1c23;
+        surface = light ? 0xffeae7e5 : mode == 2 ? 0xff202020 : 0xff272830;
+        text = light ? 0xff24201e : 0xffffffff;
+        muted = light ? 0xff56504c : 0xffaab1bf;
+        accent = light ? mix(seed,0,56) : seed == SEEDS[BROWN] ? 0xffffad8e : mix(seed,0xffffff,52);
         onAccent = light ? 0xffffffff : 0xff160f0b;
-        selector = mix(panel,accent,light ? 26 : 34);
+        selector = mix(panel,accent,light ? 16 : 19);
         font = (90 + scale * 10)/100f;
     }
 

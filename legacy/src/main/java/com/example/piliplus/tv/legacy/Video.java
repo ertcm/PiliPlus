@@ -14,16 +14,18 @@ final class Video {
     private static final Pattern BV = Pattern.compile("BV[0-9A-Za-z]{10}");
     private static final Pattern EMPHASIS = Pattern.compile("(?i)</?em\\b[^>]*>");
     final String bvid, title, author, image, part;
-    final long aid, cid, published, seasonId, episodeId;
+    final long aid, cid, published, seasonId, episodeId, views;
     final int duration, page, position, watchUntil;
 
     Video(String bvid, long aid, long cid, String title, String author, String image,
           long published, int duration, int page, String part, int position) {
-        this(bvid, aid, cid, title, author, image, published, duration, page, part, position, 0,0,0);
+        this(bvid, aid, cid, title, author, image, published, duration, page, part, position, 0,0,0,-1);
     }
 
     private Video(String bvid, long aid, long cid, String title, String author, String image,
-                  long published, int duration, int page, String part, int position, int watchUntil,long seasonId,long episodeId) {
+                  long published, int duration, int page, String part, int position, int watchUntil,
+                  long seasonId, long episodeId, long views) {
+        this.views = views;
         this.seasonId=seasonId;
         this.episodeId=episodeId;
         this.watchUntil = position > 0 && watchUntil > position ? watchUntil : 0;
@@ -67,7 +69,27 @@ final class Video {
                 clean(owner == null ? j.optString("author") : owner.optString("name")),
                 image.length() <= 2048 ? image : "", j.optLong("pubdate", j.optLong("created")),
                 seconds(j.optString("duration",j.optString("length"))), j.optInt("page", 1),
-                clean(j.optString("part")), Math.max(0, j.optInt("position")), j.optInt("watchUntil"),j.optLong("seasonId"),j.optLong("episodeId"));
+                clean(j.optString("part")), Math.max(0, j.optInt("position")), j.optInt("watchUntil"),
+                j.optLong("seasonId"), j.optLong("episodeId"), readViews(j));
+    }
+
+    // Feed/ranking, space/search, favorites and local cache have different shapes.
+    // A missing or hidden count must stay distinct from a confirmed zero.
+    private static long readViews(JSONObject j) {
+        JSONObject stat = j.optJSONObject("stat");
+        long count = stat == null ? -1 : stat.optLong("view", stat.optLong("play", -1));
+        if (count < 0) count = j.optLong("play", j.optLong("view", -1));
+        JSONObject counters = j.optJSONObject("cnt_info");
+        if (count < 0 && counters != null) count = counters.optLong("play", -1);
+        return Math.max(-1L, count);
+    }
+
+    String viewCount() {
+        if (views < 0) return "";
+        if (views < 10000) return Long.toString(views);
+        long unit = views >= 100000000 ? 100000000 : 10000;
+        long tenth = views % unit * 10 / unit;
+        return views / unit + (tenth == 0 ? "" : "." + tenth) + (unit == 10000 ? "万" : "亿");
     }
 
     static int seconds(String value) {
@@ -102,7 +124,7 @@ final class Video {
             if (p == null || p.optLong("cid") <= 0) continue;
             result.add(new Video(bvid, aid, p.optLong("cid"), title, author, image, published,
                     seconds(p.optString("duration")), Math.max(1, p.optInt("page", i + 1)),
-                    pages.length() > 1 ? clean(p.optString("part")) : "", 0));
+                    pages.length() > 1 ? clean(p.optString("part")) : "", 0, 0, seasonId, episodeId, views));
         }
         if (result.isEmpty() && cid > 0) result.add(this);
         return result;
@@ -114,7 +136,8 @@ final class Video {
     Video progress(int ms) { return progress(ms, 0); }
 
     Video progress(int ms, int through) {
-        return new Video(bvid, aid, cid, title, author, image, published, duration, page, part, ms, through,seasonId,episodeId);
+        return new Video(bvid, aid, cid, title, author, image, published, duration, page, part,
+                ms, through, seasonId, episodeId, views);
     }
 
     Video resumeFrom(Video previous) {
@@ -124,10 +147,12 @@ final class Video {
 
     JSONObject json() {
         try {
-            return new JSONObject().put("bvid", bvid).put("aid", aid).put("cid", cid)
+            JSONObject result = new JSONObject().put("bvid", bvid).put("aid", aid).put("cid", cid)
                     .put("title", title).put("author", author).put("pic", image)
                     .put("pubdate", published).put("duration", duration).put("page", page)
                     .put("seasonId",seasonId).put("episodeId",episodeId).put("part", part).put("position", position).put("watchUntil", watchUntil);
+            if (views >= 0) result.put("play", views);
+            return result;
         } catch (JSONException impossible) {
             throw new IllegalStateException(impossible);
         }

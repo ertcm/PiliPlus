@@ -71,8 +71,8 @@ final class Preferences {
     }
 
     Navigation navigation() {
-        return new Navigation(db.getString("tabOrder",""),db.getInt("tabMask",0),
-                db.getInt("tabStart",Shelf.POPULAR));
+        return new Navigation(db.getString("tabOrder",HomeSections.DEFAULT_ORDER),db.getInt("tabMask",0),
+                db.getInt("tabStart",Shelf.RECOMMEND));
     }
 
     void saveNavigation(Navigation nav) {

@@ -19,11 +19,16 @@ final class Covers {
     private final boolean disk;
 
     Covers(Context host, Preferences prefs) {
+        this(host, prefs, false);
+    }
+
+    Covers(Context host, Preferences prefs, boolean featured) {
         app = host.getApplicationContext();
         disk = prefs.option("diskCache",2) == 2;
-        int workers = prefs.light() ? 1 : 2;
-        width = prefs.light() ? 240 : 384;
-        int kb = Math.max(512, Math.min(prefs.light() ? 2048 : 5120, prefs.memory * 64));
+        int workers = featured || prefs.light() ? 1 : 2;
+        width = (prefs.light() ? 240 : 384) * (featured ? 2 : 1);
+        int kb = featured ? (prefs.light() ? 512 : 1536)
+                : Math.max(512, Math.min(prefs.light() ? 2048 : 5120, prefs.memory * 64));
         queue = pool(workers);
         // Slow or unreachable CDNs must not queue local previews behind a
         // network timeout on a single-core device.

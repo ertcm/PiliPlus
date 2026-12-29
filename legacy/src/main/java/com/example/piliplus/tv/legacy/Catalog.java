@@ -245,6 +245,10 @@ final class Catalog {
         final List<Video> pages, episodes;
         final String description;
         int coinLimit;
+        long views=-1,danmaku=-1,replies=-1,likes=-1,favorites=-1;
+        String face="";
+        List<Video> relatedPreview;
+        List<String> tagPreview;
         long albumId;
         String albumTitle;
         Detail(Video v, List<Video> pages, List<Video> episodes, String description, long mid) {
@@ -270,6 +274,18 @@ final class Catalog {
         detail.albumId=Subscriptions.seasonId(entry);
         detail.albumTitle=album==null?current.title:Video.clean(album.optString("title",current.title));
         detail.coinLimit=entry.optInt("copyright")==1?2:1;
+        JSONObject stats=entry.optJSONObject("stat");
+        if(stats!=null) {
+            detail.views=stats.optLong("view",-1);
+            detail.danmaku=stats.optLong("danmaku",-1);
+            detail.replies=stats.optLong("reply",-1);
+            detail.likes=stats.optLong("like",-1);
+            detail.favorites=stats.optLong("favorite",-1);
+        }
+        if(owner!=null) {
+            String face=owner.optString("face");
+            if(!face.isEmpty() && face.length()<=2048) detail.face=face.startsWith("//")?"https:"+face:face;
+        }
         return detail;
     }
 

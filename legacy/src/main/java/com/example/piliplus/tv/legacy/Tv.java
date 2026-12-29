@@ -81,6 +81,12 @@ final class Tv {
 
     void show(Dialog dialog,Runnable cleanup) {
         if (closed || host.isFinishing()) return;
+        // A child menu leaves settings visible underneath. Its return callback
+        // builds a new panel with up-to-date labels and theme.
+        if (dialog instanceof SettingsPanel) {
+            for (Dialog previous : windows.toArray(new Dialog[0]))
+                if (previous instanceof SettingsPanel && previous.isShowing()) previous.dismiss();
+        }
         windows.add(dialog);
         dialog.setOnDismissListener(d -> { windows.remove(dialog); if(cleanup!=null) cleanup.run(); });
         dialog.show();
@@ -179,7 +185,7 @@ final class Tv {
 
     // Only a genuine cancellation goes back a level. Dismissing a menu to
     // apply a selection, start video, or destroy the host must not reopen it.
-    private void onBack(Dialog dialog, Runnable back) {
+    void onBack(Dialog dialog, Runnable back) {
         if (back != null) dialog.setOnCancelListener(d -> {
             if (!closed && !host.isFinishing()) back.run();
         });
@@ -198,6 +204,7 @@ final class Tv {
     static final class MenuDialog extends Dialog {
         final ListView list;
         private final TextView description;
+        private TextView footer;
         private android.widget.ProgressBar meter;
         private String[] rows;
         private Choice choice;
@@ -240,6 +247,32 @@ final class Tv {
 
         void richDescription(CharSequence text) { description.setText(text); }
 
+        private void hint(int index) {
+            if (footer == null) return;
+            String prefix = rows.length > 7
+                    ? (Math.max(0, index) + 1) + " / " + rows.length + "    ↑↓ 选择    ←→ 翻页"
+                    : "↑↓ 选择";
+            footer.setText(prefix + "    确认 应用    返回 关闭");
+        }
+
+        // Leave the discussion list's right-key preview and long press handling alone.
+        private boolean page(int key, KeyEvent event) {
+            if (footer == null) return false;
+            boolean left = key == KeyEvent.KEYCODE_DPAD_LEFT;
+            boolean previous = left || key == KeyEvent.KEYCODE_PAGE_UP;
+            if (!previous && key != KeyEvent.KEYCODE_DPAD_RIGHT && key != KeyEvent.KEYCODE_PAGE_DOWN)
+                return false;
+            if (rows.length <= 7) {
+                if (left && event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled()) cancel();
+            } else if (event.getAction() == KeyEvent.ACTION_DOWN) {
+                int count = Math.max(1, list.getLastVisiblePosition() - list.getFirstVisiblePosition());
+                int next = Math.max(0, Math.min(rows.length - 1,
+                        list.getSelectedItemPosition() + (previous ? -count : count)));
+                list.setSelectionFromTop(next, Math.max(0, (list.getHeight() - tv.px(68)) / 2));
+            }
+            return true;
+        }
+
         private void describe(String subtitle) {
             boolean visible = subtitle != null && !subtitle.isEmpty();
             description.setVisibility(visible ? View.VISIBLE : View.GONE);
@@ -273,13 +306,14 @@ final class Tv {
             describe(subtitle);
             if (java.util.Arrays.equals(rows, options)) return;
             int old = list.getSelectedItemPosition();
-            int next = stayOpen ? old : menuSelection(rows, old, options);
+            int next = stayOpen ? Math.min(old, options.length - 1) : menuSelection(rows, old, options);
             View selected = list.getSelectedView();
             int y = selected == null ? 0 : Math.max(0, selected.getTop() - list.getPaddingTop());
             int visible = Math.min(6, rows.length);
             rows = options;
-            list.setVerticalScrollBarEnabled(rows.length > 6);
-            if (visible != Math.min(6, rows.length)) {
+            hint(next);
+            list.setVerticalScrollBarEnabled(footer == null && rows.length > 6);
+            if (footer == null && visible != Math.min(6, rows.length)) {
                 ViewGroup.LayoutParams params = list.getLayoutParams();
                 params.height = tv.px(18 + Math.min(6, rows.length) * 56);
                 list.setLayoutParams(params);
@@ -298,16 +332,42 @@ final class Tv {
         return menu(title,subtitle,options,initial,choice,back,null,null);
     }
 
+    @SuppressWarnings("deprecation")
+    private TextView drawerRow() {
+        TextView row = label("", 19, theme.text, false);
+        int[][] states = {{android.R.attr.state_selected}, {android.R.attr.state_pressed}, {}};
+        int[] colors = {theme.onAccent, theme.onAccent, theme.text};
+        row.setTextColor(new android.content.res.ColorStateList(states, colors));
+        android.graphics.drawable.StateListDrawable tiles = new android.graphics.drawable.StateListDrawable();
+        tiles.addState(states[0], shape(theme.accent, 13));
+        tiles.addState(states[1], shape(theme.accent, 13));
+        tiles.addState(states[2], shape(theme.surface, 13));
+        row.setBackgroundDrawable(tiles);
+        row.setMinHeight(px(60));
+        row.setMaxLines(2);
+        row.setPadding(px(17), px(5), px(17), px(5));
+        return row;
+    }
+
     MenuDialog menu(String title, String subtitle, String[] options, int initial, Choice choice, Runnable back,
                     ReplyPage page,ReplyPage.Post root) {
         boolean discussion=page!=null;
+        // A confirmation or a progress report needs room for longer explanatory text.
+        boolean drawer = !discussion && options.length > 1 &&
+                !(options.length == 2 && ("取消".equals(options[0]) || (title != null && title.endsWith("？"))));
+        boolean wide = (title != null && title.length() > 24) || (subtitle != null && subtitle.length() > 42);
+        for (String option : options) if (option != null && option.length() > 28) { wide = true; break; }
         ReplyMedia media=discussion?new ReplyMedia():null;
         MenuDialog dialog = new MenuDialog(this, options, choice);
         dialog.requestWindowFeature(Window.FEATURE_NO_TITLE);
         Window window = dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setWindowAnimations(0);
-        if (player) {
+        if (drawer) {
+            window.setGravity(Gravity.RIGHT | Gravity.CENTER_VERTICAL);
+            if (player) window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
+            else window.setDimAmount(.54f);
+        } else if (player) {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
             android.view.WindowManager.LayoutParams params = window.getAttributes();
@@ -315,28 +375,38 @@ final class Tv {
             window.setAttributes(params);
         }
         LinearLayout panel = line(true);
-        panel.setPadding(px(24), px(18), px(24), px(18));
-        paint(panel, theme.panel, 20);
-        if (player) ((GradientDrawable) panel.getBackground()).setStroke(px(2), theme.accent);
-        TextView header = label(title, 30, theme.text, true);
+        if (drawer) {
+            panel.setPadding(px(32), px(36), px(32), px(24));
+            panel.setBackgroundColor(theme.panel);
+            dialog.description.setMaxLines(4);
+            dialog.description.setTextSize(TypedValue.COMPLEX_UNIT_PX, px(17 * theme.font));
+        } else {
+            panel.setPadding(px(24), px(18), px(24), px(18));
+            paint(panel, theme.panel, 20);
+            if (player) ((GradientDrawable) panel.getBackground()).setStroke(px(2), theme.accent);
+        }
+        TextView header = label(title, drawer ? 28 : 30, theme.text, true);
         header.setMaxLines(2);
         panel.addView(header, FILL, WRAP);
         dialog.describe(subtitle);
         panel.addView(dialog.description, FILL, WRAP);
         final ListView list = dialog.list;
         list.setCacheColorHint(Color.TRANSPARENT);
-        list.setDivider(null);
-        list.setVerticalScrollBarEnabled(options.length > 6);
+        list.setDivider(drawer ? new ColorDrawable(Color.TRANSPARENT) : null);
+        if (drawer) list.setDividerHeight(px(7));
+        list.setVerticalScrollBarEnabled(!drawer && options.length > 6);
         list.setScrollbarFadingEnabled(false);
-        list.setSelector(shape(theme.selector, 11));
-        list.setPadding(0, px(14), 0, px(4));
+        list.setSelector(drawer ? new ColorDrawable(Color.TRANSPARENT) : shape(theme.selector, 11));
+        list.setPadding(0, px(drawer ? 21 : 14), 0, px(4));
         list.setAdapter(new BaseAdapter() {
             public int getCount() { return dialog.rows.length; }
             public Object getItem(int i) { return dialog.rows[i]; }
             public long getItemId(int i) { return i; }
             public View getView(int i, View view, ViewGroup parent) {
-                TextView text = view == null ? label("", 24, theme.text, false) : (TextView) view;
+                TextView text = view != null ? (TextView) view :
+                        drawer ? drawerRow() : label("", 24, theme.text, false);
                 text.setText(dialog.rows[i]);
+                if(drawer) return text;
                 if(discussion) {
                     media.bind(text,page.postAt(root,i));
                     text.setMinHeight(px(84));
@@ -352,11 +422,26 @@ final class Tv {
             if (!dialog.stayOpen) dialog.dismiss();
             dialog.choice.pick(position);
         });
-        panel.addView(list, FILL, px(18 + Math.min(discussion?4:6, options.length) * (discussion?84:56)));
+        if (drawer) {
+            panel.addView(list, flex(true));
+            dialog.footer = label("", 15, theme.muted, false);
+            dialog.footer.setGravity(Gravity.CENTER);
+            panel.addView(dialog.footer, FILL, px(36));
+            dialog.hint(initial);
+            list.setOnItemSelectedListener(new android.widget.AdapterView.OnItemSelectedListener() {
+                public void onItemSelected(android.widget.AdapterView<?> parent, View view, int pos, long id) {
+                    dialog.hint(pos);
+                }
+                public void onNothingSelected(android.widget.AdapterView<?> parent) {}
+            });
+        } else {
+            panel.addView(list, FILL, px(18 + Math.min(discussion?4:6, options.length) * (discussion?84:56)));
+        }
         dialog.setContentView(panel);
         onBack(dialog, back);
         dialog.setOnKeyListener((d, key, event) -> {
             if (dialog.menuKey != null && dialog.menuKey.handle(event)) return true;
+            if (dialog.page(key, event)) return true;
             // Some TV remotes deliver FLAG_LONG_PRESS before ListView's own timer.
             if(event.getAction()==KeyEvent.ACTION_DOWN && event.isLongPress() &&
                     (key==KeyEvent.KEYCODE_DPAD_CENTER || key==KeyEvent.KEYCODE_ENTER ||
@@ -376,7 +461,8 @@ final class Tv {
         });
         show(dialog,discussion?media::close:null);
         if(root!=null) media.bind(dialog.description,root);
-        window.setLayout(px(player ? 654 : 766), WRAP);
+        int drawerWidth = wide ? 734 : Math.round(490 * Math.max(1f, theme.font));
+        window.setLayout(px(drawer ? drawerWidth : player ? 654 : 766), drawer ? FILL : WRAP);
         dialog.focusAt(Math.max(0, Math.min(initial, options.length - 1)));
         return dialog;
     }

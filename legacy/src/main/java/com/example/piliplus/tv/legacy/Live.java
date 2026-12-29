@@ -11,8 +11,15 @@ final class Live {
     static final int[] QUALITY={80,150,250,400,10000};
     static final String[] LABELS={"流畅","高清","超清","蓝光","原画"};
     final long id;
-    final String title;
-    Live(long id,String title) { this.id=id; this.title=title; }
+    final String title, cover, host, topic;
+    Live(long id,String title) { this(id,title,"","",""); }
+    private Live(long id,String title,String cover,String host,String topic) {
+        this.id=id;
+        this.title=title;
+        this.cover=cover;
+        this.host=host;
+        this.topic=topic;
+    }
 
     static JSONObject api(Catalog c,String path,Map<String,String> params) throws Exception {
         String url="https://api.live.bilibili.com/xlive/"+path+"?"+c.signedQuery(params);
@@ -41,7 +48,11 @@ final class Live {
             if(r==null) continue;
             long id=r.optLong("roomid",r.optLong("room_id"));
             if(id<=0 || !seen.add(id)) continue;
-            result.add(new Live(id,Video.clean(r.optString("uname"))+"    "+Video.clean(r.optString("title"))));
+            String host=Video.clean(r.optString("uname"));
+            String topic=Video.clean(r.optString("title"));
+            String art=r.optString("cover");
+            if(art.isEmpty()) art=r.optString("user_cover",r.optString("keyframe"));
+            result.add(new Live(id,host+"    "+topic,art,host,topic));
         }
         return result;
     }

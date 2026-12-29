@@ -106,6 +106,7 @@ final class CinemaIndex {
                 if(season<=0 || !seen.add(season)) continue;
                 String badge=row.optString("badge","");
                 titles.add(new Bangumi.Slot(new JSONObject().put("season_id",season)
+                        .put("cover",row.optString("cover"))
                         .put("title",row.optString("title")).put("pub_index",row.optString("index_show"))
                         .put("pub_time",badge.isEmpty()?"":"["+badge+"]")));
             }
