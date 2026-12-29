@@ -38,6 +38,30 @@ public class InboxTest {
         assertEquals(0,new Inbox(login(),777,87,data).next);
     }
 
+    @Test public void remoteFocusSurvivesReorderOrRemoval() {
+        Inbox.Item a=new Inbox.Item(777,"","");
+        Inbox.Item b=new Inbox.Item(888,"","");
+        Inbox.Focus focus=Inbox.Focus.row(b,1);
+        assertEquals(0,focus.position(Arrays.asList(b,a),true));
+        assertEquals(0,focus.position(Collections.singletonList(a),true));
+        assertEquals(0,focus.position(Collections.emptyList(),false));
+        assertEquals(2,Inbox.Focus.MORE.position(Arrays.asList(a,b),true));
+        assertEquals(1,Inbox.Focus.MORE.position(Arrays.asList(a,b),false));
+        assertEquals(0,Inbox.Focus.MORE.position(Collections.emptyList(),false));
+        assertEquals(3,Inbox.Focus.REFRESH.position(Arrays.asList(a,b),true));
+        assertEquals(2,Inbox.Focus.REFRESH.position(Arrays.asList(a,b),false));
+    }
+
+    @Test public void remoteFocusDistinguishesMessagesFromSamePerson() throws Exception {
+        JSONArray messages=new JSONArray();
+        for(long pos:new long[]{20,19,18}) messages.put(new JSONObject().put("sender_uid",777)
+                .put("receiver_id",12345).put("msg_seqno",pos).put("msg_type",1));
+        JSONObject data=new JSONObject().put("messages",messages);
+        Inbox page=new Inbox(login(),777,0,data);
+        Inbox.Focus focus=Inbox.Focus.row(page.items.get(2),2);
+        assertEquals(1,focus.position(new Inbox(login(),777,20,data).items,false));
+    }
+
     @org.junit.Test public void requests() throws Exception {
         Account.Login owner=login();
         assertThrows(IOException.class,()->Inbox.base(owner,"https://test.invalid"));

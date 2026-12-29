@@ -12,11 +12,28 @@ import java.util.*;
 final class ReplyMedia {
     private static final ExecutorService pool=Executors.newFixedThreadPool(2);
     private final Transport net=new Transport();
-    private final Map<String,Bitmap> cache=new HashMap<>();
+    // A page can contain more than 48 distinct icons. Bound the retained bitmaps,
+    // not the number of different URLs the user can ever scroll through.
+    static final class Icons<T> extends LinkedHashMap<String,T> {
+        Icons() { super(48,.75f,true); }
+        @Override protected boolean removeEldestEntry(Map.Entry<String,T> eldest) { return size()>48; }
+    }
+    private final Icons<Bitmap> cache=new Icons<>();
+    private final android.os.Handler ui=new android.os.Handler(android.os.Looper.getMainLooper());
     private final Set<String> started=new HashSet<>();
     private final Map<TextView,ReplyPage.Post> bound=new WeakHashMap<>();
+    private final Map<android.widget.ImageView,String> thumbnails=new WeakHashMap<>();
+    interface Ready { void loaded(Bitmap bitmap); }
+    private final Map<String,List<Ready>> pending=new HashMap<>();
 
-    void close() { net.cancel(); bound.clear(); cache.clear(); }
+    void close() {
+        net.cancel();
+        bound.clear();
+        thumbnails.clear();
+        pending.clear();
+        started.clear();
+        cache.clear();
+    }
 
     static int sample(int w,int h,int edge) {
         int scale=1;
@@ -45,42 +62,55 @@ final class ReplyMedia {
         return null;
     }
 
-    void icon(android.widget.ImageView view,String src) {
-        view.setTag(src);
-        view.setImageBitmap(cache.get(src));
-        if(cache.containsKey(src)) return;
+    private void loadIcon(String src) {
+        if(net.closed() || cache.containsKey(src) || !started.add(src)) return;
         pool.execute(()->{
             if(net.closed()) return;
-            Bitmap bitmap=load(net,src,true);
-            if(bitmap!=null && !net.closed()) view.post(()->{
+            Bitmap icon=load(net,src,true);
+            if(net.closed()) return;
+            ui.post(()->{
                 if(net.closed()) return;
-                cache.put(src,bitmap);
-                if(src.equals(view.getTag())) view.setImageBitmap(bitmap);
+                started.remove(src);
+                // Remember failures in this dialog too, so scrolling does not
+                // continuously retry an unavailable resource.
+                cache.put(src,icon);
+                List<Ready> callbacks=pending.remove(src);
+                if(callbacks!=null) for(Ready callback:callbacks) callback.loaded(icon);
+                if(icon==null) return;
+                for(android.widget.ImageView v:new ArrayList<>(thumbnails.keySet()))
+                    if(v!=null && src.equals(thumbnails.get(v))) v.setImageBitmap(icon);
+                for(TextView v:new ArrayList<>(bound.keySet())) {
+                    ReplyPage.Post p=bound.get(v);
+                    if(p!=null && p.emoji.containsValue(src)) render(v,p);
+                }
             });
         });
     }
 
-    Bitmap cached(String src) { return cache.get(src); }
+    void icon(android.widget.ImageView view,String src) {
+        thumbnails.put(view,src);
+        view.setImageBitmap(cache.get(src));
+        if(cache.containsKey(src) || started.contains(src)) return;
+        // Let fast page changes settle before queueing up to 24 downloads.
+        // An explicitly inserted token uses whenReady() without this delay.
+        ui.postDelayed(()->{
+            if(view.getWindowToken()!=null && src.equals(thumbnails.get(view))) loadIcon(src);
+        },100);
+    }
+
+    void whenReady(String src,Ready callback) {
+        if(cache.containsKey(src)) { callback.loaded(cache.get(src)); return; }
+        List<Ready> list=pending.get(src);
+        if(list==null) pending.put(src,list=new ArrayList<>());
+        list.add(callback);
+        loadIcon(src);
+    }
 
     void bind(TextView view,ReplyPage.Post post) {
         bound.remove(view);
         if(post==null || post.emoji.isEmpty()) return;
         bound.put(view,post);
-        for(String src:post.emoji.values()) {
-            if(started.size()>=48 || !started.add(src)) continue;
-            pool.execute(()->{
-                if(net.closed()) return;
-                Bitmap icon=load(net,src,true);
-                if(icon!=null && !net.closed()) view.post(()->{
-                    if(net.closed()) return;
-                    cache.put(src,icon);
-                    for(TextView v:new ArrayList<>(bound.keySet())) {
-                        ReplyPage.Post p=bound.get(v);
-                        if(p!=null && p.emoji.containsValue(src)) render(v,p);
-                    }
-                });
-            });
-        }
+        for(String src:post.emoji.values()) loadIcon(src);
         render(view,post);
     }
 
@@ -113,7 +143,7 @@ final class ReplyMedia {
         float x,y;
 
         void confirm() {
-            if(image.getDrawable()==null) { show(at); return; }
+            if(image.getDrawable()==null) { if(active==null) show(at); return; }
             zoom=!zoom;
             x=0;
             y=Float.MAX_VALUE;
@@ -123,7 +153,12 @@ final class ReplyMedia {
         }
 
         void caption() {
-            hint.setText((at+1)+" / "+urls.size()+(zoom?"    方向键移动    确定还原":"    左右切图    确定放大    返回上一页"));
+            status(zoom?R.string.photo_zoomed:urls.size()>1?R.string.photo_multiple:R.string.photo_single);
+        }
+
+        private void status(int message) {
+            hint.setText(hint.getResources().getString(R.string.photo_status,at+1,urls.size(),
+                    hint.getResources().getString(message)));
         }
 
         static float clamp(float value,float extent) {
@@ -148,22 +183,23 @@ final class ReplyMedia {
         Gallery(android.widget.ImageView image,TextView hint,List<String> urls) {
             this.image=image; this.hint=hint; this.urls=urls;
         }
-        void close() { if(active!=null) active.cancel(); image.setImageDrawable(null); }
+        void close() { if(active!=null) active.cancel(); active=null; image.setImageDrawable(null); }
         void show(int index) {
             close();
+            if(urls.isEmpty()) { hint.setText("暂无可查看的图片"); return; }
             zoom=false;
             image.setScaleType(android.widget.ImageView.ScaleType.FIT_CENTER);
             at=(index+urls.size())%urls.size();
-            String title=(at+1)+" / "+urls.size()+"    ";
-            hint.setText(title+"正在加载…");
+            status(R.string.photo_loading);
             Transport task=active=new Transport();
             String src=urls.get(at);
             pool.execute(()->{
                 Bitmap b=load(task,src,false);
                 if(!task.closed()) hint.post(()->{
                     if(task.closed() || task!=active) return;
+                    active=null;
                     image.setImageBitmap(b);
-                    if(b==null) hint.setText(title+"加载失败，确定重试"); else caption();
+                    if(b==null) status(R.string.photo_error); else caption();
                 });
             });
         }

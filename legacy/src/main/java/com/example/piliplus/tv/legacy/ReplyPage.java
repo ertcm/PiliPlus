@@ -11,6 +11,14 @@ import org.json.JSONArray;
 import org.json.JSONObject;
 
 final class ReplyPage {
+    enum Open { THREAD, REPLY, FULL, PHOTO }
+
+    Post postAt(Post root,int index) {
+        if(root!=null && index==0) return root;
+        if(root!=null) index--;
+        return index>=0 && index<posts.size()?posts.get(index):null;
+    }
+
     static final class Post {
         final long id,uid;
         final boolean liked;
@@ -60,7 +68,12 @@ final class ReplyPage {
             count=Math.max(0,row.optInt("rcount",row.optInt("count")));
             likes=Math.max(0,row.optInt("like"));
             long time=row.optLong("ctime");
-            date=time<=0?"":new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(time*1000));
+            date=time<=0 || time>253402300799L?"":new SimpleDateFormat("yyyy-MM-dd HH:mm",Locale.US).format(new Date(time*1000));
+        }
+        Open open(Post root,boolean preview) {
+            if(preview) return images.isEmpty()?Open.FULL:Open.PHOTO;
+            if(this==root) return Open.FULL;
+            return root==null && count>0?Open.THREAD:Open.REPLY;
         }
         String label() {
             return author+"  ·  "+likes+" 赞"+(count>0?"  ·  "+count+" 回复":"")+"\n"+(images.isEmpty()?"":"[图片×"+images.size()+"] ")+Video.clean(text);

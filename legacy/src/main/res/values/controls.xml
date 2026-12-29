@@ -1,0 +1,13 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="emote_page">"%1$s    %2$d / %3$d    确定插入    翻页键切页    返回换表情包"</string>
+    <string name="emote_pack">"%1$s    确定插入    返回换表情包"</string>
+    <string name="photo_status">"%1$d / %2$d    %3$s"</string>
+    <string name="photo_loading">正在加载…</string>
+    <string name="photo_error">加载失败，确定重试</string>
+    <string name="photo_zoomed">方向键移动    确定还原</string>
+    <string name="photo_single">确定放大    返回上一页</string>
+    <string name="photo_multiple">左右切图    确定放大    返回上一页</string>
+    <string name="playback_title">"%1$s    ·    %2$s"</string>
+    <string name="playback_clock">%1$s / %2$s</string>
+</resources>

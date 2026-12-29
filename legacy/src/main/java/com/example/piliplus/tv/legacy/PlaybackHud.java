@@ -127,10 +127,12 @@ final class PlaybackHud extends FrameLayout {
         }
         if (bar.track != video) {
             bar.track = video;
-            title.setText(video.label() + (video.author.length() > 0 ? "    ·    " + video.author : ""));
+            title.setText(video.author.isEmpty()?video.label():
+                    getResources().getString(R.string.playback_title,video.label(),video.author));
         }
         if (bar.duration == 0 || bar.duration / 1000 != total / 1000 || bar.position / 1000 != position / 1000) {
-            clock.setText(Video.time(position / 1000) + " / " + Video.time(total / 1000));
+            clock.setText(getResources().getString(R.string.playback_clock,
+                    Video.time(position/1000),Video.time(total/1000)));
         }
         String values = (quality >= 64 ? "720P" : quality == 32 ? "480P" : "360P") +
                 (retry!=null ? "    "+retry : seeking ? "    松开跳转" : playing ? "    确定暂停" : "    确定播放") +

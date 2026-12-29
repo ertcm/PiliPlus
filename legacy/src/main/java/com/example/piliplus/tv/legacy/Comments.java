@@ -21,7 +21,7 @@ final class Comments extends View {
     private static final int STAY = 3900;
     private final Paint text = new Paint(Paint.ANTI_ALIAS_FLAG);
     private final Paint edge = new Paint(Paint.ANTI_ALIAS_FLAG);
-    private Row[] lanes = new Row[0];
+    private Row[] lanes = new Row[0], following=new Row[0];
     private final Tv tv;
     private final boolean light;
     private int active;
@@ -33,14 +33,12 @@ final class Comments extends View {
         if (running) invalidate();
     };
     private List<Row> all = Collections.emptyList();
-    private int next, media;
-    private long clock;
-    private int rate=100;
+    private int next;
+    private long liveStart=-1;
+    private final CommentClock clock=new CommentClock();
 
     void rate(int value,int position) {
-        rate=value;
-        media=position;
-        clock=SystemClock.uptimeMillis();
+        clock.rate(value,position,SystemClock.uptimeMillis());
     }
 
     static final class Row {
@@ -85,28 +83,72 @@ final class Comments extends View {
         Paint.FontMetrics metrics = text.getFontMetrics();
         step = Math.max(metrics.descent - metrics.ascent + edge.getStrokeWidth(),
                 text.getTextSize() * style.linePercent / 100f);
-        Row[] previous = lanes;
+        Row[] previous=lanes, tails=following;
         lanes = new Row[style.slots(getHeight(), step)];
+        following=new Row[lanes.length];
         baseline = style.offset(getHeight(), step, lanes.length) +
                 (step - metrics.ascent - metrics.descent) * .5f;
         active = 0;
         // Keep the current rolling rows at their elapsed time when a menu
         // changes appearance. A new speed starts with the next admission.
+        // Preserve gaps between active rows when only opacity or speed changes.
+        // Pin bottom comments relative to the bottom of the new range.
+        for(int i=0;i<previous.length;i++) {
+            Row row=previous[i];
+            if(row==null || !style.visible(row.mode) || active>=style.maxRows) continue;
+            int index=row.mode==4?lanes.length-previous.length+i:i;
+            if(index<0 || index>=lanes.length || lanes[index]!=null) continue;
+            row.width=text.measureText(row.body);
+            lanes[index]=row;
+            previous[i]=null;
+            if(tails[i]!=null && style.visible(tails[i].mode)) {
+                tails[i].width=text.measureText(tails[i].body);
+                if(canFollow(row,tails[i],getWidth(),tv.px(18))) {
+                    following[index]=tails[i];
+                    tails[i]=null;
+                }
+            }
+            active++;
+        }
         for (Row r : previous) if (r != null) admit(r, false);
+        for (Row r : tails) if (r != null) admit(r, false);
         invalidate();
     }
 
     private void admit(Row row, boolean fresh) {
-        if (active >= style.maxRows || active >= lanes.length || !style.visible(row.mode)) return;
-        for (int j = 0; j < lanes.length; j++) {
+        if(!style.visible(row.mode)) return;
+        if(fresh) row.travel=row.fixed()?STAY:style.travel;
+        if(active<Math.min(style.maxRows,lanes.length)) for (int j = 0; j < lanes.length; j++) {
             int index = row.mode == 4 ? lanes.length - 1 - j : j;
             if (lanes[index] != null) continue;
             row.width = text.measureText(row.body);
-            if (fresh) row.travel = row.fixed() ? STAY : style.travel;
             lanes[index] = row;
             active++;
             return;
         }
+        // Keep the light profile at one draw pair per occupied lane. In normal
+        // mode reuse free horizontal space only if a faster row cannot catch up.
+        if(light || row.fixed()) return;
+        boolean measured=false;
+        for(int i=0;i<lanes.length;i++) {
+            Row lead=lanes[i];
+            if(lead==null || following[i]!=null || lead.fixed() || row.start<=lead.start) continue;
+            if(!measured) { row.width=text.measureText(row.body); measured=true; }
+            if(canFollow(lead,row,getWidth(),tv.px(18))) {
+                following[i]=row;
+                return;
+            }
+        }
+    }
+
+    static boolean canFollow(Row lead,Row tail,int screen,float gap) {
+        if(screen<=0 || lead.fixed() || tail.fixed() || lead.travel<=0 || tail.travel<=0) return false;
+        long delta=(long)tail.start-lead.start;
+        if(delta<=0) return false;
+        // Relative separation is linear: check at entry and at the lead's exit.
+        double leftAtEntry=delta*(screen+lead.width)/lead.travel-lead.width;
+        double leftAtExit=screen-(lead.travel-delta)*(screen+tail.width)/tail.travel;
+        return leftAtEntry>=gap && leftAtExit>=gap;
     }
 
     static List<Row> load(Transport net, long cid, boolean light) throws IOException {
@@ -171,19 +213,19 @@ final class Comments extends View {
     void liveRow(Row row) {
         long now=SystemClock.uptimeMillis();
         if(!running) {
-            clock=now;
-            media=0;
+            liveStart=now;
             running=true;
         }
         all=Collections.singletonList(row);
         next=1;
-        admit(new Row((int)(now-clock),row.color,row.mode,row.body),true);
+        admit(new Row((int)(now-liveStart),row.color,row.mode,row.body),true);
         invalidate();
     }
 
     void seek(int time) {
         cancelFrame();
         java.util.Arrays.fill(lanes, null);
+        java.util.Arrays.fill(following,null);
         active = 0;
         int low = 0, high = all.size();
         while (low < high) {
@@ -192,19 +234,14 @@ final class Comments extends View {
             else high = center;
         }
         next = low;
-        media = time;
-        clock = SystemClock.uptimeMillis();
+        liveStart=-1;
+        clock.seek(time,SystemClock.uptimeMillis());
         invalidate();
     }
 
     void sync(int position, boolean play) {
         long now = SystemClock.uptimeMillis();
-        long elapsed=PlaybackRate.elapsed(now-clock,rate);
-        if (Math.abs(position - media - (running ? elapsed : 0)) > 1000) seek(position);
-        if (play != running || !play || Math.abs(position - media - elapsed) > 300) {
-            clock = now;
-            media = position;
-        }
+        if(clock.sync(position,play,now)) seek(position);
         boolean changed = running != play;
         running = play;
         if (!play) cancelFrame();
@@ -223,15 +260,29 @@ final class Comments extends View {
         super.onDetachedFromWindow();
     }
 
+    private void drawRow(Canvas canvas,Row r,int time,float y) {
+        float x=r.fixed()?(getWidth()-r.width)/2:
+                getWidth()-(time-r.start)/(float)r.travel*(getWidth()+r.width);
+        text.setColor(r.color);
+        text.setAlpha(style.opacity);
+        canvas.drawText(r.body,x,y,edge);
+        canvas.drawText(r.body,x,y,text);
+    }
+
     @Override protected void onDraw(Canvas canvas) {
         if (all.isEmpty()) return;
-        int time = media + (running ? (int) PlaybackRate.elapsed(SystemClock.uptimeMillis() - clock,rate) : 0);
+        long now=SystemClock.uptimeMillis();
+        int time=liveStart>=0?(int)(now-liveStart):clock.frame(now);
         boolean moving = false;
         for (int i = 0; i < lanes.length; i++) {
             Row r = lanes[i];
             if (r != null && time - r.start >= r.travel) {
-                lanes[i] = null;
-                active--;
+                lanes[i]=following[i];
+                following[i]=null;
+                if(lanes[i]==null || time-lanes[i].start>=lanes[i].travel) {
+                    lanes[i]=null;
+                    active--;
+                }
             }
         }
         while (next < all.size() && all.get(next).start <= time) {
@@ -242,17 +293,13 @@ final class Comments extends View {
             Row r = lanes[i];
             if (r == null) continue;
             if (!r.fixed()) moving = true;
-            float x = r.fixed() ? (getWidth() - r.width) / 2 :
-                    getWidth() - (time - r.start) / (float) r.travel * (getWidth() + r.width);
-            float y = baseline + i * step;
-            text.setColor(r.color);
-            text.setAlpha(style.opacity);
-            canvas.drawText(r.body, x, y, edge);
-            canvas.drawText(r.body, x, y, text);
+            float y=baseline+i*step;
+            drawRow(canvas,r,time,y);
+            if(following[i]!=null) drawRow(canvas,following[i],time,y);
         }
         // Repaints of an overlaid TV menu must not enqueue a second animation.
         // Fixed comments expire on the player's existing progress tick.
-        if (moving && running && !frameScheduled)
-            frameScheduled = postDelayed(frame, light ? 40 : 30);
+        if (moving && running && !frameScheduled && (liveStart>=0 || clock.advancing(now)))
+            frameScheduled = postDelayed(frame,Math.max(1L,(light?40:30)-(SystemClock.uptimeMillis()-now)));
     }
 }

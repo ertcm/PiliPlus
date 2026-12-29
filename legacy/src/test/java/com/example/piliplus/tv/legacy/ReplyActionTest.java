@@ -289,6 +289,20 @@ public class ReplyActionTest {
         assertTrue(new CloudFavorites(data,1).videos.isEmpty());
     }
 
+    @Test public void coinsOnlyLikeWhenRequestedAndTripleRequiresAllThreeResults() throws Exception {
+        Account.Login user=login();
+        for(VideoAction.Kind kind:new VideoAction.Kind[]{VideoAction.Kind.ONE,VideoAction.Kind.TWO}) {
+            assertEquals("1",field(VideoAction.build(user,123,kind,true),"select_like"));
+            assertEquals("0",field(VideoAction.build(user,123,kind),"select_like"));
+        }
+        assertThrows(IllegalArgumentException.class,()->VideoAction.build(user,123,VideoAction.Kind.TRIPLE,true));
+        assertFalse(VideoAction.complete(null));
+        JSONObject data=new JSONObject().put("like",true).put("coin",true);
+        assertFalse(VideoAction.complete(data));
+        assertFalse(VideoAction.complete(data.put("fav","true")));
+        assertTrue(VideoAction.complete(data.put("fav",true)));
+    }
+
     @Test public void videoActionsUseExplicitSeparatePosts() throws Exception {
         Account.Login who=login();
         assertEquals("GET",VideoAction.build(who,123,null).method());

@@ -81,7 +81,7 @@ public final class LiveActivity extends Activity {
         room=getIntent().getLongExtra("room",0);
         if(room<=0) { finish(); return; }
         prefs=new Preferences(this,true);
-        tv=new Tv(this,prefs);
+        tv=new Tv(this,prefs,true);
         tv.bindBack(this::finish);
         root=new FrameLayout(this);
         root.setBackgroundColor(0xff000000);

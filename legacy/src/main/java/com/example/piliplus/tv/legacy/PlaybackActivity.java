@@ -90,7 +90,7 @@ public final class PlaybackActivity extends Activity implements SurfaceHolder.Ca
         prefs = new Preferences(this);
         desiredRate=prefs.savedRate();
         progressOwner=Account.currentLogin();
-        tv = new Tv(this,prefs);
+        tv = new Tv(this,prefs,true);
         tv.bindBack(this::navigateBack);
         offline=getIntent().getBooleanExtra("offline",false);
         reportOfflineSelection();

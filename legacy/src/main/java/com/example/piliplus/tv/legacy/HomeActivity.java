@@ -1549,7 +1549,7 @@ public final class HomeActivity extends Activity {
             int compose=labels.size();
             labels.add(root==null?"发评论":"回复楼主");
             String title=(root==null?"评论区 · "+(hot?"最热":"最新"):"楼中楼")+"    第 "+page+" 页";
-            String description=root==null?(result.posts.isEmpty()?"暂无评论":"确定查看全文和回复    长按操作    菜单键发评论"):
+            String description=root==null?(result.posts.isEmpty()?"暂无评论":"确定进楼或回复    右键看图或全文    长按操作    菜单键发评论"):
                     root.author+"    "+root.text;
             Tv.MenuDialog dialog=tv.menu(title,description,labels.toArray(new String[0]),selected,i->{
                 Runnable again=()->show(result,page,hot,i);
@@ -1562,14 +1562,16 @@ public final class HomeActivity extends Activity {
                 else if(i==compose) write(root,"",again,()->load(page,hot,again));
                 else if(i==compose-1) load(page,hot,again);
                 else {
-                    ReplyPage.Post post=root!=null && i==0?root:result.posts.get(i-(root==null?0:1));
-                    if(root==null && post.count>0) new Discussion(aid,post,again).load(1,true,again);
-                    else tv.readPost(post,again);
+                    ReplyPage.Post post=result.postAt(root,i);
+                    if(post==null) { again.run(); return; }
+                    ReplyPage.Open action=post.open(root,false);
+                    if(action==ReplyPage.Open.THREAD) new Discussion(aid,post,again).load(1,true,again);
+                    else if(action==ReplyPage.Open.FULL) tv.readPost(post,again);
+                    else write(post,"",again,()->load(page,hot,again));
                 }
             },back,result,root);
             dialog.list.setOnItemLongClickListener((parent,v,i,id)->{
-                int index=i-(root==null?0:1);
-                ReplyPage.Post target=index<0?root:index<result.posts.size()?result.posts.get(index):null;
+                ReplyPage.Post target=result.postAt(root,i);
                 if(target==null) return false;
                 dialog.dismiss();
                 Runnable again=()->show(result,page,hot,i);
@@ -1577,9 +1579,19 @@ public final class HomeActivity extends Activity {
                 return true;
             });
             dialog.list.setOnKeyListener((v,key,event)->{
-                if(key!=android.view.KeyEvent.KEYCODE_MENU) return false;
+                boolean preview=key==android.view.KeyEvent.KEYCODE_DPAD_RIGHT;
+                if(!preview && key!=android.view.KeyEvent.KEYCODE_MENU) return false;
                 if(event.getAction()==android.view.KeyEvent.ACTION_UP && !event.isCanceled()) {
-                    int index=Math.max(0,dialog.list.getSelectedItemPosition());
+                    int index=dialog.list.getSelectedItemPosition();
+                    ReplyPage.Post target=result.postAt(root,index);
+                    if(preview) {
+                        // Keep the list, its exact scroll offset and loaded icons under the preview.
+                        if(target!=null) {
+                            if(target.open(root,true)==ReplyPage.Open.PHOTO) tv.gallery(target);
+                            else tv.readPost(target,null);
+                        }
+                        return true;
+                    }
                     Runnable again=()->show(result,page,hot,index);
                     dialog.dismiss();
                     write(root,"",again,()->load(page,hot,again));
@@ -1685,10 +1697,11 @@ public final class HomeActivity extends Activity {
                         confirm(Account.currentLogin(),ReplyAction.Kind.ADD,target,text,title,again,reload);
                     }).create();
             editor.setOnCancelListener(d->again.run());
-            tv.show(editor);
+            ReplyMedia previews=new ReplyMedia();
+            tv.show(editor,previews::close);
             android.widget.Button emotes=editor.getButton(android.app.AlertDialog.BUTTON_NEUTRAL);
             emotes.setOnClickListener(v->browse("表情",EmotePicker::fetch,
-                    packs->EmotePicker.choose(tv,field,packs,0),field::requestFocus));
+                    packs->EmotePicker.choose(tv,field,packs,0,previews),field::requestFocus));
             boolean[] menuDown={false};
             editor.setOnKeyListener((d,key,event)->{
                 if(key!=android.view.KeyEvent.KEYCODE_MENU) return false;
@@ -2551,18 +2564,20 @@ public final class HomeActivity extends Activity {
                     loading=tv.menu("番剧三连","正在提交，请勿重复操作",new String[]{"停止等待"},0,k->stop.run(),stop);
                     workers.execute(()->{
                         String message;
+                        boolean complete=false;
                         try {
-                            message=EpisodeAction.confirmed(EpisodeAction.call(task.net,who,v,true))?
-                                    "本集已三连":"未确认全部操作，请核对本集状态";
+                            complete=EpisodeAction.confirmed(EpisodeAction.call(task.net,who,v,true));
+                            message=complete?"本集已三连":"未确认全部操作，请核对本集状态";
                         } catch(Exception e) {
                             message=e instanceof Transport.Failure?e.getMessage():"结果未知，请先核对状态，避免重复投币";
                         }
                         String result=message;
+                        boolean celebrate=complete;
                         runOnUiThread(()->{
                             if(destroyed || details!=task) return;
                             cancelDetail();
                             if(who!=Account.currentLogin()) { back.run(); return; }
-                            tv.note(result);
+                            tv.interaction(result,celebrate?VideoAction.Kind.TRIPLE:null);
                             refresh.run();
                         });
                     });
@@ -2601,25 +2616,32 @@ public final class HomeActivity extends Activity {
                 VideoAction.Kind kind=kinds.get(i);
                 String hint=kind==VideoAction.Kind.TRIPLE?
                         "\n将点赞、投币并收藏，最多消耗 2 枚硬币，投币后不可撤销。":
-                        kind==VideoAction.Kind.ONE || kind==VideoAction.Kind.TWO?
-                        "\n投币后不可撤销，不会同时点赞。":"";
-                tv.menu("确认"+kind.label+"？",info.video.title+hint,new String[]{"取消","确认"+kind.label},0,n->{
+                        VideoAction.coin(kind)?"\n投币后不可撤销。":"";
+                String[] confirm=VideoAction.coin(kind) && !state.liked?
+                        new String[]{"取消","仅"+kind.label,"投币并点赞"}:new String[]{"取消","确认"+kind.label};
+                tv.menu("确认"+kind.label+"？",info.video.title+hint,confirm,0,n->{
                     if(n==0) { refresh.run(); return; }
                     Catalog task=details=new Catalog();
                     Runnable stop=()->{ cancelDetail(); tv.note("操作结果未知，请刷新状态核对"); back.run(); };
                     loading=tv.menu(kind.label,"正在提交，请勿重复操作",new String[]{"停止等待"},0,k->stop.run(),stop);
                     workers.execute(()->{
                         String message;
+                        boolean complete=false;
                         try {
-                            message=VideoAction.result(kind,VideoAction.call(task.net,login,aid,kind));
+                            org.json.JSONObject data=VideoAction.call(task.net,login,aid,kind,n==2);
+                            complete=VideoAction.coin(kind) || (kind==VideoAction.Kind.TRIPLE && VideoAction.complete(data));
+                            message=VideoAction.result(kind,data);
+                            if(n==2) message+=data!=null && data.optBoolean("like")?"，已点赞":"，请核对点赞状态";
                         } catch(Exception ex) {
                             message=ex instanceof Transport.Failure?ex.getMessage():"结果未知，请核对状态，避免重复操作";
                         }
                         String result=message;
+                        boolean celebrate=complete;
                         runOnUiThread(()->{
                             if(destroyed || details!=task) return;
                             cancelDetail();
-                            tv.note(result);
+                            if(login!=Account.currentLogin()) { back.run(); return; }
+                            tv.interaction(result,celebrate?kind:null);
                             refresh.run();
                         });
                     });
@@ -3221,7 +3243,31 @@ public final class HomeActivity extends Activity {
             if(inbox!=null) inbox.close();
             inbox=new InboxPanel(this,tv,workers,Account.currentLogin());
             inbox.open(0,()->{ inbox.close(); inbox=null; manageAccount(back); });
-        });
+        },i->accountLog(i==1,()->manageAccount(back)));
+    }
+
+    private void accountLog(boolean experience,Runnable back) {
+        Account.Login owner=Account.currentLogin();
+        if(owner==null) { back.run(); return; }
+        String title=experience?"经验记录":"硬币记录";
+        this.<AccountLog>browse(title,task->{
+            if(owner!=Account.currentLogin()) throw new Transport.Failure("账号已变化，请重新进入");
+            return AccountLog.parse(task.data(AccountLog.path(experience)));
+        },rows->showAccountLog(owner,title,rows,0,back),back);
+    }
+
+    private void showAccountLog(Account.Login owner,String title,List<AccountLog> rows,int selected,Runnable back) {
+        if(owner!=Account.currentLogin()) { back.run(); return; }
+        String[] entries=new String[rows.size()];
+        for(int i=0;i<entries.length;i++) entries[i]=rows.get(i).label();
+        Tv.MenuDialog dialog=tv.menu(title,"最近 "+entries.length+" 条    确定查看详情",entries,selected,i->{
+            if(owner!=Account.currentLogin()) { back.run(); return; }
+            AccountLog entry=rows.get(i);
+            Dialog detail=tv.reader(title,entry.delta+"    "+entry.time+"\n\n"+entry.reason,null,null,
+                    ()->showAccountLog(owner,title,rows,i,back));
+            detail.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
+        },back);
+        dialog.getWindow().addFlags(android.view.WindowManager.LayoutParams.FLAG_SECURE);
     }
 
     private void settings(int selected) {

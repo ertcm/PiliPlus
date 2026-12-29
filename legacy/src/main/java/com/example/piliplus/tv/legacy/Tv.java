@@ -31,7 +31,12 @@ final class Tv {
     private Runnable unregisterBack;
     private boolean closed;
 
-    Tv(Activity host, Preferences prefs) {
+    private final boolean player;
+
+    Tv(Activity host, Preferences prefs) { this(host,prefs,false); }
+
+    Tv(Activity host,Preferences prefs,boolean player) {
+        this.player=player;
         this.host = host;
         preferences=prefs;
         applyTheme(prefs);
@@ -162,6 +167,14 @@ final class Tv {
         toast.show();
     }
 
+    void interaction(String message,VideoAction.Kind kind) {
+        if(closed || host.isFinishing()) return;
+        if(kind==null || preferences.light()) { note(message); return; }
+        if(toast!=null) toast.cancel();
+        toast=InteractionNote.create(this,host,kind,message);
+        toast.show();
+    }
+
     interface Choice { void pick(int position); }
 
     // Only a genuine cancellation goes back a level. Dismissing a menu to
@@ -282,7 +295,6 @@ final class Tv {
         Window window = dialog.getWindow();
         window.setBackgroundDrawable(new ColorDrawable(Color.TRANSPARENT));
         window.setWindowAnimations(0);
-        boolean player = host instanceof PlaybackActivity;
         if (player) {
             window.clearFlags(android.view.WindowManager.LayoutParams.FLAG_DIM_BEHIND);
             window.setGravity(Gravity.END | Gravity.CENTER_VERTICAL);
@@ -314,7 +326,7 @@ final class Tv {
                 TextView text = view == null ? label("", 24, theme.text, false) : (TextView) view;
                 text.setText(dialog.rows[i]);
                 if(discussion) {
-                    media.bind(text,postAt(page,root,i));
+                    media.bind(text,page.postAt(root,i));
                     text.setMinHeight(px(84));
                     text.setMaxLines(2);
                     text.setEllipsize(android.text.TextUtils.TruncateAt.END);
@@ -400,17 +412,15 @@ final class Tv {
         }, back);
     }
 
-    private static ReplyPage.Post postAt(ReplyPage page,ReplyPage.Post root,int i) {
-        if(root!=null && i==0) return root;
-        if(root!=null) i--;
-        return i>=0 && i<page.posts.size()?page.posts.get(i):null;
-    }
-
     void gallery(ReplyPage.Post post) { gallery(post.images,false); }
 
     void privatePhoto(String url) { gallery(java.util.Collections.singletonList(url),true); }
 
     private void gallery(java.util.List<String> images,boolean secure) {
+        if(images==null || images.isEmpty() || images.get(0)==null || images.get(0).isEmpty()) {
+            note("暂无可查看的图片");
+            return;
+        }
         Dialog box=new Dialog(host);
         box.requestWindowFeature(Window.FEATURE_NO_TITLE);
         LinearLayout panel=line(true);
@@ -431,7 +441,7 @@ final class Tv {
                 int dy=key==KeyEvent.KEYCODE_DPAD_UP?1:key==KeyEvent.KEYCODE_DPAD_DOWN?-1:0;
                 if(ok(key)) { if(event.getRepeatCount()==0) viewer.confirm(); }
                 else if(viewer.zoom) viewer.move(dx,dy);
-                else if(dx!=0 && event.getRepeatCount()==0) viewer.show(viewer.at-dx);
+                else if(dx!=0 && images.size()>1 && event.getRepeatCount()==0) viewer.show(viewer.at-dx);
             }
             return true;
         });

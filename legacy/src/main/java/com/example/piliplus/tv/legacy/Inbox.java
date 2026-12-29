@@ -22,8 +22,29 @@ final class Inbox {
         String body;
         String photo,recallKey,lastKey;
         boolean pinned;
-        long ack;
+        long ack,sequence;
         Item(long uid,String label,String body) { this.uid=uid; this.label=label; this.body=body; }
+    }
+
+    // Remember the identity of a row or command, never a message body or a page.
+    static final class Focus {
+        static final Focus FIRST=new Focus(0,0);
+        static final Focus MORE=new Focus(-1,0);
+        static final Focus REFRESH=new Focus(-2,0);
+        private final long id;
+        private final int index;
+
+        private Focus(long id,int index) { this.id=id; this.index=index; }
+        static Focus row(Item item,int index) { return new Focus(key(item),index); }
+        private static long key(Item item) { return item.sequence>0?item.sequence:item.uid; }
+
+        int position(List<Item> rows,boolean more) {
+            if(this==REFRESH) return rows.size()+(more?1:0);
+            if(this==MORE) return more?rows.size():Math.max(0,rows.size()-1);
+            if(this==FIRST) return 0;
+            for(int i=0;i<rows.size();i++) if(key(rows.get(i))==id) return i;
+            return Math.max(0,Math.min(index,rows.size()-1));
+        }
     }
 
     static boolean hidden(JSONObject row) {
@@ -109,6 +130,7 @@ final class Inbox {
                 if(row.optInt("msg_type")==5) continue;
                 boolean removed=withdrawn.contains(row.optString("msg_key"));
                 Item item=new Item(uid,(uid==login.uid?"我":"对方")+"    "+date,removed?"[消息已撤回]":text(row));
+                item.sequence=pos;
                 if(!removed) item.photo=photo(row);
                 String keyValue=row.optString("msg_key");
                 if(!removed && uid==login.uid && !hidden(row) && keyValue.matches("[1-9][0-9]{0,19}"))

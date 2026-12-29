@@ -128,14 +128,14 @@ final class InboxPanel {
     private void groups(int focus,Runnable back) {
         if(!valid()) return;
         tv.menu("折叠消息","选择分组",ImOptions.GROUPS,focus,
-                i->fold(i,new ImWire(),()->groups(i,back)),back);
+                i->fold(i,new ImWire(),Inbox.Focus.FIRST,()->groups(i,back)),back);
     }
 
-    private void fold(int group,ImWire cursor,Runnable back) {
+    private void fold(int group,ImWire cursor,Inbox.Focus focus,Runnable back) {
         request(false,c->{
             ImWire reply=ImWire.call(c,owner,ImWire.Method.SessionSecondary,ImOptions.Fold.query(group,cursor));
             ImOptions.Fold page=new ImOptions.Fold(reply,cursor);
-            return ()->foldRows(group,cursor,page,0,back);
+            return ()->foldRows(group,cursor,page,focus.position(page.items,page.next!=null),back);
         },back);
     }
 
@@ -149,14 +149,14 @@ final class InboxPanel {
         rows.add("刷新");
         secure(tv.menu(ImOptions.GROUPS[group],page.items.isEmpty()?"暂无私信":"确定查看聊天记录",
                 rows.toArray(new String[0]),focus,i->{
-            if(i==refresh) fold(group,cursor,back);
-            else if(i==more) fold(group,page.next,foldBack(group,cursor,back));
+            if(i==refresh) fold(group,cursor,Inbox.Focus.REFRESH,back);
+            else if(i==more) fold(group,page.next,Inbox.Focus.FIRST,foldBack(group,cursor,back));
             else {
                 Inbox.Item item=page.items.get(i);
                 Set<String> keys=Collections.synchronizedSet(new HashSet<String>());
                 withdrawn=keys;
                 load(item.uid,0,()->{
-                    if(changedPeer==item.uid) { changedPeer=0; fold(group,cursor,back); return; }
+                    if(changedPeer==item.uid) { changedPeer=0; fold(group,cursor,Inbox.Focus.row(item,i),back); return; }
                     Inbox.redact(item,keys);
                     foldRows(group,cursor,page,i,back);
                 });
@@ -165,7 +165,7 @@ final class InboxPanel {
     }
 
     private Runnable foldBack(int group,ImWire cursor,Runnable back) {
-        return ()->fold(group,cursor,back);
+        return ()->fold(group,cursor,Inbox.Focus.MORE,back);
     }
 
     private void options(long type,Set<Long> ancestors,int focus,Runnable back) {
@@ -210,15 +210,29 @@ final class InboxPanel {
     }
 
     void load(long peer,long before,Runnable back) {
+        load(peer,before,Inbox.Focus.FIRST,back);
+    }
+
+    private void load(long peer,long before,Inbox.Focus focus,Runnable back) {
         Set<String> keys=withdrawn;
         request(false,c->{
             Inbox page=Inbox.load(c,owner,peer,before,keys);
-            return ()->show(page,0,back);
+            return ()->show(page,focus.position(page.items,page.next>0),back);
         },back);
     }
 
-    private Runnable returnPage(long peer,long before,Runnable back) {
-        return ()->load(peer,before,back);
+    // A successful send takes us to the newest messages. Back from there
+    // must exit the thread instead of replaying its previous pagination stack.
+    private final class Previous implements Runnable {
+        final long peer,before;
+        final Runnable back,exit;
+        Previous(long peer,long before,Runnable back) {
+            this.peer=peer;
+            this.before=before;
+            this.back=back;
+            exit=back instanceof Previous?((Previous)back).exit:back;
+        }
+        public void run() { load(peer,before,Inbox.Focus.MORE,back); }
     }
 
     private void show(Inbox page,int focus,Runnable back) {
@@ -242,10 +256,10 @@ final class InboxPanel {
                 labels.toArray(new String[0]),focus,i->{
                     if(!valid()) return;
                     Runnable here=()->show(page,i,back);
-                    if(i==refresh) load(page.peer,page.before,back);
+                    if(i==refresh) load(page.peer,page.before,Inbox.Focus.REFRESH,back);
                     else if(i==refresh+1) settings(page.peer,here);
-                    else if(i==refresh+2) compose(page.peer,"",here,()->load(page.peer,0,back));
-                    else if(i==more) load(page.peer,page.next,returnPage(page.peer,page.before,back));
+                    else if(i==refresh+2) compose(page.peer,"",here,()->load(page.peer,0,back instanceof Previous?((Previous)back).exit:back));
+                    else if(i==more) load(page.peer,page.next,new Previous(page.peer,page.before,back));
                     else {
                         Inbox.Item item=page.items.get(i);
                         if(list) {
@@ -254,7 +268,7 @@ final class InboxPanel {
                             load(item.uid,0,()->{
                                 if(changedPeer==item.uid) {
                                     changedPeer=0;
-                                    load(0,page.before,back);
+                                    load(0,page.before,Inbox.Focus.row(item,i),back);
                                     return;
                                 }
                                 Inbox.redact(item,keys);
@@ -291,7 +305,7 @@ final class InboxPanel {
                         return ()->{
                             if(action==Inbox.Action.RECALL) withdrawn.add(item.recallKey);
                             tv.note(action.label+"已提交");
-                            load(page.peer,page.before,back);
+                            load(page.peer,page.before,Inbox.Focus.row(item,index),back);
                         };
                     },here);
                 },here));

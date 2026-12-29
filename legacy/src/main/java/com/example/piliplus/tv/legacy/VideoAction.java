@@ -34,7 +34,14 @@ final class VideoAction {
         }
     }
 
+    static boolean coin(Kind kind) { return kind==Kind.ONE || kind==Kind.TWO; }
+
     static Request build(Account.Login login,long aid,Kind kind) throws IOException {
+        return build(login,aid,kind,false);
+    }
+
+    static Request build(Account.Login login,long aid,Kind kind,boolean alsoLike) throws IOException {
+        if(alsoLike && !coin(kind)) throw new IllegalArgumentException();
         if(login==null || login.uid<=0 || aid<=0) throw new Transport.Failure("请重新扫码登录");
         String base="https://api.bilibili.com/x/web-interface/";
         String cookie="SESSDATA="+login.session.value();
@@ -49,7 +56,7 @@ final class VideoAction {
                     .add("statistics","{\"appId\":100,\"platform\":5}");
         } else if(kind==Kind.ONE || kind==Kind.TWO) {
             endpoint="coin/add";
-            form.add("multiply",kind==Kind.ONE?"1":"2").add("select_like","0");
+            form.add("multiply",kind==Kind.ONE?"1":"2").add("select_like",alsoLike?"1":"0");
         } else {
             endpoint="archive/like";
             form.add("like",kind==Kind.LIKE?"1":"2");
@@ -59,17 +66,26 @@ final class VideoAction {
                 .post(form.build()).build();
     }
 
+    static boolean complete(JSONObject data) {
+        return data!=null && Boolean.TRUE.equals(data.opt("like")) && Boolean.TRUE.equals(data.opt("coin"))
+                && Boolean.TRUE.equals(data.opt("fav"));
+    }
+
     static String result(Kind kind,JSONObject data) {
         if(kind!=Kind.TRIPLE) return kind.label+"成功";
-        if(data==null || !data.optBoolean("like") || !data.optBoolean("coin") || !data.optBoolean("fav"))
+        if(!complete(data))
             return "三连可能只完成部分操作，请核对刷新后的状态";
         int count=data.optInt("multiply",-1);
         return count>=0 && count<=2?"三连成功，投币 "+count+" 枚":"三连成功，请核对投币状态";
     }
 
     static JSONObject call(Transport net,Account.Login login,long aid,Kind kind) throws Exception {
+        return call(net,login,aid,kind,false);
+    }
+
+    static JSONObject call(Transport net,Account.Login login,long aid,Kind kind,boolean alsoLike) throws Exception {
         if(login!=Account.currentLogin()) throw new Transport.Failure("账号已变化，请重新进入");
-        Call call=net.start(build(login,aid,kind),15);
+        Call call=net.start(build(login,aid,kind,alsoLike),15);
         try(Response response=call.execute()) {
             if(!response.isSuccessful() || response.body()==null) throw new IOException();
             JSONObject json=new JSONObject(new String(Transport.bounded(response.body().byteStream(),65536),"UTF-8"));
