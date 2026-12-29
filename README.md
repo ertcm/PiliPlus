@@ -5,16 +5,16 @@
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用遥控器就能搜索、选集、播放和调整弹幕。电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。
 
-## 下载 PiliPlus TV 2.4.2
+## 下载 PiliPlus TV 2.4.3
 
 **Android 7.0 及以上优先选完整版，Android 4.0–6.0.1 或仅支持 32 位 x86 的设备选兼容版。** 可在电视「设置 → 关于本机」中查看 Android 版本。
 
-**兼容版 2.4.0 用户请先手动下载 `-Legacy.apk` 覆盖安装一次。** 从 2.4.2 起可在应用内检查更新。已安装 2.4.2 完整版的用户无需重装。
+**兼容版 2.4.0 用户请先手动下载 `-Legacy.apk` 覆盖安装一次。** 从 2.4.2 起可在应用内检查更新。兼容版 2.4.2 如果无法连接 Gitee，可通过 GitHub 或手动覆盖升级。
 
 | 选包指南 | 完整版 · 71.7 MiB | 兼容版（Legacy）· 9.1 MiB |
 | --- | --- | --- |
-| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk)** |
-| GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/5ac45f5e4868a9d4e04bc5556f70154df1851479/PiliPlus-TV-2.4.2.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk)** |
+| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy.apk)** |
+| GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/9c4b2623e6fb984df968712f7086e8a44d07b6c2/PiliPlus-TV-2.4.3.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy.apk)** |
 | 适用系统 | Android 7.0 起，API 24+ | 最低 Android 4.0，API 14。推荐给 Android 4.0–6.0.1 的老电视和盒子 |
 | 处理器 | ARMv7、ARM64、x86_64 | ARMv7、ARM64、x86、x86_64 |
 | 账号 | 多种登录方式，适合日常使用 | TV 扫码和网页扫码。默认仅本次登录，Android 6.0 起可在系统支持时加密保存 |
@@ -33,7 +33,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 ### 国内下载与更新
 
-[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/SHA256SUMS.txt) · [兼容版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/SHA256SUMS-Legacy.txt) · [兼容版源码](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy-Source.zip)
+[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/SHA256SUMS.txt) · [兼容版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/SHA256SUMS-Legacy.txt) · [兼容版源码](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy-Source.zip)
 
 GitHub 连接较慢时，完整版用户可直接切换到国内更新源。
 
@@ -45,11 +45,20 @@ GitHub 连接较慢时，完整版用户可直接切换到国内更新源。
 https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 ```
 
-兼容版 2.4.2 使用独立的双源更新，无需填写上面的完整版地址。默认启动时检查，成功后 24 小时内不再自动查询。发现更新后由你确认下载。
+兼容版 2.4.2 起使用独立的双源更新，无需填写上面的完整版地址。默认启动时检查，成功后 24 小时内不再自动查询。发现更新后由你确认下载。
 
-[2.4.2 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [完整版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/SHA256SUMS.txt) · [兼容版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/SHA256SUMS-Legacy.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy-Source.zip)
+[2.4.3 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.3) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [完整版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/SHA256SUMS.txt) · [兼容版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/SHA256SUMS-Legacy.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy-Source.zip)
 
-本次沿用完整版标签 `tv-v2.4.2`。发行页自动生成的源码快照早于兼容版更新，构建兼容版请使用上面的 `Legacy-Source.zip`。
+## 2.4.3 更新内容
+
+两版均支持在「观看记录」页长按遥控器菜单键直接搜索。短按保留原来的管理操作。
+
+- **完整版（Android 7.0 起）** 适合需要多种登录方式、ExoPlayer 或 mpv 的设备，请安装 `PiliPlus-TV-2.4.3.apk`。
+- **兼容版（Android 4.0 起）** 推荐给 Android 4.0–6.0.1 和 32 位 x86 设备，请安装 `PiliPlus-TV-2.4.3-Legacy.apk`。新版直接更新原有界面，加入左侧导航、横向页签、今日精选和三栏搜索。视频详情、播放器和设置重新布局，直播房间与番剧索引改用封面网格。首次启动默认进入推荐，保留已指定的启动页。
+- **兼容版更新修复** 支持 Gitee 更新清单的新跳转地址。若 2.4.2 提示 Gitee 无法连接，可使用 GitHub 来源或手动下载兼容包覆盖安装。2.4.0 用户请手动覆盖安装。
+
+两版包名和本机数据独立。升级时选择原来的版本类型，直接覆盖安装即可。
+
 
 [反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
 
@@ -65,9 +74,9 @@ https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 
 合集、分 P、番剧及播放列表支持在播放控制栏直接选择「上一集」「下一集」。在「设置 → 播放器设置」或播放中的「更多设置」切换「播完自动下一集」，开启对应顺序播放，关闭对应播完暂停。自定义过控制栏的用户可在「控制栏按钮」中添加这两个按钮。
 
-从 2.4.2 完整版发起在线更新，校验通过后会自动保存到公共 Download 目录。若安装器提示解析失败，可从文件管理器打开 APK。旧版升级到 2.4.2 时如遇此问题，请从发行页手动下载覆盖安装。
+从 2.4.2 完整版发起在线更新，校验通过后会自动保存到公共 Download 目录。若安装器提示解析失败，可从文件管理器打开 APK。旧版升级到 2.4.3 时如遇此问题，请从发行页手动下载覆盖安装。
 
-两个版本均未开启弹幕文件诊断。2.4.1、2.4.0 完整版及 CF 测试包可覆盖升级到 2.4.2 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
+两个版本均未开启弹幕文件诊断。2.4.1、2.4.0 完整版及 CF 测试包可覆盖升级到 2.4.3 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
 
 <details>
 <summary>使用旧版 DM-Log 的日志反馈问题</summary>
@@ -81,6 +90,26 @@ https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 </details>
 
 [PiliPlus 功能对照](PILIPLUS_PARITY.md) · [blbl-up 功能对照](BLBL_UP_AUDIT.md) · [+16 测试记录](TV_AUDIT.md) · [上游原始说明](README.upstream.md)
+
+## 兼容版 · 2.4.3 界面预览
+
+前六张来自 Android TV 5.1.1 模拟器，最后两张来自 Android 4.0.2 模拟器。标准和精简模式共用同一套布局。
+
+![推荐首页](docs/tv/legacy-243-home-final.png)
+
+![搜索](docs/tv/legacy-243-search-final.png)
+
+![视频详情](docs/tv/legacy-243-detail-final.png)
+
+![设置](docs/tv/legacy-243-settings-final.png)
+
+![番剧索引](docs/tv/legacy-243-cinema-grid.png)
+
+![直播分区](docs/tv/legacy-243-live-page2.png)
+
+![精简模式首页](docs/tv/legacy-243-old-home-final.png)
+
+![精简模式搜索](docs/tv/legacy-243-old-search-final.png)
 
 ## 完整版 · 一加 13T 实机截图
 

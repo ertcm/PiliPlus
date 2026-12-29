@@ -1,13 +1,13 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 20400002,
-  "size": 75181973,
-  "versionName": "2.4.2",
-  "apk": "https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk",
-  "sha256": "71cb15e647871d607ae1cc7df32186e2654d75894ff246dd0b3c0dcbc5581462",
-  "notes": "2.4.2 完整版（Android 7.0+）。新增合集上下集按钮及播完自动下一集选项。从本版发起更新时，校验后自动保存到 Download，支持文件管理器手动安装。旧版升级如遇解析失败，请到发行页下载 APK 覆盖安装。Android 4.0–6.0.1 请下载独立的 2.4.2 兼容版。",
+  "versionCode": 20400003,
+  "size": 75184277,
+  "versionName": "2.4.3",
+  "apk": "https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk",
+  "sha256": "7de8fb2f01dc8718f118a970183255e1f91ee9edb2d91f26837d7142f6c28bde",
+  "notes": "2.4.3 完整版（Android 7.0 起）。观看记录页长按菜单键搜索，短按管理。请直接覆盖安装完整版，保留本机数据。",
   "mirrors": [
-    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk",
-    "https://raw.githubusercontent.com/ertcm/PiliPlus/5ac45f5e4868a9d4e04bc5556f70154df1851479/PiliPlus-TV-2.4.2.apk"
+    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk",
+    "https://raw.githubusercontent.com/ertcm/PiliPlus/9c4b2623e6fb984df968712f7086e8a44d07b6c2/PiliPlus-TV-2.4.3.apk"
   ]
 }

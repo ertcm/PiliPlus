@@ -2,7 +2,7 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
-**[2.4.2 两版下载与说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
+**[2.4.3 两版下载与说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.3)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
 
 电视版从 `2.3.0` 起使用三段版本号。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
 
@@ -23,7 +23,7 @@
 将完整版 APK 复制到电视或盒子安装，也可以用已连接设备的 ADB 安装。
 
 ```powershell
-adb install -r PiliPlus-TV-2.4.2.apk
+adb install -r PiliPlus-TV-2.4.3.apk
 adb shell am start -n com.example.piliplus.tv/com.example.piliplus.MainActivity
 ```
 
