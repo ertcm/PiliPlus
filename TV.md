@@ -2,7 +2,7 @@
 
 基于 [PiliPlus 2.2.1](https://github.com/bggRGjQaUbCoE/PiliPlus/tree/7929ad2322678278d5e88df0736b3871af00a8aa) 的 Android TV 分支。沿用上游网络接口、账号管理、媒体播放器和弹幕实现。侧栏导航参考 [BLBL](https://github.com/cat3399/blbl)，搜索、页面和遥控器设置参考 [blbl-up](https://github.com/MyMaskKing/blbl-up/tree/7bb39bd5affe6227167d75e627cf1c616f55e225)，电视页面集中在 [lib/pages/tv](lib/pages/tv)。
 
-**[2.4.2 完整版下载与说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.0/PiliPlus-TV-2.4.0-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
+**[2.4.2 两版下载与说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)**　Android 7.0 及以上优先安装[完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk)。Android 4.0–6.0.1 请安装[兼容版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk)，操作见[兼容版指南](legacy/README.md)。以下功能和快捷键以完整版为准。
 
 电视版从 `2.3.0` 起使用三段版本号。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
 
@@ -16,14 +16,14 @@
 
 ## 安装
 
-完整版要求 API 24 及以上，支持 ARMv7、ARM64 和 x86_64。兼容版最低 API 14，另支持 32 位 x86。两者可以并存，数据和更新渠道各自独立。完整版使用应用内更新，已发布的 2.4.0 兼容版需手动下载带 `-Legacy` 的 APK 覆盖安装。
+完整版要求 API 24 及以上，支持 ARMv7、ARM64 和 x86_64。兼容版最低 API 14，另支持 32 位 x86。两者可以并存，数据和更新渠道各自独立。兼容版支持扫码登录、弹幕、空降助手、合集连播、番剧、部分 HLS 直播和普通投稿缓存，使用系统解码或兼容软解。需要更多解码器、高清 DASH 或多种登录方式时优先选完整版。
 
 在「设置 → 外观设置 → 运行模式」选择自动、精简或标准。自动模式在 Android 7 或 8、系统报告低内存、应用堆上限不高于 128 MB 或设备内存不高于 2048 MB 时启用精简界面。手动选标准可恢复原动画和图片预算。明确设置过的图片质量优先于自动设置，播放画质独立选择。
 
 将完整版 APK 复制到电视或盒子安装，也可以用已连接设备的 ADB 安装。
 
 ```powershell
-adb install -r PiliPlus-TV-2.4.0.apk
+adb install -r PiliPlus-TV-2.4.2.apk
 adb shell am start -n com.example.piliplus.tv/com.example.piliplus.MainActivity
 ```
 
@@ -205,7 +205,8 @@ ExoPlayer 播放点播视频遇到解码失败时，会尝试从当前进度重�
 - 「系统与更新 → 日志管理」可查看、清理和导出最近 40 条错误摘要或全部可解析的脱敏诊断记录。应用突然退出但错误为 0 条时，可查「系统记录的异常退出」。Android 11 及以上可读取[系统近期保留的本应用退出信息](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons%28java.lang.String,%20int,%20int%29)，可能含旧版本。清理应用日志不会清除系统记录。导出完整诊断时含退出时间与原因摘要。开启「记录错误日志」后，系统支持时还会标出退出前的播放内核。[Android 进程状态摘要](https://developer.android.com/reference/android/app/ActivityManager#setProcessStateSummary%28byte%5B%5D%29)仅传递固定的内核标记，不含播放地址或账号。标记用于复现问题，无法据此判定闪退原因。
 - 「导入 / 导出配置」支持系统文件选择器和应用目录，兼容旧版布局文件。导出内容包含手动固定的搜索关键词，排除登录凭据、代理地址、空降助手 ID、观看和搜索历史。导入后重启。
 - 「系统与更新 → 检查更新」可选择本地 APK，也可设置 HTTPS 电视版更新清单。默认读取 [android-tv 分支的更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。旧版首次升级可从 [电视版 Release](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-10) 下载 APK，或在旧版更新地址中填写该清单链接。自定义源可通过「更新地址 → 恢复默认地址」切回。本仓库的二维码、浏览器入口和复制链接位于「系统与更新 → 项目地址」。应用在安装前校验包名、版本、最低系统要求和签名，网络下载另外核对 SHA-256，校验通过后由 Android 确认安装。
-- 完整版默认通过 GitHub 更新。国内网络可在「设置 → 系统与更新 → 检查更新 → 更新地址 → 自定义地址」填入 `https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json`，然后在「下载源」选择「自动切换」。此时优先从 Gitee 下载，失败后尝试 GitHub 的同一份 APK。安装仍会核对包名、版本、签名和 SHA-256。兼容版请从 [Gitee 发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) 手动下载以 `-Legacy.apk` 结尾的安装包。
+- 完整版默认通过 GitHub 更新。国内网络可在「设置 → 系统与更新 → 检查更新 → 更新地址 → 自定义地址」填入 `https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json`，然后在「下载源」选择「自动切换」。此时优先从 Gitee 下载，失败后尝试 GitHub 的同一份 APK。安装仍会核对包名、版本、签名和 SHA-256。
+- 兼容版 2.4.0 首次请从 [Gitee 发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) 或 GitHub 下载 `-Legacy.apk` 覆盖安装。兼容版 2.4.2 起可在「设置 → 关于 → 检查更新」直接查询两个来源，不需要配置完整版更新地址。
 - 「检查更新 → 下载源」可指定清单原始地址、GitHub Releases 或自己的 HTTPS 镜像目录。镜像目录需提供同名同内容的 APK。Gitee 若没有返回断点数据，下载器会自动从头重下。
 - 合集、分 P、番剧及播放列表支持在播放控制栏直接选择「上一集」「下一集」。在「设置 → 播放器设置」或播放中的「更多设置」切换「播完自动下一集」，开启对应顺序播放，关闭对应播完暂停。自定义过控制栏的用户可在「控制栏按钮」中添加这两个按钮。
 
@@ -321,4 +322,4 @@ Windows 上准备好依赖后，运行 `pwsh -File tool/run_tv_remote_tests.ps1`
 
 ### 发布版本
 
-在 `pubspec.yaml` 的 `version` 字段填写三段版本号。开发中的兼容版使用独立清单 `tv-legacy.json` 和 `tv-legacy-gitee.json`。详见[兼容版发布准备](legacy/README.md#发布准备)。同次发布的两版共用三段版本号和一个标签。单独更新完整版时，兼容版沿用原版本。例如 `tv-v2.4.0` 对应 `PiliPlus-TV-2.4.0.apk` 和 `PiliPlus-TV-2.4.0-Legacy.apk`。Android 内部的 `versionCode` 由构建脚本按主版本号 × 10000000 加次版本号 × 100000 再加修订号计算。2.4.0 对应 20400000。`tv.json` 中的包名、文件大小、SHA-256 和镜像地址均须对应同一份完整版 APK。
+在 `pubspec.yaml` 的 `version` 字段填写三段版本号。兼容版 2.4.2 起使用独立清单 `tv-legacy.json` 和 `tv-legacy-gitee.json`。详见[兼容版发布准备](legacy/README.md#发布准备)。同次发布的两版共用三段版本号和一个标签。单独更新完整版时，兼容版沿用原版本。例如 `tv-v2.4.0` 对应 `PiliPlus-TV-2.4.0.apk` 和 `PiliPlus-TV-2.4.0-Legacy.apk`。Android 内部的 `versionCode` 由构建脚本按主版本号 × 10000000 加次版本号 × 100000 再加修订号计算。2.4.0 对应 20400000。`tv.json` 中的包名、文件大小、SHA-256 和镜像地址均须对应同一份完整版 APK。

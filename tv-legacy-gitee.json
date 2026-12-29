@@ -1,8 +1,8 @@
 {
   "package": "com.example.piliplus.tv.legacy",
-  "versionName": "2.4.0",
-  "versionCode": 20400000,
-  "size": 8993435,
-  "sha256": "62e7897c8c1f199b6ac10f2ec2bf7971a2b9755fa1f5253aa6327ed8d9f77fbc",
-  "notes": "Android 4.0 起可安装的独立兼容版"
+  "versionName": "2.4.2",
+  "versionCode": 20400002,
+  "size": 9528176,
+  "sha256": "bb1cc492a30ba2719af82f59081ad334d850227e6f9313dbcd424e0219e39cff",
+  "notes": "2.4.2 兼容版 · Android 4.0 起。2.4.0 用户首次请手动覆盖安装 -Legacy.apk。\n\n新增 TV 和网页扫码登录、合集与分 P 连播、动态、番剧、直播、云端历史与收藏、私信和普通投稿离线缓存。支持图片表情、楼中楼回复、选集、字幕与音量均衡。\n\n优化弹幕滚动和右侧菜单。空降助手新增线路诊断、搬运同步、自定义服务器和贡献统计。设置 → 关于 → 检查更新可查询 Gitee 和 GitHub，支持断点续传。\n\n兼容版采用系统解码或兼容软解，DASH 仍为实验功能。需要更多画质、播放器或登录方式时，Android 7.0 以上优先使用完整版。两版数据独立。"
 }
