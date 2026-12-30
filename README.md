@@ -167,9 +167,12 @@ cd PiliPlus
 
 ### 独立作品授权
 
-以下由本分支独立创作、可单独使用的文件采用 [MIT + NO CLAUDE 1.0（MITNC）](LICENSE-MITNC)，许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc)。
+以下由本分支独立创作、可单独使用的文件采用 [MIT + NO CLAUDE 1.0（MITNC）](LICENSE-MITNC)，许可文本来自 [the-shop/mitnc](https://github.com/the-shop/mitnc/blob/main/versions/MITNC-1.0/LICENSE)。
 
 - 独立工具包括 [弹幕运动分析](tool/tv_danmaku_motion.py)、[弹幕诊断日志分析](tool/tv_dm_trace.py)及其[回归测试](tool/tv_dm_trace_test.py)、[帧时间统计](tool/tv_frame_stats.dart)、[本地模拟服务](tool/tv_block_fixture.py) 和 [APK 校验](tool/verify_tv_apk.ps1)。
 - 原创宣传素材包括 [电视版介绍](docs/promo/README.md)、[宣传横幅](docs/promo/tv.svg) 和独立海报（[PNG](docs/promo/poster.png) · [SVG](docs/promo/poster.svg)）。
+- 独立测试报告包括 [2.2.1+16 发布前测试记录](TV_AUDIT.md) 的原创文字与编排。
 
-此项授权仅覆盖上述文件。应用源码和 APK 仍遵循 GPL-3.0，第三方代码、截图中的内容及商标不在此授权范围内。独立文件再分发时请随附完整的 LICENSE-MITNC。
+MITNC-1.0 含使用者限制，仅适用于上述独立作品中 ertcm 持有版权的部分。再分发这些作品时请随附完整的 [LICENSE-MITNC](LICENSE-MITNC)。此前版本已授予的许可继续有效。
+
+完整版和兼容版应用仍沿用 [GPL v3](LICENSE)，不附加 MITNC 限制。其他文件的原有许可不变。第三方组件、引用材料、截图内容和商标由各自权利人保留权利。

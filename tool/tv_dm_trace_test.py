@@ -1,5 +1,6 @@
 # Copyright (c) 2026 ertcm
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# See ../LICENSE-MITNC
 """Run with python tool/tv_dm_trace_test.py to check the local DM reader."""
 from contextlib import redirect_stdout
 from io import StringIO

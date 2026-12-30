@@ -1,3 +1,7 @@
+<!-- Copyright (c) 2026 ertcm
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+-->
+
 # PiliPlus TV，让遥控器接管播放
 
 ![PiliPlus TV 宣传横幅](tv.svg)

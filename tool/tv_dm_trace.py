@@ -1,5 +1,6 @@
 # Copyright (c) 2026 ertcm
-# SPDX-License-Identifier: LicenseRef-MITNC-1.0 (see ../LICENSE-MITNC)
+# SPDX-License-Identifier: LicenseRef-MITNC-1.0
+# See ../LICENSE-MITNC
 """Compare moving danmaku submissions with and without player controls.
 
 Reads local PiliPlus-DM logs. Only prints known counters, never raw log lines.

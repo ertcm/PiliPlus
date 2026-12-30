@@ -1,4 +1,10 @@
+<!-- Copyright (c) 2026 ertcm
+SPDX-License-Identifier: LicenseRef-MITNC-1.0
+-->
+
 # PiliPlus TV 2.2.1+16 发布前测试记录
+
+本报告的原创文字与编排 © 2026 ertcm，采用 [MITNC-1.0](LICENSE-MITNC)。测试事实、命令所调用的程序和引用的第三方材料不在此授权范围内。
 
 本轮测试于 2026 年 12 月 20 日完成。`2.2.1+16` 基于 `+15` 开发，实机测试分阶段使用开发包，安装包的版本号、签名与文件校验值请以 [GitHub 发布页](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.2.1-16) 为准。
 
