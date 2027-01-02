@@ -8,11 +8,11 @@
 | --- | --- | --- |
 | Android 4.0 至 6.0.1，API 14–23 | [PiliPlus-TV-2.4.4-Legacy.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy.apk) | 原生兼容版。支持 ARMv7、ARM64、x86 和 x86_64，提供系统解码和兼容软解。 |
 | Android 7.0 及以上的 ARM 设备，API 24+ | [PiliPlus-TV-2.4.4.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4.apk) | Flutter 完整版。支持 ARMv7、ARM64。可在外观设置切换运行模式。 |
-| x86、x86_64 | 兼容版 | x86_64 可保留 [2.4.3 完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)。ARM 旧版首次迁移请手动覆盖安装，见[升级说明](tv/arm-update-compatibility.md)。 |
+| x86、x86_64 | 兼容版 | x86_64 可保留 [2.4.3 完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)。旧版 x86_64 完整版请跳过 2.4.4 更新，见[升级说明](tv/arm-update-compatibility.md)。 |
 
 当前项目使用的 Flutter 引擎和完整版依赖将安装下限设为 API 24。Android 在启动前检查这一条件，应用内开关不能改变安装下限。兼容版采用独立包名 `com.example.piliplus.tv.legacy`，可与 `com.example.piliplus.tv` 并存。两版的本地数据与更新清单独立，同一账号可查看其云端收藏和观看记录。
 
-兼容版 2.4.0 首次升级需手动覆盖安装 2.4.2 兼容版，以后可在「设置 → 关于 → 检查更新」检查 GitHub 和 Gitee。完整版请选择不带 `-Legacy` 的 APK，直接覆盖安装。卸载会清除本机数据。
+兼容版 2.4.0 首次升级需手动覆盖安装 2.4.2 兼容版，以后可在「设置 → 关于 → 检查更新」检查 GitHub 和 Gitee。ARM32 和 ARM64 完整版可通过「系统与更新 → 检查更新」直接在线升级至 2.4.4。卸载会清除本机数据。
 
 兼容版 2.4.2 已加入扫码登录、评论、动态、部分 HLS 直播、番剧、离线缓存与实验性 DASH。完整版可选更多解码器和画质。参阅[兼容版说明](../legacy/README.md)。
 

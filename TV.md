@@ -6,7 +6,7 @@
 
 电视版从 `2.3.0` 起使用三段版本号。首页首行保留作者和发布日期。推荐、热门、排行榜、搜索、动态、收藏和 UP 主投稿等列表在有数据时显示发布时间。已发布的安装包以 [GitHub Releases](https://github.com/ertcm/PiliPlus/releases) 为准。
 
-2.3.2 为「在线检查」和启动时自动检查增加备用地址。默认的 GitHub Raw 清单请求失败或超过 4 秒时，会通过 GitHub 官方 API 读取同一分支的同一份清单。默认下载时优先使用 GitHub Releases，失败后尝试 GitHub API、Raw 上相同提交的安装包和清单列出的其它镜像。自定义清单不通过 GitHub API 重试，下载安装包时仍可使用清单内的镜像。旧版本若无法联网检查，可从上方发布页下载 APK 覆盖安装一次。
+2.3.2 为「在线检查」和启动时自动检查增加备用地址。默认的 GitHub Raw 清单请求失败或超过 4 秒时，会通过 GitHub 官方 API 读取同一分支的同一份清单。2.4.4 的默认清单优先从 GitHub Releases 下载，自动模式可回退到 Gitee 的同一份安装包。自定义清单不通过 GitHub API 重试，下载安装包时仍可使用清单内的镜像。若无法联网检查，也可从发布页下载对应的 APK。
 
 2.3.1 调整了[设置导航与分类](#设置导航与分类)。从侧栏进入设置时先选中顶部页签，按下键或确认键回到上次浏览的选项。长按上下键时高亮行随列表同步移动。升级后保留原有偏好。使用 ExoPlayer 播放网络点播视频时，若连续 20 秒播放位置和缓冲进度都没有变化且仍在缓冲，播放器会从原位置重试一次。再次超时可选择「重新加载」。
 
@@ -206,7 +206,7 @@ ExoPlayer 播放点播视频遇到解码失败时，会尝试从当前进度重�
 - 「网络设置 → 风控验证」提供 B 站返回的待验证请求，请按官方流程手动完成。有效期五分钟，验证信息仅保留在当前进程。播放或搜索遇到验证也可按确认进入。
 - 「系统与更新 → 日志管理」可查看、清理和导出最近 40 条错误摘要或全部可解析的脱敏诊断记录。应用突然退出但错误为 0 条时，可查「系统记录的异常退出」。Android 11 及以上可读取[系统近期保留的本应用退出信息](https://developer.android.com/reference/android/app/ActivityManager#getHistoricalProcessExitReasons%28java.lang.String,%20int,%20int%29)，可能含旧版本。清理应用日志不会清除系统记录。导出完整诊断时含退出时间与原因摘要。开启「记录错误日志」后，系统支持时还会标出退出前的播放内核。[Android 进程状态摘要](https://developer.android.com/reference/android/app/ActivityManager#setProcessStateSummary%28byte%5B%5D%29)仅传递固定的内核标记，不含播放地址或账号。标记用于复现问题，无法据此判定闪退原因。
 - 「导入 / 导出配置」支持系统文件选择器和应用目录，兼容旧版布局文件。导出内容包含手动固定的搜索关键词，排除登录凭据、代理地址、空降助手 ID、观看和搜索历史。导入后重启。
-- 「系统与更新 → 检查更新」可选择本地 APK，也可设置 HTTPS 电视版更新清单。默认读取 [android-tv 分支的更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。ARM 旧版首次升级到 2.4.4 请手动覆盖安装，x86_64 请保留 2.4.3。详见[架构和升级说明](docs/tv/arm-update-compatibility.md)。自定义源可通过「更新地址 → 恢复默认地址」切回。本仓库的二维码、浏览器入口和复制链接位于「系统与更新 → 项目地址」。应用在安装前校验包名、版本、最低系统要求和签名，网络下载另外核对 SHA-256，校验通过后由 Android 确认安装。
+- 「系统与更新 → 检查更新」可选择本地 APK，也可设置 HTTPS 电视版更新清单。默认读取 [android-tv 分支的更新清单](https://raw.githubusercontent.com/ertcm/PiliPlus/android-tv/tv.json)。ARM32 和 ARM64 设备可在线升级到 2.4.4。x86_64 设备请跳过该更新并保留 2.4.3。详见[架构和升级说明](docs/tv/arm-update-compatibility.md)。自定义源可通过「更新地址 → 恢复默认地址」切回。本仓库的二维码、浏览器入口和复制链接位于「系统与更新 → 项目地址」。应用在安装前校验包名、版本、最低系统要求和签名，网络下载另外核对 SHA-256，校验通过后由 Android 确认安装。
 - 完整版默认通过 GitHub 更新。国内网络可在「设置 → 系统与更新 → 检查更新 → 更新地址 → 自定义地址」填入 `https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json`，然后在「下载源」选择「自动切换」。此时优先从 Gitee 下载，失败后尝试 GitHub 的同一份 APK。安装仍会核对包名、版本、签名和 SHA-256。
 - 兼容版 2.4.0 首次请从 [Gitee 发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) 或 GitHub 下载 `-Legacy.apk` 覆盖安装。兼容版 2.4.2 起可在「设置 → 关于 → 检查更新」直接查询两个来源，不需要配置完整版更新地址。
 - 「检查更新 → 下载源」可指定清单原始地址、GitHub Releases 或自己的 HTTPS 镜像目录。镜像目录需提供同名同内容的 APK。Gitee 若没有返回断点数据，下载器会自动从头重下。

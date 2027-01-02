@@ -1,6 +1,6 @@
 # PiliPlus TV
 
-[![电视版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fertcm%2FPiliPlus%2Fandroid-tv%2Ftv.json&query=%24.variants%5B0%5D.versionName&label=TV&color=ba563d)](https://github.com/ertcm/PiliPlus/releases) [![Release 附件下载量（含校验文件）](https://img.shields.io/github/downloads/ertcm/PiliPlus/total?label=Asset%20downloads&color=27766d)](https://github.com/ertcm/PiliPlus/releases) [![GitHub Stars](https://img.shields.io/github/stars/ertcm/PiliPlus?style=flat&color=bd7924)](https://github.com/ertcm/PiliPlus/stargazers)
+[![电视版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fertcm%2FPiliPlus%2Fandroid-tv%2Ftv.json&query=%24.versionName&label=TV&color=ba563d)](https://github.com/ertcm/PiliPlus/releases) [![Release 附件下载量（含校验文件）](https://img.shields.io/github/downloads/ertcm/PiliPlus/total?label=Asset%20downloads&color=27766d)](https://github.com/ertcm/PiliPlus/releases) [![GitHub Stars](https://img.shields.io/github/stars/ertcm/PiliPlus?style=flat&color=bd7924)](https://github.com/ertcm/PiliPlus/stargazers)
 [![完整版 Android 7.0 起](https://img.shields.io/badge/Full-Android_7.0%2B-278056)](TV.md) [![兼容版 Android 4.0 起](https://img.shields.io/badge/Legacy-Android_4.0%2B-1669a1)](legacy/README.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE) [![抵制 Anthropic](https://img.shields.io/badge/BOYCOTT-Anthropic-B42318?style=flat-square)](#boycott-anthropic)
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用遥控器就能搜索、选集、播放和调整弹幕。电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。
@@ -9,7 +9,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 **Android 7.0 及以上的 ARM 设备选完整版，Android 4.0–6.0.1 或 x86 系列设备选兼容版。** 可在电视「设置 → 关于本机」中查看 Android 版本。
 
-**从 2.4.3 或更早的完整版升级**　ARM 设备请手动下载 2.4.4 完整版，直接覆盖安装一次，不要卸载。旧更新器无法识别架构，自动检查最高仍会显示 2.4.3。x86_64 设备请保留最后支持的完整版 2.4.3（[GitHub](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk) · [Gitee](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)），或另装兼容版。两版包名不同，账号、缓存和设置各自独立。
+**完整版在线升级**　Android 7.0 及以上的 ARM32 / ARM64 设备可直接在「设置 → 系统与更新 → 检查更新 → 在线检查」升级到 2.4.4。旧版也会收到更新提示。2.4.4 完整版不支持 x86_64，请在这类设备上跳过更新，继续使用 2.4.3（[GitHub](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk) · [Gitee](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)），或另装兼容版。两版包名不同，账号、缓存和设置各自独立。
 
 **兼容版 2.4.0 用户请先手动下载 `-Legacy.apk` 覆盖安装一次。** 从 2.4.2 起可在应用内检查更新。兼容版 2.4.2 如果无法连接 Gitee，可通过 GitHub 或手动覆盖升级。
 
@@ -37,7 +37,7 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 [国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/SHA256SUMS.txt) · [兼容版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/SHA256SUMS-Legacy.txt) · [兼容版源码](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy-Source.zip)
 
-从 2.4.4 起，完整版可在默认更新地址下把「下载源」设为 Gitee。若默认清单也无法读取，可按下面的步骤切换到国内更新清单。旧版 ARM 用户请先手动覆盖安装。
+从 2.4.4 起，完整版可在默认更新地址下把「下载源」设为 Gitee。若默认清单也无法读取，可按下面的步骤切换到国内更新清单。
 
 1. 依次打开「设置 → 系统与更新 → 检查更新 → 更新地址 → 自定义地址」。
 2. 填入下方地址，保存后把「下载源」设为「自动切换」。

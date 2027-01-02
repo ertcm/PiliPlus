@@ -1,15 +1,19 @@
 {
   "package": "com.example.piliplus.tv",
-  "versionCode": 20400003,
-  "size": 75184277,
-  "versionName": "2.4.3",
-  "apk": "https://raw.githubusercontent.com/ertcm/PiliPlus/9c4b2623e6fb984df968712f7086e8a44d07b6c2/PiliPlus-TV-2.4.3.apk",
-  "sha256": "7de8fb2f01dc8718f118a970183255e1f91ee9edb2d91f26837d7142f6c28bde",
-  "notes": "2.4.3 完整版（Android 7.0 起）。观看记录页长按菜单键搜索，短按管理。请直接覆盖安装完整版，保留本机数据。",
-  "mirrors": [
-    "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk",
-    "https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk"
+  "versionCode": 20400004,
+  "versionName": "2.4.4",
+  "minSdk": 24,
+  "abis": [
+    "armeabi-v7a",
+    "arm64-v8a"
   ],
+  "size": 51206263,
+  "sha256": "25a3c51b947c667de588bb75a2ae81a859b08e664a184defcfb02b26b18f1cf8",
+  "apk": "https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4.apk",
+  "mirrors": [
+    "https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4.apk"
+  ],
+  "notes": "2.4.4 完整版仅支持 Android 7.0 及以上 ARM 系统。支持切换下载渠道、仅当前视频分P顺序播放、批量屏蔽 UID，改善播放与评论加载。",
   "variants": [
     {
       "package": "com.example.piliplus.tv",
