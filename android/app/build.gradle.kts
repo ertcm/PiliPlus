@@ -50,6 +50,12 @@ android {
     }
 
     packagingOptions.jniLibs.useLegacyPackaging = true
+    // Both ARM system widths ship together. A developer can still explicitly
+    // request x86_64 for an emulator or reproduce the 2.4.3 build matrix.
+    if (providers.gradleProperty("tvIncludeX64").orNull != "true" &&
+        providers.gradleProperty("split-per-abi").orNull != "true") {
+        packaging.jniLibs.excludes.add("**/x86_64/*.so")
+    }
 
     val keyProperties = Properties().also {
         val properties = rootProject.file("key.properties")

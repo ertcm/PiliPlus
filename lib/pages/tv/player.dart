@@ -284,7 +284,9 @@ class TvPlayerState extends State<TvPlayer> {
         _leavePlayer();
         return;
       }
-      if (_hasStory) {
+      if (player.playRepeat == PlayRepeat.partsOnly) {
+        onDefault();
+      } else if (_hasStory) {
         _story(auto: true);
       } else if (_playlistAdvances) {
         _moveInQueue(true);

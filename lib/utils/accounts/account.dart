@@ -1,3 +1,5 @@
+import 'package:PiliPlus/utils/login_utils.dart';
+import 'package:PiliPlus/http/refresh.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/http/init.dart';
 import 'package:PiliPlus/models/common/account_type.dart';
@@ -53,12 +55,14 @@ class LoginAccount extends Account {
   @override
   @HiveField(0)
   final DefaultCookieJar cookieJar;
+  String? _accessKey;
   @override
   @HiveField(1)
-  final String? accessKey;
+  String? get accessKey => _accessKey;
+  String? _refresh;
   @override
   @HiveField(2)
-  final String? refresh;
+  String? get refresh => _refresh;
   @override
   @HiveField(3)
   final Set<AccountType> type;
@@ -148,6 +152,7 @@ class LoginAccount extends Account {
     'cookies': cookieJar.toJson(),
     'accessKey': accessKey,
     'refresh': refresh,
+    'expiresAt': ?expiresAt,
     'buvid': buvid,
     'type': type.map((i) => i.index).toList(),
   };
@@ -161,10 +166,11 @@ class LoginAccount extends Account {
 
   LoginAccount(
     this.cookieJar,
-    this.accessKey,
-    this.refresh, [
+    this._accessKey,
+    this._refresh, [
     Set<AccountType>? type,
     String? buvid,
+    this.expiresAt,
   ]) : type = type ?? {} {
     if (buvid != null) _buvid = buvid;
     cookieJar.setBuvid3();
@@ -176,7 +182,107 @@ class LoginAccount extends Account {
     json['refresh'],
     (json['type'] as Iterable?)?.map((i) => AccountType.values[i]).toSet(),
     json['buvid'],
+    json['expiresAt'] as int?,
   );
+
+  @HiveField(5)
+  int? expiresAt;
+  int _revision = 0;
+  int get revision => _revision;
+  static int get _nowInSeconds => DateTime.now().millisecondsSinceEpoch ~/ 1000;
+
+  Future<void>? _refreshing;
+
+  Future<void> refreshTokenIfNeeded([_]) {
+    if (retired ||
+        (_accessKey?.isEmpty ?? true) ||
+        (_refresh?.isEmpty ?? true)) {
+      return Future.value();
+    }
+    return _refreshing ??= _renew().whenComplete(() {
+      _refreshing = null;
+    });
+  }
+
+  Future<void> _renew() async {
+    try {
+      var expires = expiresAt;
+      if (expires == null) {
+        final info = (await RefreshHttp.oauthInfo(this)).dataOrNull;
+        if (retired || info == null) return;
+        final seconds = info['expires_in'];
+        if (info['mid'] != null && info['mid'].toString() != _midStr) return;
+        if (seconds is! int) return;
+        expiresAt = expires = _nowInSeconds + seconds;
+        await onChange();
+      }
+      if (retired || expires - _nowInSeconds >= 5 * Duration.secondsPerDay) {
+        return;
+      }
+      final response = (await RefreshHttp.refreshToken(this)).dataOrNull;
+      if (retired || response == null || response['status'] != 0) return;
+
+      final token = response['token_info'] as Map;
+      if (token['mid'] != null && token['mid'].toString() != _midStr) return;
+      final accessKey = token['access_token'] as String;
+      final refresh = token['refresh_token'] as String;
+      final seconds = token['expires_in'] as int;
+      if (accessKey.isEmpty || refresh.isEmpty || seconds <= 0) return;
+      final cookies = (response['cookie_info'] as Map)['cookies'] as List;
+      final updated = <String, SerializableCookie>{};
+      const fields = {
+        'SESSDATA',
+        'bili_jct',
+        'DedeUserID',
+        'DedeUserID__ckMd5',
+        'sid',
+      };
+      for (final raw in cookies.whereType<Map>()) {
+        final name = raw['name'];
+        final value = raw['value'];
+        if (name is! String ||
+            !fields.contains(name) ||
+            value is! String ||
+            value.isEmpty) {
+          continue;
+        }
+        if (name == 'DedeUserID' && value != _midStr) return;
+        updated[name] = SerializableCookie(
+          Cookie(name, value)..setBiliDomain(),
+        );
+      }
+      final session = updated['SESSDATA']?.cookie.value;
+      if (session == null ||
+          !updated.containsKey('bili_jct') ||
+          !updated.containsKey('DedeUserID')) {
+        return;
+      }
+      final confirmed = await RefreshHttp.confirmRefresh(
+        this,
+        session: session,
+      );
+      if (retired || !confirmed.isSuccess) return;
+
+      // Validate the entire response before replacing stored credentials.
+      final now = _nowInSeconds;
+      updated['b_nut'] = SerializableCookie(
+        Cookie('b_nut', now.toString())..setBiliDomain(),
+      );
+      final domain = cookieJar.domainCookies['bilibili.com'] ??= {};
+      (domain['/'] ??= {}).addAll(updated);
+      _accessKey = accessKey;
+      _refresh = refresh;
+      expiresAt = now + seconds;
+      _revision++;
+      grpcHeaders.addAll(GrpcHeaders.newHeaders(this));
+      await onChange();
+      if (!retired && identical(Accounts.main, this)) {
+        await LoginUtils.setWebCookie(this);
+      }
+    } catch (_) {
+      // Startup renewal is best effort. Never log or copy a credential response.
+    }
+  }
 
   @override
   int get hashCode => mid.hashCode;

@@ -84,6 +84,7 @@ class _TvCommentsState extends State<TvComments> {
   final scroll = ScrollController();
   final items = <TvComment>[];
   int sort = 1, tab = 1, row = -1, page = 1, generation = 0;
+  final _seenOffsets = <String>{};
   String offset = '';
   String? error;
   bool loading = false, more = true, pending = false, disabled = false;
@@ -166,7 +167,7 @@ class _TvCommentsState extends State<TvComments> {
           root = data.parent ?? root;
           disabled = data.disabled;
           batch.addAll(data.items);
-          more = data.next.isNotEmpty && data.next != offset;
+          more = data.next.isNotEmpty && _seenOffsets.add(data.next);
           offset = data.next;
         } catch (_) {
           if (!active()) return const [];
@@ -239,7 +240,9 @@ class _TvCommentsState extends State<TvComments> {
       final next = data.cursor?.paginationReply?.nextOffset ?? '';
       more = login
           ? (data.replies?.length ?? 0) >= 20
-          : data.cursor?.isEnd != true && next.isNotEmpty && next != offset;
+          : data.cursor?.isEnd != true &&
+                next.isNotEmpty &&
+                _seenOffsets.add(next);
       offset = next;
       final pinned = data.top?.upper;
       if (page == 1 && pinned?.rpid != null) {
@@ -355,6 +358,7 @@ class _TvCommentsState extends State<TvComments> {
     items.clear();
     _tops.length = 1;
     lastRow = 0;
+    _seenOffsets.clear();
     offset = '';
     row = -1;
     page = 1;

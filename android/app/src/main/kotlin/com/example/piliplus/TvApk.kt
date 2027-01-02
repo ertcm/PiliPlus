@@ -26,6 +26,13 @@ internal fun inspectTvApk(activity: Context, file: File, digest: String? = null)
     fun code(info:PackageInfo) = if(Build.VERSION.SDK_INT>=28) info.longVersionCode else info.versionCode.toLong()
     require(apk.packageName==app.packageName) {"此安装包不属于本电视版"}
     require(!signers(app).isNullOrEmpty() && signers(apk)==signers(app)) {"签名不一致，已停止更新"}
+    java.util.zip.ZipFile(file).use { zip ->
+        val intel = Build.SUPPORTED_ABIS.firstOrNull()?.startsWith("x86") == true
+        require(Build.SUPPORTED_ABIS.any { abi ->
+            if (intel && !abi.startsWith("x86")) return@any false
+            zip.getEntry("lib/$abi/libapp.so") != null && zip.getEntry("lib/$abi/libflutter.so") != null
+        }) { "安装包与当前系统架构不兼容" }
+    }
     require(code(apk)>code(app)) {"安装包没有比当前版本更新"}
     require((apk.applicationInfo?.minSdkVersion ?: 24)<=Build.VERSION.SDK_INT) {"此版本需要更高版本的 Android"}
     return mapOf("code" to code(apk), "version" to (apk.versionName ?: ""),

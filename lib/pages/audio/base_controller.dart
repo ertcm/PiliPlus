@@ -256,6 +256,7 @@ mixin BaseAudioController<T>
             shutdownTimerService.handleWaiting();
           } else {
             switch (playMode.value) {
+              case .partsOnly:
               case .pause:
                 break;
               case .listOrder:

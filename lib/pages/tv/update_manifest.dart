@@ -9,8 +9,10 @@ const tvGithubContents =
 Future<TvRelease> tvReadManifest(
   Uri source,
   String package,
-  Future<Object?> Function(Uri) read,
-) async {
+  Future<Object?> Function(Uri) read, {
+  int? sdk,
+  List<String> abis = const [],
+}) async {
   final Object? data;
   if (source.toString() == tvGithubFeed) {
     try {
@@ -18,12 +20,12 @@ Future<TvRelease> tvReadManifest(
       data = await read(source).timeout(const Duration(seconds: 4));
     } on Exception {
       final fallback = await read(Uri.parse(tvGithubContents));
-      return TvRelease.from(fallback, source, package);
+      return tvSelectRelease(fallback, source, package, sdk, abis);
     }
   } else {
     data = await read(source);
   }
-  return TvRelease.from(data, source, package);
+  return tvSelectRelease(data, source, package, sdk, abis);
 }
 
 bool tvCheckDue(DateTime now, int timestamp) {
@@ -51,6 +53,61 @@ bool tvSecureUpdate(Uri? uri) =>
     uri.host.isNotEmpty &&
     uri.userInfo.isEmpty &&
     !uri.hasFragment;
+
+// The root remains the universal artifact for pre-variant clients.
+// Each optional variant is a complete, independently hashed release record.
+TvRelease tvSelectRelease(
+  Object? data,
+  Uri source,
+  String package,
+  int? sdk,
+  List<String> abis,
+) {
+  if (data is! Map || data['package'] != package) {
+    throw const FormatException('更新产品不匹配');
+  }
+  final variants = data['variants'];
+  if (variants != null && variants is! List) {
+    throw const FormatException('分包清单格式错误');
+  }
+  TvRelease? best;
+  // A translation layer on an Intel TV is not a supported native ARM OS.
+  final osAbis = abis.firstOrNull?.startsWith('x86') == true
+      ? abis.where((abi) => abi.startsWith('x86')).toList()
+      : abis;
+  var rank = osAbis.length + 1;
+  for (final entry in [data, if (variants is List) ...variants]) {
+    if (entry is! Map || entry['package'] != package) continue;
+    final min = entry['minSdk'] ?? 24;
+    final supported = entry['abis'];
+    if (min is! int || min < 1 || min > (sdk ?? 24)) continue;
+    if (supported == null && !identical(entry, data)) continue;
+    if (supported != null && (supported is! List || supported.isEmpty)) {
+      continue;
+    }
+    // Prefer the universal full APK for the same version. Never route
+    // a 32-bit system to a different application or require a CPU probe.
+    final osRank = supported is List
+        ? osAbis.indexWhere(supported.contains)
+        : 0;
+    if (osRank < 0) continue;
+    final universal =
+        supported == null ||
+        const [
+          'arm64-v8a',
+          'armeabi-v7a',
+        ].every((id) => (supported as List).contains(id));
+    final priority = universal ? 0 : osRank + 1;
+    final candidate = TvRelease.from(entry, source, package);
+    if (best == null ||
+        candidate.code > best.code ||
+        candidate.code == best.code && priority < rank) {
+      best = candidate;
+      rank = priority;
+    }
+  }
+  return best ?? (throw const FormatException('当前系统或处理器无兼容的更新，请保留已安装版本'));
+}
 
 class TvRelease {
   const TvRelease(
@@ -115,7 +172,7 @@ class TvRelease {
   }
 }
 
-const tvDownloadModes = ['自动切换', '清单原始地址', 'GitHub Releases', '自定义镜像'];
+const tvDownloadModes = ['自动切换', '清单原始地址', 'GitHub Releases', '自定义镜像', 'Gitee'];
 
 List<Uri> tvDownloadUrls(
   TvRelease release,
@@ -128,7 +185,12 @@ List<Uri> tvDownloadUrls(
   if (official && RegExp(r'^\d+\.\d+\.\d+$').hasMatch(release.name)) {
     // Archived manifests used a build suffix in both the tag and filename.
     for (final tag in [release.name, '${release.name}-${release.code}']) {
-      if (file == 'PiliPlus-TV-$tag.apk') {
+      if ([
+        '',
+        '-arm64-v8a',
+        '-armeabi-v7a',
+        '-x86_64',
+      ].any((suffix) => file == 'PiliPlus-TV-$tag$suffix.apk')) {
         asset = Uri.https(
           'github.com',
           '/ertcm/PiliPlus/releases/download/tv-v$tag/$file',
@@ -148,6 +210,16 @@ List<Uri> tvDownloadUrls(
           pathSegments: [...base.pathSegments.where((v) => v.isNotEmpty), file],
         )
       : null;
+  if (mode == 4) {
+    if (!official || asset == null) return [];
+    final expected = Uri.https(
+      'gitee.com',
+      asset.path.replaceFirst('/ertcm/PiliPlus/', '/ertcm/PiliPlus-TV/'),
+    );
+    return [
+      if ([release.apk, ...release.mirrors].contains(expected)) expected,
+    ];
+  }
   if (mode == 2 && asset != null) return [asset];
   final path = release.apk.pathSegments;
   final contents =

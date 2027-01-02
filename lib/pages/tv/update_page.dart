@@ -60,10 +60,14 @@ class TvUpdatePage extends StatefulWidget {
     required this.prepare,
     required this.install,
     required this.abort,
+    this.channel,
+    this.changeChannel,
     this.resume = false,
     this.background = false,
     this.onBackground,
   });
+  final String Function()? channel;
+  final Future<void> Function()? changeChannel;
   final String title, notes;
   final bool online;
   final Future<TvVerifiedApk> Function(
@@ -195,7 +199,17 @@ class _TvUpdatePageState extends State<TvUpdatePage> {
     }
   }
 
+  Future<void> _change() async {
+    if (active || apk != null || widget.channel == null) return;
+    await widget.changeChannel?.call();
+    if (mounted) setState(() {});
+  }
+
   void _key(TvKey key) {
+    if (key == TvKey.menu) {
+      _change();
+      return;
+    }
     if (key == TvKey.back) {
       _close();
       return;
@@ -248,6 +262,14 @@ class _TvUpdatePageState extends State<TvUpdatePage> {
                     ),
                   ),
                   const SizedBox(height: 20),
+                  if (apk == null && !active && widget.channel != null)
+                    GestureDetector(
+                      onTap: _change,
+                      child: Text(
+                        '本次渠道    ${widget.channel!()}    ·    菜单键切换',
+                        style: const TextStyle(fontSize: 17),
+                      ),
+                    ),
                   if (apk == null && !active && widget.notes.isNotEmpty)
                     Flexible(
                       child: SingleChildScrollView(
@@ -296,7 +318,7 @@ class _TvUpdatePageState extends State<TvUpdatePage> {
                       file.path.contains('/Download/')
                           ? '安装包已保存，可从文件管理器打开'
                           : '安装包在应用缓存，可从「检查更新」导出至 Download',
-                      style: TextStyle(color: soft),
+                      style: const TextStyle(color: soft),
                     ),
                     const SizedBox(height: 8),
                     Text(file.path, style: const TextStyle(height: 1.45)),

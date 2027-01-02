@@ -1,3 +1,5 @@
+import 'package:PiliPlus/utils/video_utils.dart';
+
 import 'dart:async' show StreamSubscription, Timer, unawaited;
 import 'dart:convert' show ascii, utf8;
 import 'dart:io' show Platform;
@@ -1153,6 +1155,15 @@ class PlPlayerController with BlockConfigMixin, AudioNormalizationMixin {
       'video-rotate': ?rotate?.toString(),
     };
 
+    // Per-open mpv options only. Media3 has its own HTTP data source.
+    if (!isLive &&
+        dataSource is NetworkSource &&
+        VideoUtils.boundedAkamai(
+          dataSource.videoSource,
+          dataSource.audioSource,
+        )) {
+      extras['stream-lavf-o'] = 'request_size=4194304';
+    }
     String video = dataSource is FileSource && dataSource.parts.isNotEmpty
         ? progressivePlaylist(dataSource.parts)
         : dataSource.videoSource;

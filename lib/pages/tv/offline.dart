@@ -118,7 +118,15 @@ Future<void> chooseTvDownload(
       '缓存画质',
       [for (final v in qualities) v.desc],
       initial: qualities
-          .indexOf(source.currentVideoQa.value ?? qualities.first)
+          .indexWhere(
+            (v) =>
+                v.code ==
+                GStorage.setting.get(
+                  'tv.download.video',
+                  defaultValue:
+                      source.currentVideoQa.value?.code ?? Pref.defaultVideoQa,
+                ),
+          )
           .clamp(0, qualities.length - 1),
     );
     if (q == null || !context.mounted || !active()) return;
@@ -127,8 +135,12 @@ Future<void> chooseTvDownload(
       for (final a in source.data.dash?.audio ?? [])
         AudioQuality.fromCode(a.id),
     }.toList()..sort((a, b) => b.rank.compareTo(a.rank));
-    var audio =
-        source.currentAudioQa ?? AudioQuality.fromCode(Pref.defaultAudioQa);
+    var audio = AudioQuality.fromCode(
+      GStorage.setting.get(
+        'tv.download.audio',
+        defaultValue: source.currentAudioQa?.code ?? Pref.defaultAudioQa,
+      ),
+    );
     if (audios.length > 1) {
       final a = await chooseTv(context, '缓存音质', [
         for (final v in audios) v.desc,
@@ -153,6 +165,11 @@ Future<void> chooseTvDownload(
         1) {
       return;
     }
+    if (!active()) return;
+    await GStorage.setting.putAll({
+      if (qualities.length > 1) 'tv.download.video': quality.code,
+      if (audios.length > 1) 'tv.download.audio': audio.code,
+    });
     int added = 0, skipped = 0;
     for (final task in selected) {
       if (!active()) break;

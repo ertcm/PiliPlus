@@ -67,6 +67,9 @@ internal class TvDevice(private val activity: Activity) {
                         result.error("UPDATE","无法启动下载，请在前台重试",null)
                     }
                 }
+                "updateTarget" -> result.success(mapOf(
+                    "sdk" to Build.VERSION.SDK_INT, "abis" to Build.SUPPORTED_ABIS.toList()
+                ))
                 "updateState" -> result.success(TvUpdateService.state)
                 "updatePause" -> {
                     TvUpdateService.pause()

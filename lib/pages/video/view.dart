@@ -309,6 +309,35 @@ class _VideoDetailPageVState extends State<VideoDetailPageV>
         case PlayRepeat.listCycle:
         case PlayRepeat.autoPlayRelated:
           exitFlag = !introController.nextPlay();
+        case PlayRepeat.partsOnly:
+          final intro = introController;
+          if (intro is UgcIntroController) {
+            final pages = intro.videoDetail.value.pages;
+            final index =
+                pages?.indexWhere(
+                  (p) => p.cid == videoDetailController.cid.value,
+                ) ??
+                -1;
+            if (pages != null &&
+                index >= 0 &&
+                index + 1 < pages.length &&
+                pages[index + 1].cid != null) {
+              intro.onChangeEpisode(pages[index + 1]);
+              exitFlag = false;
+            }
+          } else if (intro is LocalIntroController) {
+            final index = intro.index.value;
+            if (index >= 0 && index + 1 < intro.list.length) {
+              final current = intro.list[index], next = intro.list[index + 1];
+              if (current.ep == null &&
+                  current.avid > 0 &&
+                  next.ep == null &&
+                  current.avid == next.avid) {
+                intro.playIndex(index + 1);
+                exitFlag = false;
+              }
+            }
+          }
         case PlayRepeat.pause:
       }
     }

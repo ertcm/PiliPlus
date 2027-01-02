@@ -41,6 +41,7 @@ void main() {
   Completer<void>? recommendationGate;
   final hotPages = <int>[];
   var hotUnavailable = false;
+  var recommendationUnavailable = false;
   var historyHasCard = false;
   late Directory scratch;
   final calls = <String>[];
@@ -87,6 +88,17 @@ void main() {
           }
           if (options.path == Api.liveFeedIndex && liveGate != null) {
             await liveGate!.future;
+          }
+          if (options.path == Api.recommendListWeb &&
+              recommendationUnavailable) {
+            handler.resolve(
+              Response<dynamic>(
+                requestOptions: options,
+                statusCode: 200,
+                data: {'code': -503, 'message': 'offline'},
+              ),
+            );
+            return;
           }
           if (options.path == Api.recommendListWeb &&
               recommendationGate != null) {
@@ -1247,6 +1259,25 @@ void main() {
         .widget<CustomScrollView>(find.byType(CustomScrollView))
         .controller!
         .offset;
+
+    testWidgets(
+      'first recommendation failure offers retry and retains recovered content',
+      (tester) async {
+        recommendationUnavailable = true;
+        addTearDown(() => recommendationUnavailable = false);
+        await start(tester, {SettingBoxKey.enableSaveLastData: true});
+        expect(find.text('重新加载'), findsOneWidget);
+        recommendationUnavailable = false;
+        await press(tester, ok);
+        expect(recommendations(), 2);
+        expect(find.text('重新加载'), findsNothing);
+        recommendationUnavailable = true;
+        await press(tester, menu);
+        expect(recommendations(), 3);
+        expect(find.text('重新加载'), findsNothing);
+        await tester.pumpWidget(const SizedBox.shrink());
+      },
+    );
 
     testWidgets('opening settings from home handles repeats before layout', (
       tester,

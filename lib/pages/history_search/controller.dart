@@ -33,9 +33,12 @@ class HistorySearchController
       account: account,
     );
     if (res.isSuccess) {
-      loadingState
-        ..value.data!.removeAt(index)
-        ..refresh();
+      if (isClosed || !identical(account, Accounts.history)) return;
+      final items = loadingState.value.dataOrNull;
+      items?.removeWhere(
+        (item) => item.kid == kid && item.history.business == business,
+      );
+      loadingState.refresh();
       SmartDialog.showToast('已删除');
     } else {
       res.toast();
@@ -58,7 +61,20 @@ class HistorySearchController
           account: account,
         );
         if (response.isSuccess) {
-          afterDelete(removeList);
+          if (!isClosed && identical(account, Accounts.history)) {
+            final current = loadingState.value.dataOrNull;
+            final keys = removeList
+                .map((e) => (e.history.business, e.kid))
+                .toSet();
+            // afterDelete optimizes equal lengths by clearing the list. Pass
+            // only matching objects from the current search, never a stale set.
+            if (current != null) {
+              final matching = current
+                  .where((e) => keys.contains((e.history.business, e.kid)))
+                  .toSet();
+              if (matching.isNotEmpty) await afterDelete(matching);
+            }
+          }
           SmartDialog.showToast('已删除');
         } else {
           response.toast();

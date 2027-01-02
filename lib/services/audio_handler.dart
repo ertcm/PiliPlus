@@ -99,7 +99,12 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
 
   // Keep one media item per player route even through long "play all" sessions.
   final _item = <String, MediaItem>{};
-  bool enableBackgroundPlay = Pref.enableBackgroundPlay;
+  bool _enabled = Pref.enableBackgroundPlay;
+  bool get enableBackgroundPlay => _enabled;
+  set enableBackgroundPlay(bool value) {
+    if (_enabled && !value) clear();
+    _enabled = value;
+  }
 
   bool Function()? isPlaying;
   Future<void>? Function()? onPlay;
@@ -376,6 +381,10 @@ class VideoPlayerServiceHandler extends BaseAudioHandler with SeekHandler {
     if (_item.isEmpty) return;
     final active = _item.keys.last == herotag;
     _item.remove(herotag);
+    if (active && _item.isEmpty) {
+      clear();
+      return;
+    }
     if (active && _item.isNotEmpty) {
       _lastConfig = null;
       setMediaItem(_item.values.last);

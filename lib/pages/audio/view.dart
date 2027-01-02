@@ -1289,7 +1289,7 @@ class _AudioPageState extends State<AudioPage> {
 
 extension on PlayRepeat {
   IconData get icon => switch (this) {
-    .pause => Icons.pause_rounded,
+    .pause || .partsOnly => Icons.pause_rounded,
     .listOrder => Icons.keyboard_double_arrow_right_rounded,
     .singleCycle => Icons.play_circle_outline_rounded,
     .listCycle => Icons.sync_rounded,

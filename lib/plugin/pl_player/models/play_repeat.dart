@@ -6,11 +6,15 @@ enum PlayRepeat implements EnumWithLabel {
   singleCycle('单个循环'),
   listCycle('列表循环'),
   autoPlayRelated('自动连播'),
+  partsOnly('仅当前视频分P顺序播放'),
   ;
 
   @override
   final String label;
   bool get advancesEpisode =>
-      this == listOrder || this == listCycle || this == autoPlayRelated;
+      this == listOrder ||
+      this == listCycle ||
+      this == autoPlayRelated ||
+      this == partsOnly;
   const PlayRepeat(this.label);
 }

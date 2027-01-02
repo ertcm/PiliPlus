@@ -1,3 +1,5 @@
+import 'package:PiliPlus/utils/global_data.dart';
+import 'package:PiliPlus/pages/blacklist/uid_list.dart';
 import 'package:PiliPlus/common/widgets/color_palette.dart';
 import 'package:PiliPlus/pages/tv/later.dart';
 import 'package:PiliPlus/pages/tv/color_wheel.dart';
@@ -1597,8 +1599,14 @@ class _TvHomeState extends State<TvHome> {
           }
           if (mounted && source == feed && source.currentAccount) {
             setState(() {
-              feed.items.remove(item);
-              if (item.historyKey != null && source.librarySearch.isNotEmpty) {
+              if (item.historyKey != null) {
+                feed.items.removeWhere(
+                  (entry) => entry.historyKey == item.historyKey,
+                );
+              } else {
+                feed.items.remove(item);
+              }
+              if (item.historyKey != null) {
                 // Search uses page numbers. Re-read the overlap after a removal.
                 feed.accountForRemoval([item.historyKey!]);
               }

@@ -1,3 +1,4 @@
+import 'package:PiliPlus/grpc/reply_page_window.dart';
 import 'package:PiliPlus/common/constants.dart';
 import 'package:PiliPlus/grpc/bilibili/main/community/reply/v1.pb.dart';
 import 'package:PiliPlus/grpc/bilibili/pagination.pb.dart';
@@ -110,7 +111,7 @@ abstract final class ReplyGrpc {
     Int64? rpid,
     required Mode mode,
     required String? offset,
-    // Int64? cursorNext,
+    ReplyPageWindow? window,
   }) async {
     final res = await GrpcReq.request(
       GrpcUrl.mainList,
@@ -149,14 +150,16 @@ abstract final class ReplyGrpc {
       }
 
       if (response.replies.isEmpty && !response.hasUpTop()) {
-        final offset = response.paginationReply.nextOffset;
-        if (offset.isNotEmpty && !response.cursor.isEnd) {
+        final pages = window ?? ReplyPageWindow(offset);
+        final next = response.paginationReply.nextOffset;
+        if (pages.canAdvance(next, end: response.cursor.isEnd)) {
           return mainList(
             type: type,
             oid: oid,
             rpid: rpid,
             mode: mode,
-            offset: offset,
+            offset: next,
+            window: pages,
           );
         }
       }

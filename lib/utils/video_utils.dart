@@ -36,12 +36,17 @@ abstract final class VideoUtils {
   static const _proxyTf = 'proxy-tf-all-ws.bilivideo.com';
 
   static final _mirrorRegex = RegExp(
-    r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)/upgcxcode',
+    r'^https?://(?:upos-\w+-(?!302)\w+|(?:upos|proxy)-tf-[^/]+)\.(?:bilivideo|akamaized)\.(?:com|net)(?::\d{1,5})?/upgcxcode',
   );
 
   static final _mCdnTfRegex = RegExp(
     r'^https?://(?:(?:(?:\d{1,3}\.){3}\d{1,3}|[^/]+\.mcdn\.bilivideo\.(?:com|cn|net))(?:\:\d{1,5})?/v\d/resource)',
   );
+
+  static bool boundedAkamai(String video, String? audio) {
+    bool matches(String s) => Uri.tryParse(s)?.host == CDNService.akamai.host;
+    return matches(video) && (audio == null || audio.isEmpty || matches(audio));
+  }
 
   static String getCdnUrl(
     Iterable<String> urls, {
@@ -84,9 +89,9 @@ abstract final class VideoUtils {
           mcdnUpgcxcode = url;
         } else {
           if (defaultCDNService == CDNService.backupUrl) {
-            return url;
+            return _standardPort(url);
           }
-          return _mirror(url, uri, defaultCDNService.host);
+          return _mirror(_standardPort(url), uri, defaultCDNService.host);
         }
       }
 
@@ -126,6 +131,12 @@ abstract final class VideoUtils {
             defaultCDNService.host ?? CDNService.ali.host,
           );
   }
+
+  // Keep the signed path and query byte-for-byte, including repeated keys.
+  static String _standardPort(String url) => url.replaceFirstMapped(
+    RegExp(r'^(https://[^/:]+):[0-9]{1,5}/'),
+    (m) => '${m[1]}/',
+  );
 
   static String _mirror(String source, Uri uri, String? target) {
     if (target == null || uri.host == target || uri.userInfo.isNotEmpty) {

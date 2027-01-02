@@ -102,19 +102,28 @@ Future<TvRelease> _fetchRelease(
   HttpClient client,
   Uri uri,
   String package,
-) => tvReadManifest(uri, package, (endpoint) async {
-  final body = <int>[];
-  await for (final bytes in (await _get(
-    client,
-    endpoint,
-  )).timeout(const Duration(seconds: 15))) {
-    if (body.length + bytes.length > 65536) {
-      throw const FormatException('更新清单过大');
-    }
-    body.addAll(bytes);
-  }
-  return jsonDecode(utf8.decode(body));
-});
+) async {
+  final target = await _device.invokeMapMethod<String, dynamic>('updateTarget');
+  return tvReadManifest(
+    uri,
+    package,
+    (endpoint) async {
+      final body = <int>[];
+      await for (final bytes in (await _get(
+        client,
+        endpoint,
+      )).timeout(const Duration(seconds: 15))) {
+        if (body.length + bytes.length > 65536) {
+          throw const FormatException('更新清单过大');
+        }
+        body.addAll(bytes);
+      }
+      return jsonDecode(utf8.decode(body));
+    },
+    sdk: target?['sdk'] as int?,
+    abis: (target?['abis'] as List?)?.cast<String>() ?? const [],
+  );
+}
 
 Future<void> tvAutoUpdate(BuildContext ctx) async {
   const key = 'tv.autoChecked';
@@ -178,7 +187,9 @@ Future<Map<String, dynamic>> _state() async =>
 int get _mode =>
     tvPref('tv.downloadMode', 0).clamp(0, tvDownloadModes.length - 1);
 
-Future<void> _changeSource(BuildContext context) async {
+String get tvDefaultChannel => tvDownloadModes[_mode];
+
+Future<void> tvChangeSource(BuildContext context) async {
   final index = await chooseTv(
     context,
     '下载源    自动模式优先使用 GitHub Releases',
@@ -379,7 +390,7 @@ Future<void> tvUpdate(
       return;
     }
     if (i == 6) {
-      await _changeSource(ctx);
+      await tvChangeSource(ctx);
       return;
     }
     if (i == 7) {
@@ -495,14 +506,23 @@ Future<void> tvUpdate(
         ? null
         : info;
     final online = release != null || active;
-    final urls = release == null
-        ? <Uri>[]
-        : tvDownloadUrls(
-            release,
-            _mode,
-            tvPref('tv.downloadMirror', ''),
-            official: location == tvGithubFeed,
-          );
+    final choices = <int, List<Uri>>{};
+    if (release != null) {
+      final official = location == tvGithubFeed;
+      final mirror = tvPref('tv.downloadMirror', '');
+      for (final mode in [0, 1, 2, 4, 3]) {
+        if (mode == 2 && !official || mode == 3 && mirror.isEmpty) continue;
+        final urls = tvDownloadUrls(release, mode, mirror, official: official);
+        if (urls.isEmpty ||
+            mode == 2 && urls.first.host != 'github.com' ||
+            mode == 3 && urls.first.host != Uri.tryParse(mirror)?.host) {
+          continue;
+        }
+        choices[mode] = mode == 0 ? urls : [urls.first];
+      }
+    }
+    var selected = choices.containsKey(_mode) ? _mode : 0;
+    final unavailable = !choices.containsKey(_mode);
     var attach = active;
     if (i == 3 || cached) await _device.invokeMethod<void>('updateDismiss');
     if (!ctx.mounted || (!fromNotice && ModalRoute.isCurrentOf(ctx) != true)) {
@@ -521,7 +541,16 @@ Future<void> tvUpdate(
             : '发现新版本    ${release.name}',
         notes: release == null
             ? ''
-            : '${release.notes}\n\n下载来源    ${urls.first.host}${urls.length > 1 ? '    ·    失败自动切换' : ''}\n校验通过后自动打开系统安装器。',
+            : '${unavailable ? "默认渠道暂不可用，请确认本次渠道。\n" : ""}${release.notes}\n校验通过后自动打开系统安装器。',
+        channel: choices.isEmpty ? null : () => tvDownloadModes[selected],
+        changeChannel: () async {
+          final list = choices.keys.toList();
+          final pick = await chooseTv(ctx, '本次下载渠道 · 不改变默认设置', [
+            for (final id in list)
+              '${tvDownloadModes[id]} · ${choices[id]!.first.host}',
+          ], initial: list.indexOf(selected));
+          if (pick != null) selected = list[pick];
+        },
         online: online,
         background: online,
         resume: active || i == 5,
@@ -538,7 +567,7 @@ Future<void> tvUpdate(
           attach = false;
           return _online(
             release: release,
-            urls: urls,
+            urls: choices[selected] ?? const [],
             attach: resume,
             report: report,
             cancelled: cancelled,

@@ -111,6 +111,15 @@ void main() {
         expect(find.text('已请求安装'), findsOneWidget);
       } else {
         expect(find.text('下载安装包'), findsOneWidget);
+        final before = GStorage.setting.get('tv.downloadMode');
+        await tester.sendKeyEvent(LogicalKeyboardKey.contextMenu);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('本次下载渠道'), findsOneWidget);
+        await tester.sendKeyEvent(LogicalKeyboardKey.arrowDown);
+        await tester.sendKeyEvent(LogicalKeyboardKey.enter);
+        await tester.pumpAndSettle();
+        expect(find.textContaining('清单原始地址'), findsOneWidget);
+        expect(GStorage.setting.get('tv.downloadMode'), before);
         expect(find.text('安装（选择安装器）'), findsNothing);
       }
       await tester.sendKeyEvent(LogicalKeyboardKey.escape);

@@ -495,6 +495,33 @@ extension _Settings on _TvHomeState {
   ];
 
   List<_Option> get _interactionOptions => [
+    (
+      label: '导入本地屏蔽 UID',
+      value: '当前 ${GlobalData().blackMids.length} 个',
+      action: () async {
+        final text = await tvInput(
+          context,
+          '输入或粘贴 UID，用逗号、空格或换行分隔',
+          maxLength: 16000,
+        );
+        if (text == null || !mounted) return;
+        final parsed = parseBlockedUids(text);
+        final ids = parsed.ids.difference(GlobalData().blackMids);
+        final info =
+            '新增 ${ids.length} 个 · 已存在 ${parsed.ids.length - ids.length} 个 · 无效 ${parsed.invalid} 个';
+        if (ids.isEmpty) {
+          SmartDialog.showToast(info);
+          return;
+        }
+        if (await chooseTv(context, info, ['取消', '仅在本机导入']) != 1 || !mounted) {
+          return;
+        }
+        final merged = {...GlobalData().blackMids, ...ids};
+        await GStorage.localCache.put(LocalCacheKey.blackMids, merged);
+        GlobalData().blackMids.addAll(ids);
+        if (mounted) _refreshOptions();
+      },
+    ),
     _switch(
       '发评反诈',
       Pref.enableCommAntifraud,
@@ -552,6 +579,14 @@ extension _Settings on _TvHomeState {
   List<_Option> get _systemOptions => [
     (label: '检查更新', value: '在线 / 本地 APK', action: () => tvUpdate(context)),
     _flag('自动检查更新', 'tv.autoUpdate', true),
+    (
+      label: '默认下载渠道',
+      value: tvDefaultChannel,
+      action: () async {
+        await tvChangeSource(context);
+        if (mounted) _refreshOptions();
+      },
+    ),
     (label: '设备信息', value: '版本与设备', action: () => tvDevice(context)),
     (
       label: '设备解码器',

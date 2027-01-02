@@ -25,6 +25,9 @@ class TvDiscussion {
 
   static bool display(ReplyItemModel item) =>
       (item.rpid ?? 0) > 0 &&
+      !Pref.blackMids.contains(
+        item.mid ?? int.tryParse(item.member?.mid ?? ''),
+      ) &&
       (!Pref.antiGoodsReply ||
           !tvGoodsComment(
             item.content?.message ?? '',

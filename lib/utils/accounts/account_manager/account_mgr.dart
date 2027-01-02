@@ -64,6 +64,7 @@ class AccountManager extends Interceptor {
       );
     }
 
+    if (account is LoginAccount) options.extra['sessionRev'] = account.revision;
     if (!account.isLogin && path == Api.heartBeat) {
       return handler.reject(
         DioException.requestCancelled(requestOptions: options, reason: null),
@@ -211,7 +212,12 @@ class AccountManager extends Interceptor {
   }
 
   static Future<void> _saveCookies(Account account, Response response) async {
-    if (account is LoginAccount && account.retired) return;
+    final extra = response.requestOptions.extra;
+    if (extra['renewal'] == true ||
+        account is LoginAccount &&
+            (account.retired || account.revision != extra['sessionRev'])) {
+      return;
+    }
     final setCookies = response.headers[HttpHeaders.setCookieHeader];
     if (setCookies == null || setCookies.isEmpty) {
       return;
