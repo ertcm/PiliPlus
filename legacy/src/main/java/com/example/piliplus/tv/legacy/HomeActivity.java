@@ -3407,7 +3407,7 @@ public final class HomeActivity extends Activity {
             "播放界面", "外观", "首页栏目", "遥控器", "缓存管理", "日志管理", "网络设置", Account.caption(), "关注分组管理",
             "我的关注", "我的粉丝", "黑名单管理",
             "记住倍速    "+(prefs.option("rememberRate",0)==1?"开 · "+PlaybackRate.label(prefs.savedRate()):"关"),
-            "直播设置","编辑我的分区","我的子分区"
+            "直播设置","编辑我的分区","我的子分区","默认下载渠道    "+LegacyUpdater.CHANNELS[updater.preferred()]
         };
         new SettingsPanel(this,tv,settingsTabs,items,"PiliPlus TV 兼容版  " + BuildConfig.VERSION_NAME + "    Android " +
                 android.os.Build.VERSION.RELEASE + "    API " + prefs.sdk + "    应用内存 " + prefs.memory + " MB",
@@ -3482,6 +3482,7 @@ public final class HomeActivity extends Activity {
                 case 25: liveSettings(0,back); break;
                 case 26: editAreas(LiveLibrary.load(getSharedPreferences("live",0)),0,back); break;
                 case 27: new AreaBrowser(back).pinned(0); break;
+                case 28: updater.chooseDefault(back); break;
                 case 6: privacy(0, back); break;
             }
         },this::leavePanel).open();

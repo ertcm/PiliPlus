@@ -83,17 +83,33 @@ final class LegacyUpdater {
         });
     }
 
+    static final String[] CHANNELS={"自动切换","Gitee","GitHub"};
+    private int channel;
+    int preferred() {
+        int id=host.getSharedPreferences("legacy",0).getInt("updateChannel",0);
+        return id>=0 && id<CHANNELS.length ? id : 0;
+    }
+    void chooseDefault(Runnable back) {
+        tv.menu("默认下载渠道","手动选择后只使用该渠道。",CHANNELS,preferred(),i->{
+            host.getSharedPreferences("legacy",0).edit().putInt("updateChannel",i).apply();
+            back.run();
+        },back);
+    }
     private void offer(ReleaseCheck check,Runnable back,int focus) {
+        if(focus==0) channel=preferred();
         LegacyRelease release=check.best();
         boolean newer=release!=null && release.code>BuildConfig.VERSION_CODE;
         String caption=check.title(BuildConfig.VERSION_CODE);
         String info="本机 "+BuildConfig.VERSION_NAME+(newer?"    下载 "+release.size/1024+" KB":"")+
                 "\n"+check.summary();
         String[] options=newer?
-                new String[]{"下载更新","查看完整更新说明","重新检查","返回"}:
+                new String[]{"下载更新","本次渠道    "+CHANNELS[channel],"查看完整更新说明","重新检查","返回"}:
                 new String[]{release!=null?"查看更新源和版本说明":"查看检查详情","重新检查","返回"};
         tv.menu(caption,info,options,focus,i->{
             if(newer && i==0) request(release,back);
+            else if(newer && i==1) tv.menu("本次下载渠道","不改变默认设置",CHANNELS,channel,c->{
+                channel=c; offer(check,back,1);
+            },()->offer(check,back,1));
             else if(i==options.length-1) back.run();
             else if(i==options.length-2) check(back);
             else tv.reader(caption+"    上下滚动",check.details(),null,null,()->offer(check,back,i));
@@ -158,7 +174,7 @@ final class LegacyUpdater {
                                 dialog.update((percent==100?"下载完成，正在校验…":percent+"%")+"\n"
                                         + count/1024 + " / " + release.size/1024 + " KB",cancel,null);
                             });
-                        });
+                        },channel);
                         if (net.closed()) return;
                         File staging = new File(host.getFilesDir(),"verified-stage.apk");
                         if (!tmp.renameTo(staging)) throw new IOException();
@@ -179,7 +195,7 @@ final class LegacyUpdater {
                     if (visible) install(false,release);
                 });
             } catch (IOException | RuntimeException | PackageManager.NameNotFoundException e) {
-                failure(net,dialog,"下载、存储或安装包校验失败。未安装任何更新。",() -> download(release,back),back);
+                failure(net,dialog,"下载、存储或安装包校验失败。未安装任何更新。",() -> tv.menu("重试下载","选择本次渠道",CHANNELS,channel,i->{channel=i;download(release,back);},back),back);
             }
         });
     }

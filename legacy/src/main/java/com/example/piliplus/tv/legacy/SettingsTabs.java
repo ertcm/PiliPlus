@@ -9,7 +9,7 @@ final class SettingsTabs {
             {3,4,25,26,27},
             {19,21,22,20,23,6},
             {18,16,17},
-            {10,11,7}
+            {10,11,28,7}
     };
     final int[] remembered=new int[ROWS.length];
     int tab;

@@ -23,6 +23,32 @@ final class LegacyRelease {
         return (int)n;
     }
 
+    // Old feeds describe one universal Legacy APK. Optional older compatible
+    // releases stay in the same product and keep their own hash and filename.
+    static JSONObject compatible(JSONObject root,int sdk,String[] abis) throws JSONException,IOException {
+        if(!PACKAGE.equals(root.getString("package"))) throw new IOException("Wrong product");
+        JSONArray others=root.optJSONArray("variants");
+        JSONObject best=null;
+        int code=0;
+        for(int i=-1;i<(others==null?0:others.length());i++) {
+            JSONObject item=i<0?root:others.getJSONObject(i);
+            if(!PACKAGE.equals(item.optString("package"))) continue;
+            if(item.has("minSdk") && number(item,"minSdk")>sdk) continue;
+            if(item.has("abis")) {
+                JSONArray allowed=item.getJSONArray("abis");
+                boolean match=false;
+                for(int j=0;j<allowed.length();j++)
+                    for(String abi:abis)
+                        if(abi!=null && !abi.isEmpty() && abi.equals(allowed.getString(j))) match=true;
+                if(!match) continue;
+            }
+            LegacyRelease checked=new LegacyRelease(item,0);
+            if(checked.code>code) { best=item; code=checked.code; }
+        }
+        if(best==null) throw new Transport.Failure("没有适合当前系统或处理器的兼容版更新");
+        return best;
+    }
+
     LegacyRelease(JSONObject json, int index) throws JSONException, IOException {
         name = json.getString("versionName");
         code = number(json,"versionCode");
@@ -125,13 +151,22 @@ final class LegacyRelease {
     interface Fetch { void get(int mirror, long offset, Reader reader) throws IOException; }
 
     File download(Transport net, File dir, Progress progress) throws IOException {
+        return download(net,dir,progress,0);
+    }
+
+    File download(Transport net, File dir, Progress progress,int channel) throws IOException {
         return download(dir,progress,net::closed,
-                (mirror,offset,reader) -> get(net,mirror,url(mirror),offset,reader));
+                (mirror,offset,reader) -> get(net,mirror,url(mirror),offset,reader),channel);
     }
 
     interface Stopped { boolean closed(); }
 
     File download(File dir, Progress progress, Stopped net, Fetch fetch) throws IOException {
+        return download(dir,progress,net,fetch,0);
+    }
+
+    File download(File dir, Progress progress, Stopped net, Fetch fetch,int channel) throws IOException {
+        if(channel<0 || channel>2) throw new IOException("Unknown channel");
         File path = new File(dir, hash + ".part");
         if (matches(path)) return path;
         boolean fullRequest = false;
@@ -139,7 +174,7 @@ final class LegacyRelease {
             if (path.length() >= size && !path.delete()) throw new IOException("Cannot reset");
             long offset = fullRequest ? 0 : path.length();
             fullRequest = false;
-            int mirror = (source+i)%2;
+            int mirror = channel==0 ? (source+i)%2 : channel-1;
             try {
                 fetch.get(mirror, offset, r -> {
                     boolean resume = append(r.code(), r.header("Content-Range"), offset, size);

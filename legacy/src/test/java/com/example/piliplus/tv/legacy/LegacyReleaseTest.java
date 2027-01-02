@@ -8,6 +8,29 @@ import org.junit.Test;
 import static org.junit.Assert.*;
 
 public class LegacyReleaseTest {
+    @Test public void legacyDeviceSelectionUsesOsNotCpu() throws Exception {
+        JSONObject root=sample().put("minSdk",24);
+        JSONObject old=sample().put("abis",new org.json.JSONArray().put("x86").put("armeabi-v7a"));
+        root.put("variants",new org.json.JSONArray().put(old));
+        assertSame(old,LegacyRelease.compatible(root,19,new String[]{"x86",""}));
+        assertSame(old,LegacyRelease.compatible(root,19,new String[]{"armeabi-v7a"}));
+        assertThrows(IOException.class,()->LegacyRelease.compatible(root,19,new String[]{"arm64-v8a"}));
+        assertSame(root,LegacyRelease.compatible(root,24,new String[]{"x86_64"}));
+    }
+
+    @org.junit.Test public void manualChannelNeverSwitchesOnFailure() throws Exception {
+        LegacyRelease release = new LegacyRelease(sample(),0);
+        for(int channel:new int[]{1,2}) {
+            java.util.ArrayList<Integer> routes=new java.util.ArrayList<>();
+            java.io.File dir=java.nio.file.Files.createTempDirectory("tv-manual").toFile();
+            try {
+                assertThrows(IOException.class,()->release.download(dir,count->{},()->false,
+                    (mirror,offset,reader)->{ routes.add(mirror); throw new IOException("offline"); },channel));
+                assertEquals(java.util.Arrays.asList(channel-1,channel-1),routes);
+            } finally { dir.delete(); }
+        }
+    }
+
     private JSONObject sample() throws org.json.JSONException {
         return new JSONObject().put("package",LegacyRelease.PACKAGE).put("versionName","2.4.2")
                 .put("versionCode",20400002).put("size",4096)

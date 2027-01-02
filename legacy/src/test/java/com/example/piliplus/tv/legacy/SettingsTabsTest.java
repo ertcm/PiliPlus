@@ -5,7 +5,7 @@ import static org.junit.Assert.*;
 
 public class SettingsTabsTest {
     @Test public void allSettingsReachableExactlyOnce() {
-        boolean[] seen=new boolean[28];
+        boolean[] seen=new boolean[29];
         SettingsTabs state=new SettingsTabs();
         assertEquals(SettingsTabs.TITLES.length,SettingsTabs.ROWS.length);
         for(int[] tab:SettingsTabs.ROWS) {

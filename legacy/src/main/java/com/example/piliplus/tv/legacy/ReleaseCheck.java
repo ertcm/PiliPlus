@@ -48,10 +48,16 @@ final class ReleaseCheck {
                 if(r.code()!=200 || r.body()==null) throw new Transport.Failure("清单响应不完整");
                 bytes[0]=Transport.bounded(r.body().byteStream(),32768);
             });
-            return new JSONObject(new String(bytes[0],"UTF-8"));
+            int sdk=android.os.Build.VERSION.SDK_INT;
+            String[] abis=sdk>=21?Modern.abis():new String[]{android.os.Build.CPU_ABI,android.os.Build.CPU_ABI2};
+            return LegacyRelease.compatible(new JSONObject(new String(bytes[0],"UTF-8")),sdk,abis);
         });
         if(net.closed()) throw new InterruptedIOException();
         return result;
+    }
+
+    private static final class Modern {
+        static String[] abis() { return android.os.Build.SUPPORTED_ABIS; }
     }
 
     LegacyRelease best() {

@@ -40,7 +40,7 @@ final class Account {
     }
     private static volatile Login session;
     private static final ExecutorService storage=java.util.concurrent.Executors.newSingleThreadExecutor();
-    private static boolean started, restoring, remembered, changing;
+    private static boolean started, restoring, remembered, changing, restoreFailed;
 
     static long localOwner() {
         if(restoring || changing) return -1;
@@ -66,9 +66,14 @@ final class Account {
             SessionVault vault=new SessionVault(app);
             Login restored=null;
             try { restored=vault.read(); }
-            catch(Exception failure) { vault.clear(); }
+            catch(Exception failure) {
+                // Keystore may be temporarily unavailable before first unlock.
+                main.post(()->{ restoring=false; restoreFailed=true; });
+                return;
+            }
             Login value=restored;
             main.post(()->{
+                restoreFailed=false;
                 session=value;
                 remembered=value!=null;
                 restoring=false;
@@ -124,7 +129,7 @@ final class Account {
 
     static boolean loggedIn() { return current()!=null; }
 
-    static String caption() { return restoring ? "账号    正在恢复" : current()==null ? "账号    扫码登录" : "账号    已登录"; }
+    static String caption() { return restoring ? "账号    正在恢复" : restoreFailed ? "账号    登录恢复失败，按确定重试" : current()==null ? "账号    扫码登录" : "账号    已登录"; }
 
     static boolean accepts(HttpUrl url) {
         if (!url.isHttps() || url.port()!=443 || !"api.bilibili.com".equals(url.host())) return false;
@@ -197,6 +202,25 @@ final class Account {
     void open(Runnable back) { open(back,null,null,null); }
     void open(Runnable back,Runnable avatar,Runnable inbox,Tv.Choice records) {
         if(restoring || changing) { tv.note("正在处理账号，请稍后重试"); back.run(); return; }
+        if(restoreFailed) {
+            tv.menu("登录恢复失败","设备尚未解锁、密钥库不可用或登录已过期。已保留加密记录，请解锁后重试。",
+                    new String[]{"重试恢复","清除本机登录记录并重新扫码","返回"},0,i->{
+                if(i==0) { started=false; restore(host.getApplicationContext()); back.run(); }
+                else if(i==1) {
+                    changing=true;
+                    storage.execute(()->{
+                        boolean cleared=new SessionVault(host.getApplicationContext()).clear();
+                        ui.post(()->{
+                            changing=false;
+                            restoreFailed=!cleared;
+                            if(cleared) open(back,avatar,inbox,records);
+                            else { tv.note("暂时无法清除，请稍后重试"); back.run(); }
+                        });
+                    });
+                } else back.run();
+            },back);
+            return;
+        }
         Cookie active=current();
         if (active!=null) {
             boolean canSave=android.os.Build.VERSION.SDK_INT>=23 && active.persistent();
@@ -212,7 +236,7 @@ final class Account {
                 options[logout+4]="退出本机登录";
             }
             tv.menu("账号",remembered ? "已加密保存。取消记住后本次仍可使用。" :
-                    canSave ? "仅本次登录。共用电视建议保持此设置。" : "仅本次登录。退出后保留本机历史和收藏。",
+                    canSave ? "仅本次登录，进程结束或重启后需再扫码。个人设备可选择加密记住。" : "仅本次登录，进程结束后需重新扫码。当前系统或会话不支持加密保存。",
                 options,0,i->{
                     if(i==0) back.run();
                     else if(avatar!=null && i==logout) avatar.run();
@@ -223,7 +247,7 @@ final class Account {
                 },back);
             return;
         }
-        tv.menu("扫码登录","使用哔哩哔哩手机客户端扫码，确认前请核对设备。",
+        tv.menu("扫码登录","默认仅本次登录。Android 6.0 起可在登录后进入账号页尝试加密记住。",
                 new String[]{"TV 扫码登录","网页扫码登录"},0,i->openQr(back,i==0),back);
     }
 
@@ -331,7 +355,7 @@ final class Account {
                         Login value=code==0 ? (mode?TvLogin.parse(data,System.currentTimeMillis()):parseLogin(response.headers(),url)) : null;
                         ui.post(()->{
                             if(net!=task) return;
-                            if(code==0) { remembered=false; session=value; tv.note("登录成功"); dialog.dismiss(); return; }
+                            if(code==0) { remembered=false; session=value; tv.note("登录成功 · 仅本次有效，请在账号页查看保存选项"); dialog.dismiss(); return; }
                             if(code!=86090 && code!=(mode?86039:86101)) { fail("二维码失效，请刷新"); return; }
                             if(code==86090) status.setText("已扫码，请在手机上确认");
                             ui.postDelayed(()->request(task,key,0),2000);
