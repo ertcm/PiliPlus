@@ -1,8 +1,8 @@
 {
   "package": "com.example.piliplus.tv.legacy",
-  "versionName": "2.4.3",
-  "versionCode": 20400003,
-  "size": 9562750,
-  "sha256": "6c89218dd9f94310319f3ad284be2562f55e6bd293fd3afedaf7f7482c94e103",
-  "notes": "2.4.3 兼容版（Android 4.0 起）。观看记录页长按菜单键搜索，短按管理。更新侧栏、精选、搜索、视频详情、播放器、设置、直播和番剧布局。修复 Gitee 更新清单跳转。"
+  "versionName": "2.4.4",
+  "versionCode": 20400004,
+  "size": 9564702,
+  "sha256": "9df334873c1ffc4bdbdd13ecd2e2a87aea36350f9b857f55069e05a320c633fa",
+  "notes": "兼容版 2.4.4 支持默认下载渠道和本次换源，改善加密登录恢复与失败提示。Android 4.0 起，保留 ARMv7、ARM64、x86 和 x86_64。"
 }

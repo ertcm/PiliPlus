@@ -1,29 +1,31 @@
 # PiliPlus TV
 
-[![电视版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fertcm%2FPiliPlus%2Fandroid-tv%2Ftv.json&query=%24.versionName&label=TV&color=ba563d)](https://github.com/ertcm/PiliPlus/releases) [![Release 附件下载量（含校验文件）](https://img.shields.io/github/downloads/ertcm/PiliPlus/total?label=Asset%20downloads&color=27766d)](https://github.com/ertcm/PiliPlus/releases) [![GitHub Stars](https://img.shields.io/github/stars/ertcm/PiliPlus?style=flat&color=bd7924)](https://github.com/ertcm/PiliPlus/stargazers)
+[![电视版](https://img.shields.io/badge/dynamic/json?url=https%3A%2F%2Fraw.githubusercontent.com%2Fertcm%2FPiliPlus%2Fandroid-tv%2Ftv.json&query=%24.variants%5B0%5D.versionName&label=TV&color=ba563d)](https://github.com/ertcm/PiliPlus/releases) [![Release 附件下载量（含校验文件）](https://img.shields.io/github/downloads/ertcm/PiliPlus/total?label=Asset%20downloads&color=27766d)](https://github.com/ertcm/PiliPlus/releases) [![GitHub Stars](https://img.shields.io/github/stars/ertcm/PiliPlus?style=flat&color=bd7924)](https://github.com/ertcm/PiliPlus/stargazers)
 [![完整版 Android 7.0 起](https://img.shields.io/badge/Full-Android_7.0%2B-278056)](TV.md) [![兼容版 Android 4.0 起](https://img.shields.io/badge/Legacy-Android_4.0%2B-1669a1)](legacy/README.md) [![License](https://img.shields.io/badge/License-GPL--3.0-blue)](LICENSE) [![抵制 Anthropic](https://img.shields.io/badge/BOYCOTT-Anthropic-B42318?style=flat-square)](#boycott-anthropic)
 
 PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官方 Android TV 下游分支。用遥控器就能搜索、选集、播放和调整弹幕。电视版代码在 [android-tv](https://github.com/ertcm/PiliPlus/tree/android-tv) 分支。
 
-## 下载 PiliPlus TV 2.4.3
+## 下载 PiliPlus TV 2.4.4
 
-**Android 7.0 及以上优先选完整版，Android 4.0–6.0.1 或仅支持 32 位 x86 的设备选兼容版。** 可在电视「设置 → 关于本机」中查看 Android 版本。
+**Android 7.0 及以上的 ARM 设备选完整版，Android 4.0–6.0.1 或 x86 系列设备选兼容版。** 可在电视「设置 → 关于本机」中查看 Android 版本。
+
+**从 2.4.3 或更早的完整版升级**　ARM 设备请手动下载 2.4.4 完整版，直接覆盖安装一次，不要卸载。旧更新器无法识别架构，自动检查最高仍会显示 2.4.3。x86_64 设备请保留最后支持的完整版 2.4.3（[GitHub](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk) · [Gitee](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)），或另装兼容版。两版包名不同，账号、缓存和设置各自独立。
 
 **兼容版 2.4.0 用户请先手动下载 `-Legacy.apk` 覆盖安装一次。** 从 2.4.2 起可在应用内检查更新。兼容版 2.4.2 如果无法连接 Gitee，可通过 GitHub 或手动覆盖升级。
 
-| 选包指南 | 完整版 · 71.7 MiB | 兼容版（Legacy）· 9.1 MiB |
+| 选包指南 | 完整版 · 48.8 MiB | 兼容版（Legacy）· 9.1 MiB |
 | --- | --- | --- |
-| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy.apk)** |
-| GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)** · [备用](https://raw.githubusercontent.com/ertcm/PiliPlus/9c4b2623e6fb984df968712f7086e8a44d07b6c2/PiliPlus-TV-2.4.3.apk) | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy.apk)** |
+| Gitee 国内下载 | **[下载完整版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4.apk)** | **[下载兼容版 APK](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy.apk)** |
+| GitHub 下载 | **[下载完整版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4.apk)** | **[下载兼容版 APK](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy.apk)** |
 | 适用系统 | Android 7.0 起，API 24+ | 最低 Android 4.0，API 14。推荐给 Android 4.0–6.0.1 的老电视和盒子 |
-| 处理器 | ARMv7、ARM64、x86_64 | ARMv7、ARM64、x86、x86_64 |
+| 处理器 | ARMv7、ARM64 | ARMv7、ARM64、x86、x86_64 |
 | 账号 | 多种登录方式，适合日常使用 | TV 扫码和网页扫码。默认仅本次登录，Android 6.0 起可在系统支持时加密保存 |
 | 播放 | ExoPlayer 或 mpv，支持 DASH、多画质和解码器选择 | 系统解码或兼容软解，优先 H.264/AAC MP4。双轨 DASH 仍在试验，直播依赖系统 HLS 支持 |
 | 内容与缓存 | 支持动态、番剧、直播、评论、云端记录与离线缓存 | 支持上述浏览和互动功能。离线缓存限普通投稿，下载期间需保持下载页打开 |
 | 更新入口 | 设置 → 系统与更新 → 检查更新 | 设置 → 关于 → 检查更新，自动查询 GitHub 和 Gitee 两个来源 |
 | 包名 | `com.example.piliplus.tv` | `com.example.piliplus.tv.legacy` |
 
-**Android 7.0 及以上的设备运行较慢？** 先在完整版的「设置 → 外观设置 → 运行模式」选「精简」，减少界面动画和图片内存占用，保留登录、播放画质和互动功能。仅支持 32 位 x86 的设备选兼容版。Android 4.0 以下、ARMv5、ARMv6 和 MIPS 设备没有适配包。
+**Android 7.0 及以上的设备运行较慢？** 先在完整版的「设置 → 外观设置 → 运行模式」选「精简」，减少界面动画和图片内存占用，保留登录、播放画质和互动功能。x86 和 x86_64 设备选兼容版。Android 4.0 以下、ARMv5、ARMv6 和 MIPS 设备没有适配包。
 
 **两版都有** 合集与分 P 切集、自动连播、弹幕和空降助手。兼容版 2.4.2 还补齐了图片表情、楼中楼、私信、UP 主空间、收藏及离线合集。精简模式降低弹幕密度，低内存设备可在播放菜单中手动开启弹幕。详见[兼容版功能与测试记录](legacy/PARITY.md)。
 
@@ -33,9 +35,9 @@ PiliPlus TV 是 [PiliPlus](https://github.com/bggRGjQaUbCoE/PiliPlus) 的非官�
 
 ### 国内下载与更新
 
-[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/SHA256SUMS.txt) · [兼容版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/SHA256SUMS-Legacy.txt) · [兼容版源码](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy-Source.zip)
+[国内发行页](https://gitee.com/ertcm/PiliPlus-TV/releases) · [Gitee 源码仓库](https://gitee.com/ertcm/PiliPlus-TV) · [完整版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/SHA256SUMS.txt) · [兼容版校验](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/SHA256SUMS-Legacy.txt) · [兼容版源码](https://gitee.com/ertcm/PiliPlus-TV/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy-Source.zip)
 
-GitHub 连接较慢时，完整版用户可直接切换到国内更新源。
+从 2.4.4 起，完整版可在默认更新地址下把「下载源」设为 Gitee。若默认清单也无法读取，可按下面的步骤切换到国内更新清单。旧版 ARM 用户请先手动覆盖安装。
 
 1. 依次打开「设置 → 系统与更新 → 检查更新 → 更新地址 → 自定义地址」。
 2. 填入下方地址，保存后把「下载源」设为「自动切换」。
@@ -47,18 +49,14 @@ https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 
 兼容版 2.4.2 起使用独立的双源更新，无需填写上面的完整版地址。默认启动时检查，成功后 24 小时内不再自动查询。发现更新后由你确认下载。
 
-[2.4.3 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.3) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [完整版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/SHA256SUMS.txt) · [兼容版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/SHA256SUMS-Legacy.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3-Legacy-Source.zip)
+[2.4.4 更新说明](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.4) · [安装与遥控器指南](TV.md) · [兼容版操作指南](legacy/README.md) · [兼容性实测](docs/tv-compatibility.md) · [完整版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/SHA256SUMS.txt) · [兼容版校验](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/SHA256SUMS-Legacy.txt) · [兼容版源码（含 FFmpeg）](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy-Source.zip)
 
-## 2.4.3 更新内容
+## 2.4.4 更新内容
 
-两版均支持在「观看记录」页长按遥控器菜单键直接搜索。短按保留原来的管理操作。
-
-- **完整版（Android 7.0 起）** 适合需要多种登录方式、ExoPlayer 或 mpv 的设备，请安装 `PiliPlus-TV-2.4.3.apk`。
-- **兼容版（Android 4.0 起）** 推荐给 Android 4.0–6.0.1 和 32 位 x86 设备，请安装 `PiliPlus-TV-2.4.3-Legacy.apk`。新版直接更新原有界面，加入左侧导航、横向页签、今日精选和三栏搜索。视频详情、播放器和设置重新布局，直播房间与番剧索引改用封面网格。首次启动默认进入推荐，保留已指定的启动页。
-- **兼容版更新修复** 支持 Gitee 更新清单的新跳转地址。若 2.4.2 提示 Gitee 无法连接，可使用 GitHub 来源或手动下载兼容包覆盖安装。2.4.0 用户请手动覆盖安装。
-
-两版包名和本机数据独立。升级时选择原来的版本类型，直接覆盖安装即可。
-
+- **两版更新下载**　在设置中保存默认渠道，也可以仅为这次下载切换 GitHub 或 Gitee。完整版更新弹窗按菜单键切换，兼容版选择「本次渠道」。切换渠道不会改变安装包类型或校验值。
+- **完整版播放**　在播放顺序中选择「仅当前视频分P顺序播放」，最后一 P 播完就停。缓存画质、音质与在线播放分开记忆。改善部分带端口的播放线路、mpv 请求和 HTTP/2 协商回退，退出播放后清理失效的媒体会话。
+- **完整版浏览与账号**　推荐首次加载失败时可重试。修正删除历史记录时列表刷新可能导致的误删，限制评论空页连续翻页，支持批量导入本地屏蔽 UID。凭据完整且支持续期的账号会在到期前尝试续期。
+- **兼容版登录**　明确区分仅本次登录与加密保存。临时读取失败时保留已加密的登录数据，允许重试。仍默认仅本次登录，加密保存需 Android 6.0 及以上且系统支持。
 
 [反馈问题](https://github.com/ertcm/PiliPlus/issues/new/choose) · [查看已有反馈](https://github.com/ertcm/PiliPlus/issues) · [下载宣传海报](docs/promo/poster.png)
 
@@ -74,9 +72,9 @@ https://gitee.com/ertcm/PiliPlus-TV/raw/android-tv/tv-gitee.json
 
 合集、分 P、番剧及播放列表支持在播放控制栏直接选择「上一集」「下一集」。在「设置 → 播放器设置」或播放中的「更多设置」切换「播完自动下一集」，开启对应顺序播放，关闭对应播完暂停。自定义过控制栏的用户可在「控制栏按钮」中添加这两个按钮。
 
-从 2.4.2 完整版发起在线更新，校验通过后会自动保存到公共 Download 目录。若安装器提示解析失败，可从文件管理器打开 APK。旧版升级到 2.4.3 时如遇此问题，请从发行页手动下载覆盖安装。
+安装包默认保存到公共 Download 目录。若系统未打开安装器，可从文件管理器打开已校验的 APK。
 
-两个版本均未开启弹幕文件诊断。2.4.1、2.4.0 完整版及 CF 测试包可覆盖升级到 2.4.3 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
+两个版本均未开启弹幕文件诊断。旧版 ARM 完整版可覆盖升级到 2.4.4 完整版，升级后不再生成新的弹幕诊断文件。发布包沿用此前的本机调试签名。自行构建的 APK 若签名不同，将无法直接覆盖。
 
 <details>
 <summary>使用旧版 DM-Log 的日志反馈问题</summary>

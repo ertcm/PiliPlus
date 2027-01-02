@@ -1,14 +1,14 @@
 # PiliPlus TV 兼容性与使用体验验证
 
-[PiliPlus TV 2.4.2 发布页](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.2)提供两个独立安装包，内部版本号均为 20400002。下表按 2.4.2 选包。后面的历史测试基于 2.4.0 开发期间的构建，部分测试包沿用了 2.3.4 编号。最新兼容版验证见[2.4.2 适配记录](../legacy/PARITY.md)。
+[PiliPlus TV 2.4.4 发布页](https://github.com/ertcm/PiliPlus/releases/tag/tv-v2.4.4)提供两个独立安装包，内部版本号均为 20400004。下表按 2.4.4 选包。后面的历史测试基于 2.4.0 开发期间的构建，部分测试包沿用了 2.3.4 编号。历史兼容版验证见[2.4.2 适配记录](../legacy/PARITY.md)。
 
 ## 选择安装包
 
 | 设备 | 建议安装 | 重要区别 |
 | --- | --- | --- |
-| Android 4.0 至 6.0.1，API 14–23 | [PiliPlus-TV-2.4.2-Legacy.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2-Legacy.apk) | 原生兼容版。支持 ARMv7、ARM64、x86 和 x86_64，提供系统解码和兼容软解。 |
-| Android 7.0 及以上，API 24+ | [PiliPlus-TV-2.4.2.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.2/PiliPlus-TV-2.4.2.apk) | Flutter 完整版。支持 ARMv7、ARM64 和 x86_64。可在外观设置切换运行模式。 |
-| 仅支持 32 位 x86 的旧设备 | 优先试兼容版 | 当前完整版没有 32 位 x86 引擎。ARMv5、ARMv6 与 MIPS 不在本轮覆盖范围。 |
+| Android 4.0 至 6.0.1，API 14–23 | [PiliPlus-TV-2.4.4-Legacy.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4-Legacy.apk) | 原生兼容版。支持 ARMv7、ARM64、x86 和 x86_64，提供系统解码和兼容软解。 |
+| Android 7.0 及以上的 ARM 设备，API 24+ | [PiliPlus-TV-2.4.4.apk](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.4/PiliPlus-TV-2.4.4.apk) | Flutter 完整版。支持 ARMv7、ARM64。可在外观设置切换运行模式。 |
+| x86、x86_64 | 兼容版 | x86_64 可保留 [2.4.3 完整版](https://github.com/ertcm/PiliPlus/releases/download/tv-v2.4.3/PiliPlus-TV-2.4.3.apk)。ARM 旧版首次迁移请手动覆盖安装，见[升级说明](tv/arm-update-compatibility.md)。 |
 
 当前项目使用的 Flutter 引擎和完整版依赖将安装下限设为 API 24。Android 在启动前检查这一条件，应用内开关不能改变安装下限。兼容版采用独立包名 `com.example.piliplus.tv.legacy`，可与 `com.example.piliplus.tv` 并存。两版的本地数据与更新清单独立，同一账号可查看其云端收藏和观看记录。
 
